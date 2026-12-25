@@ -1477,9 +1477,9 @@ describe("a test in several browsers at the same time", () => {
   test("a part that was told to end is not sent to look at more, and is asked once for the items it left out", async () => {
     // It was given two devices and two answers, has opened one browser, and the site has pages it has not seen: each of these would hold finish.
     const { outcome, driver } = await ran(
-      { checks: [...checksOf(1), { text: "Any problem.", kind: "report" }], devices: [wide, tablet, phone, small], cookies: [{ answer: "accept", words: "accept" }, { answer: "reject", words: "refuse" }] },
+      { checks: [...checksOf(1), { text: "Any problem.", kind: "report" }, { text: "Item 3.", kind: "verify", devices: [2] }], devices: [wide, tablet, phone, small], cookies: [{ answer: "accept", words: "accept" }, { answer: "reject", words: "refuse" }] },
       {
-        "on desktop, 1280×800 and desktop, 800×1000": [...Array.from({ length: 3 }, (): Line => () => [use("find", { query: "Menu" })]), () => [answered("c1"), finish("Early.")], () => [answered("c2", "could_not_tell"), finish("Now.")]],
+        "on desktop, 1280×800 and desktop, 800×1000": [...Array.from({ length: 3 }, (): Line => () => [use("find", { query: "Menu" })]), () => [answered("c1"), answered("c3"), finish("Early.")], () => [answered("c2", "could_not_tell"), finish("Now.")]],
         "on phone, 412×839 and phone, 360×700": [...Array.from({ length: 3 }, (): Line => () => [use("find", { query: "Menu" })]), () => [answered("c1"), answered("c2"), finish("At once.")]],
       },
       { browsers: 2, maxTurns: 6 },
@@ -1488,6 +1488,8 @@ describe("a test in several browsers at the same time", () => {
     const [wideTurns, phoneTurns] = ["on desktop, 1280×800 and desktop, 800×1000", "on phone, 412×839 and phone, 360×700"].map((part) => driver.of(part));
     assert.deepEqual([wideTurns!.length, phoneTurns!.length], [5, 4]);
     assert.match(lastWords(wideTurns![4]!), /Not finished: an item has no answer yet: c2 \(Any problem\.\)\. Answer could_not_tell for what you have not looked at, then call finish again\./);
+    // It answered an item for the other device from this one: it is told that this does not count, and not to open that one now.
+    assert.match(lastWords(wideTurns![4]!), /c3 was read as asked for on d2 \(desktop, 800×1000\) alone, and your answer to it names nothing you saw there\. So it counts as could_not_tell\. /);
     assert.doesNotMatch(lastWords(wideTurns![4]!), /fresh_session|ways to answer|Pages the site/);
   });
 

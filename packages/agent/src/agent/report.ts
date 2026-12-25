@@ -173,7 +173,7 @@ function readingWords({ brief, checks, devices }: { brief: Pick<AgentSection["br
 /** What is said of the devices the instructions name that the website was not looked at on: those the test never came to, and those that nothing was read as asked for on. None in a test on one device: there it is said by why the test stopped. */
 function unseenWords({ brief, checks, devices, turns }: { brief: Pick<AgentSection["brief"], "cookies">; checks: AgentSection["checks"]; devices: AgentSection["devices"]; turns: number }): { short: string; why: string }[] {
   const unseen = turns > 0 && devices.length > 1 ? devices.filter((device) => device.sessions.length === 0) : [];
-  const unasked = unseen.filter(({ id }) => checks.length > 0 && casesOn({ checks, cookies: brief.cookies }, id).length === 0);
+  const unasked = unseen.filter(({ id }) => casesOn({ checks, cookies: brief.cookies }, id).length === 0);
   const missed = unseen.filter((one) => !unasked.includes(one));
   return [...(missed.length > 0 ? [neverLookedAtWords(missed)] : []), ...(unasked.length > 0 ? [notAskedForWords(unasked)] : [])];
 }
