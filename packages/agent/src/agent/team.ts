@@ -428,6 +428,7 @@ function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
     return [...missed];
   });
   if (gaps.length === 0) return [];
+  // A results page finds this sentence by how it begins, "The instructions name N ways to answer a cookie notice": that beginning is not to change.
   return [`The instructions name ${named.length} ways to answer a cookie notice (${named.map((answer) => COOKIE_WORDS[answer]).join("; ")}). Not each is known to have been tried from a clean start: ${gaps.join("; ")}.`];
 }
 

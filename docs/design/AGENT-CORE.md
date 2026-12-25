@@ -871,7 +871,8 @@ left once both are put together, and what fell away is said. How well a model re
 
 An answer to such a check has to rest on something seen where the check is asked for. One that names nothing seen there is
 left as "could not tell" by code, whether it was that the check holds or that it does not, and the agent is told at once
-where to look. A problem it recorded on another device stays recorded.
+where to look. A problem it recorded on another device stays recorded. One that it recorded where the check is asked for,
+with no answer from there, is named in the check's row, which says that this alone was seen there.
 
 An answer that a check holds goes further. In a test that several browsers share, what an agent answers is said of every
 device its part has for the check. So the answer has to name something seen on each of them: with one missing the whole
@@ -879,6 +880,12 @@ is left as "could not tell" by code, in a sentence that names the device, and th
 is said of the devices it saw it on alone. One device is enough for a problem, and it is said of the devices of the
 findings the answer rests on as well as of those of the views it names. With one browser nothing of this applies: the
 answer stands, and the report says of which checks it is that they are not said to have been looked at on every device.
+
+An answer that does not count is not lost where the agent has looked at the device it is missing: a view it had there can
+still be named. So finish waits for it, also with no browser session left and in a part that was told to end, and the
+agent is told to give it again with the views it rests on. It waits once in a part, for this and for items without an
+answer together, so a part near a limit cannot go round. In the last turn it does not wait for this: no turn is left to
+give the answer in.
 
 *How a test is shared out.* What needs a browser of its own anyway comes first: each device, and on each device each
 answer to a cookie notice, wherever anything is asked for there. A browser is given a check only for the cases it is asked
@@ -894,7 +901,9 @@ test, and the report says of it that nothing was read as asked for there.
 
 *Cookie answers.* The result says which answers are not known to have been tried. That goes by the parts, their devices
 and their answers, not by how many browsers there were. An answer that nothing is asked for after is no part's, and is
-among them.
+among them. A notice is answered once in each browser session. Where a part had fewer of them on a device than answers to
+give there, a check's row does not name the answers as where it was looked at: it says that not each is known to have been
+tried. What was seen to hold still holds, for a notice does not always come up.
 
 *What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
 cases of the calls that are open. One that does not fit only because others are open waits for them. One set of
@@ -920,8 +929,9 @@ part is told once to end. Money and tokens are spent by all, so it is told when 
 turns of every part still going, with room for the dearest answer to the last call. Turns are its own, and the time
 passes for all at once, so there each part goes by three turns of its own: a slow part ends no quick one. It is to answer
 each item with what it has seen, and "could not tell" for what it has not looked at. Finish then waits for nothing more
-to be looked at. The result names each part that was told to end and the limit that was near, and no more: why an item has
-no answer is for the agent to say. A test with one browser is told nothing of this.
+to be looked at, but once for an item without an answer, or for an answer that a view the agent had can make good. The
+result names each part that was told to end and the limit that was near, and no more: why an item has no answer is for
+the agent to say. A test with one browser is told nothing of this.
 
 *One report.* A check carried out by several holds only if it held in every part that was asked it. If it did not hold
 in one, it does not hold, and the report names that device; the others are named beside it with their own answer.
