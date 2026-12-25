@@ -13,9 +13,9 @@ import { z } from "zod";
 import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
-import type { NotKnown } from "./changed.ts";
+import { doesSomething, type NotKnown } from "./changed.ts";
 import { actsAsOpened, doneBy, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
-import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
+import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
@@ -1986,7 +1986,7 @@ export class AgentBrowser {
     await this.session.context.route("**/*", async (route: Route) => {
       const request = route.request();
       if (this.ruledOut(request)) return route.abort("aborted").catch(() => undefined);
-      if (this.limits.functional && request.method() === "GET" && this.onSite(request.url()) && ["document", "fetch", "xhr"].includes(request.resourceType()) && actsAsOpened(request.url())) this.notKnown.add("address that acts");
+      if (this.limits.functional && request.method() === "GET" && this.onSite(request.url()) && !isFile(request.url()) && (actsAsOpened(request.url()) || doesSomething(request.url(), request.resourceType() === "document"))) this.notKnown.add("address that acts");
       if (!request.isNavigationRequest()) return route.fallback();
       let top: boolean;
       let own: boolean;

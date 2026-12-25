@@ -3,7 +3,7 @@
 // with how the website took it, and never a value that was typed. A request is known by its method and path alone.
 //
 // That the website answered says that it was reached, never that it did what was asked: that is for the agent to look at.
-import { WRITE_LIMITS, type ActionWrite, type Created } from "../execute/safeguards.ts";
+import { namesDoing, TO_DO_FIELD, WRITE_LIMITS, type ActionWrite, type Created } from "../execute/safeguards.ts";
 
 /** How the website took something: it answered, it answered with an error, or no answer was seen, and it may have arrived all the same. */
 export type Taken = "answered" | "error" | "tried";
@@ -24,15 +24,29 @@ export type Changed = {
 
 /** What a test may have met that can change something and that its record does not hold. */
 export const NOT_KNOWN = {
-  "address that acts": "An address was opened whose own words say that it does something, such as adding to a basket. What it did is not recorded.",
+  "address that acts": "An address was asked for whose own words say that it does something, such as adding to a basket. What it did is not recorded.",
   "form as an address": "A form that does not read as a search was sent as an address (with GET). What it did is not recorded.",
   "live connection": "A page held a live connection to the website open. What went over it is not recorded.",
 } as const;
 export type NotKnown = keyof typeof NOT_KNOWN;
 
+/** Words for a doing that an address may carry, beside those the instructions' limits know. */
+const DOINGS: ReadonlySet<string> = new Set(
+  "add like unlike dislike follow unfollow vote upvote downvote subscribe unsubscribe join leave buy reserve claim redeem accept approve decline reject confirm activate deactivate enable disable toggle save update submit send publish favorite favourite bookmark pin unpin enroll react increment decrement create insert archive restore reset".split(" "),
+);
+/**
+ * Whether an address says that asking for it does something ("/add/12"). `opened`: as a page, and there a word that
+ * stands alone most often only shows a form ("/submit"). For the report, which then does not say that nothing was done.
+ */
+export function doesSomething(address: string, opened: boolean): boolean {
+  const named = namesDoing(address, DOINGS);
+  if (named === "of one thing" || (named === "alone" && !opened)) return true;
+  return [...new URL(address).searchParams].some(([key, value]) => TO_DO_FIELD.test(key) && DOINGS.has(value.split(/[-_ ]/)[0]!.toLowerCase()));
+}
+
 /** Whether a write was set off by an action of the agent, and not sent by a page by itself. */
 const byAction = ({ sentBy }: ActionWrite): boolean => sentBy === undefined;
-const takenOf = (requests: readonly SentRequest[]): Taken =>
+const takenOf = (requests: readonly { status?: number }[]): Taken =>
   requests.length === 0 || requests.some(({ status }) => status === undefined) ? "tried" : requests.some(({ status }) => status! >= 400) ? "error" : "answered";
 const requestOf = ({ method, path, status }: SentRequest): SentRequest => ({ method, ...(path === undefined ? {} : { path }), ...(status === undefined ? {} : { status }) });
 
@@ -46,7 +60,7 @@ export function changedOf(created: Created, notKnown: ReadonlySet<NotKnown>): Ch
     else byPage.set(`${method} ${path}`, { method, ...(path === undefined ? {} : { path }), times: 1 });
   }
   return {
-    accounts: created.accounts.map(({ address, step }) => ({ address, step, taken: takenOf([...created.submissions.filter((one) => one.step === step).flatMap(({ requests }) => requests), ...created.writes.filter((one) => one.step === step)]) })),
+    accounts: created.accounts.map(({ address, step, read }) => ({ address, step, taken: takenOf(read ? [read] : [...created.submissions.filter((one) => one.step === step).flatMap(({ requests }) => requests), ...created.writes.filter((one) => one.step === step)]) })),
     forms: created.submissions.map(({ step, page, requests }) => ({ step, ...(page === undefined ? {} : { page }), requests: requests.map(requestOf), taken: takenOf(requests) })),
     others: created.writes.filter(byAction).map((write) => ({ step: write.step, ...requestOf(write), taken: takenOf([write]) })),
     byPage: [...byPage.values()],

@@ -158,7 +158,14 @@ export type SafeguardStop = {
  * A test account the run made, and the step whose request carried it first. The address is its placeholder in the
  * session's test data (such as `{{secret:a.email}}`), as everywhere else the engine records it, never the address.
  */
-export type CreatedAccount = { address: string; scenario: string; attempt: LiveAttempt; step: number };
+export type CreatedAccount = {
+  address: string;
+  scenario: string;
+  attempt: LiveAttempt;
+  step: number;
+  /** Where the website was given it in an address that a page asked for, and in no write: how that was answered. */
+  read?: { status?: number };
+};
 
 /**
  * What a safeguard kept from happening: an action it refused before anything was done, or a request it, or the run's
@@ -1293,13 +1300,15 @@ export function actsWhenOpened(address: string): boolean {
 
 /** A name as its words, small: "DeleteConfirmed" and "move_to_trash" as "delete confirmed" and "move to trash". */
 const wordsIn = (name: string): string[] => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/).filter((word) => word !== "");
+/** What changes only what a page shows: a filter is removed, and nothing is. */
+const ONLY_SHOWN = /^(filters?|facets?|search|sort|selection)$/;
 /** Whether a name says that something is deleted, by a word at any place in it. Clearing a filter, a search or a selection is none. */
 const saysDeletes = (name: string): boolean => {
   const words = wordsIn(name);
-  return words.some((word) => DESTRUCTIVE_VERBS.has(word)) && !words.some((word) => /^(filters?|facets?|search|sort|selection)$/.test(word));
+  return words.some((word) => DESTRUCTIVE_VERBS.has(word)) && !words.some((word) => ONLY_SHOWN.test(word));
 };
 /** A field that says what is to be done. */
-const TO_DO_FIELD = /^_?(action|intent|op|operation|method|do|act|cmd|command|task|verb|operation_?name|action_?(name|type))$/i;
+export const TO_DO_FIELD = /^_?(action|intent|op|operation|method|do|act|cmd|command|task|verb|operation_?name|action_?(name|type))$/i;
 /** Whether a field, by its name and what is sent for it, asks for a deletion: "action" with "trash", or "delete" with "1". */
 function asksByField(key: string, value: unknown): boolean {
   if (TO_DO_FIELD.test(key) && typeof value === "string") return value.length <= 80 && saysDeletes(value);
@@ -1357,31 +1366,41 @@ const ONE_THING = /^(\d+|(?=[^\d]*\d)[\w-]{8,})$/;
 /** A file the page is made of, whatever it is called: "delete.svg". */
 const A_FILE = /\.(m?js|css|map|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|wasm|mp4|webm|pdf)$/i;
 
-/**
- * Whether an address says that opening it deletes something: a part of its path that is such a word, or is called after
- * one as code is ("removeItem", "remove_item"), or as a page is where it also says which thing ("/remove-from-list/5");
- * or a field of it that asks for that. Not a page that is only about it: "/blog/how-to-delete-photos".
- */
-export function deletesWhenOpened(address: string): boolean {
-  let url: URL;
+/** Whether an address is of a file that a page is made of. */
+export const isFile = (address: string): boolean => A_FILE.test(address.split(/[?#]/)[0]!);
+/** An address read, where it can be and is of no file. */
+function pageAddress(address: string): URL | undefined {
   try {
-    url = new URL(address, "http://address.invalid");
+    const url = new URL(address, "http://address.invalid");
+    return A_FILE.test(url.pathname) ? undefined : url;
   } catch {
-    return false;
+    return undefined;
   }
-  if (A_FILE.test(url.pathname)) return false;
+}
+/**
+ * How the path of an address names a doing: by a part that is one of `verbs`, or is called after one as code is
+ * ("removeItem", "remove_item"), or as a page is where the address also says which thing ("/remove-from-list/5").
+ * "of one thing": the address says of which. Undefined where it names none, or is only about it ("/blog/how-to-...").
+ */
+export function namesDoing(address: string, verbs: ReadonlySet<string>): "of one thing" | "alone" | undefined {
+  const url = pageAddress(address);
+  if (url === undefined) return undefined;
   const parts = url.pathname.split("/").map(decoded).filter((part) => part !== "");
   const which = parts.some((part) => ONE_THING.test(part));
   const read = parts.some((part) => TO_READ.test(part));
   const named = parts.some((part) => {
     const words = wordsIn(part.replace(/\.[a-z]{2,5}$/i, ""));
-    if (words.length === 0 || !(TAKES_AWAY.has(words[0]!) || TAKES_AWAY.has(words[words.length - 1]!))) return false;
+    if (words.length === 0 || words.length > 4 || !(verbs.has(words[0]!) || verbs.has(words[words.length - 1]!)) || words.some((word) => ONLY_SHOWN.test(word))) return false;
     if (read && !which) return false;
-    if (words.length === 1 || !part.includes("-")) return words.length <= 4 && saysDeletes(part);
-    return !read && words.length <= 4 && (which || url.search !== "" || words.some((word) => /^(accounts?|profile|membership)$/.test(word)));
+    return words.length === 1 || !part.includes("-") || (!read && (which || url.search !== "" || words.some((word) => /^(accounts?|profile|membership)$/.test(word))));
   });
-  if (named) return true;
-  return [...url.searchParams].some(([key, value]) => {
+  return named ? (which || url.search !== "" ? "of one thing" : "alone") : undefined;
+}
+
+/** Whether an address says that opening it deletes something, by its path (`namesDoing`) or by a field that asks for that. */
+export function deletesWhenOpened(address: string): boolean {
+  if (namesDoing(address, TAKES_AWAY) !== undefined) return true;
+  return [...(pageAddress(address)?.searchParams ?? [])].some(([key, value]) => {
     if (/^(q|s|query|search|keywords?|term|text)$/i.test(key) || /^(false|0|no|off)$/i.test(value)) return false;
     const words = wordsIn(key);
     const takes = (name: string[]) => TAKES_AWAY.has(name[0] ?? "") || TAKES_AWAY.has(name[name.length - 1] ?? "");
@@ -1662,13 +1681,14 @@ export class Safeguards {
 
   /** An address the run made up that a text carries and that has not yet been counted as an account. */
   uncountedIn(text: string): string | undefined {
-    if (text === "") return undefined;
+    return this.allUncountedIn(text)[0];
+  }
+
+  /** Every one of them. */
+  allUncountedIn(text: string): string[] {
+    if (text === "") return [];
     const lower = text.toLowerCase();
-    for (const address of this.issued) {
-      if (this.counted.has(address)) continue;
-      if (lower.includes(address) || lower.includes(encodeURIComponent(address))) return address;
-    }
-    return undefined;
+    return [...this.issued].filter((address) => !this.counted.has(address) && (lower.includes(address) || lower.includes(encodeURIComponent(address))));
   }
 
   /**
@@ -1800,7 +1820,7 @@ export class SessionGuard {
   /** Requests an action of the run set off (`started`). */
   private readonly acted = new WeakSet<Request>();
   /** The record of a write the run counted or recorded, for its answer. */
-  private readonly answered = new WeakMap<Request, { method: string; path?: string; status?: number }>();
+  private readonly answered = new WeakMap<Request, { method?: string; path?: string; status?: number }>();
   private readonly accounts: CreatedAccount[] = [];
   private readonly submissions: Submission[] = [];
   private readonly writes: ActionWrite[] = [];
@@ -2345,6 +2365,17 @@ export class SessionGuard {
       if (byPage && browserRequestAllowed(this.policy!(), { url: url.toString(), method, resourceType: type, isNavigation: request.isNavigationRequest(), byPage: true })) {
         this.notePage(url, method, PAGE_REQUEST_OUTCOMES["let-through"]);
       }
+      // An address of the site that carries a made-up account's e-mail address gives it to the website, as a write does.
+      if (this.mayChange && url.origin === this.origin) {
+        const read = {};
+        for (const address of this.run.allUncountedIn(url.href)) {
+          if (this.admitAccount(address, read)) continue;
+          this.noteRefused(url, method, type, "a limit on writes was reached");
+          this.interfere("write-limit", sent, type, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
+          return route.abort("blockedbyclient");
+        }
+        this.answered.set(request, read);
+      }
       return route.fallback();
     }
     // A write to another website: the request filter refuses it, whoever sends it (`refusedOnTheWay`).
@@ -2431,9 +2462,9 @@ export class SessionGuard {
     return shown.length > most ? `${shown.slice(0, most)}…` : shown;
   }
 
-  private admitAccount(address: string): boolean {
+  private admitAccount(address: string, read?: { status?: number }): boolean {
     const shown = this.session.vault.scrub(address);
-    const account = { address: shown !== address ? shown : "a made-up address", ...this.where() };
+    const account = { address: shown !== address ? shown : "a made-up address", ...this.where(), ...(read ? { read } : {}) };
     if (!this.run.admitAccount(address, account)) return false;
     this.accounts.push(account);
     return true;

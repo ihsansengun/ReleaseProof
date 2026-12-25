@@ -13,7 +13,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
 import { handTo, madeUpAccounts, type Account } from "../src/agent/accounts.ts";
 import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/browser.ts";
-import { changedNothing, changedOf, SentNotes, unanswered } from "../src/agent/changed.ts";
+import { changedNothing, changedOf, doesSomething, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
@@ -1047,7 +1047,7 @@ test("told to submit no form, a functional test sends nothing, whoever would sen
     assert.match(after(2), /Not done: that would send a form, and the instructions for this test are to submit no form\./);
     assert.match(after(4), /This run refused 1 request .*POST "\/basket"/);
     assert.deepEqual(report.agent.changed, { accounts: [], forms: [], others: [], byPage: [] });
-    assert.match(text, /^Nothing: the website was given no account, and no form or other change was sent to it\.$/m);
+    assert.match(text, NOTHING_RECORDED);
   } finally {
     await shop.close();
   }
@@ -1118,7 +1118,35 @@ test("a live connection is closed, the page works otherwise, and the agent and t
     assert.match(text, /^- GET \/prices \(websocket\): .+$/m);
     // The website was sent nothing, and nothing went by unseen: that is known.
     assert.equal(report.agent.changed!.notKnown, undefined);
-    assert.match(text, /^Nothing: the website was given no account, and no form or other change was sent to it\.$/m);
+    assert.match(text, NOTHING_RECORDED);
+  } finally {
+    await shop.close();
+  }
+});
+
+/** What the report says where its record is empty: of the record, and not of the website. */
+const NOTHING_RECORDED = /^Nothing was recorded: the record of what was sent to the website holds no account, no form and no other change\.$/m;
+test("an address says by its own words that it does something, to a page that is opened and to what a script asks for", () => {
+  for (const [address, opens] of [["/add/12", true], ["/like/5", true], ["/items/5/vote", true], ["/list/addItem?id=5", true], ["/add-to-list/5", true], ["/items/red-mug/like", false], ["/api/follow", false], ["/items/5?do=like", true], ["/unsubscribe-me/5", true]] as const) assert.equal(doesSomething(`http://x${address}`, opens), true, address);
+  for (const [address, opens] of [["/", true], ["/items/5", true], ["/submit", true], ["/blog/like-a-rolling-stone", true], ["/blog/add-a-room-to-your-house", false], ["/icons/like.svg", false], ["/js/add-to-list.js", false], ["/api/items?page=2", false], ["/search?q=add", true], ["/address/5", true], ["/likes/5", false]] as const) assert.equal(doesSomething(`http://x${address}`, opens), false, address);
+});
+
+test("a change made by an address, a picture or a script that reads is said to be not known, and an account given that way is counted", async () => {
+  const shop = await site((hit, response) => page(response, hit.path !== "/" ? "<h1>Done</h1>" : `<h1>Shop</h1><a href="/add/12">Take it</a><button onclick="new Image().src = '/like/13'">Nice</button><button onclick="fetch('/items/red-mug/follow')">Keep me posted</button>
+    <label>E-mail <input type="email" onchange="fetch('/free?email=' + encodeURIComponent(this.value))"></label><button>Go on</button>`));
+  try {
+    for (const act of [press("Take it", "link"), press("Nice"), press("Keep me posted")]) {
+      const { outcome, report, text } = await play(shop.baseUrl, "Use the shop.", [look, act, () => [use("wait", { duration: 1 })], () => end()]);
+      assert.equal(outcome.stopped, undefined);
+      assert.deepEqual(report.agent.changed!.notKnown, ["address that acts"]);
+      assert.doesNotMatch(text, /^Nothing\b/m);
+    }
+    const { outcome, report, text } = await play(shop.baseUrl, "Look whether an address is free.", [look, (turn) => [...enter(turn, /textbox "E-mail"/, "{{secret:account1.email}}"), use("left_click", at(refIn(turn, /button "Go on"/)))], () => [use("wait", { duration: 1 })], () => end()]);
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(shop.hits.filter(({ path }) => path === "/free").length, 1);
+    assert.deepEqual(report.agent.changed!.accounts.map(({ address, taken }) => [address, taken]), [["{{secret:account1.email}}", "answered"]]);
+    assert.equal(report.safeguards!.created.accounts.length, 1);
+    assert.doesNotMatch(text, /^Nothing\b/m);
   } finally {
     await shop.close();
   }
@@ -1129,16 +1157,16 @@ test("that nothing was changed is said only where it is known", async () => {
   const noisy = await site((hit, response) => page(response, hit.method === "POST" ? "ok" : `<h1>Shop</h1><script>fetch("/visits", { method: "POST" }); setTimeout(() => fetch("/visits", { method: "POST" }), 300);</script>`));
   try {
     const search = await play(shop.baseUrl, "Search the shop.", [look, press("Search"), () => end()]);
-    assert.match(search.text, /^Nothing: the website was given no account/m);
+    assert.match(search.text, NOTHING_RECORDED);
     const opened = await play(shop.baseUrl, "Use the shop.", [look, press("Take one", "link"), press("Vote"), () => end()]);
     assert.deepEqual(opened.report.agent.changed!.notKnown, ["address that acts", "form as an address"]);
-    assert.doesNotMatch(opened.text, /^Nothing:/m);
+    assert.doesNotMatch(opened.text, /^Nothing\b/m);
     assert.match(opened.text, /^The record of what the agent sent the website holds no account, no form and no other change\.$/m);
-    assert.match(opened.text, /^Whether anything else was changed is not known\. An address was opened whose own words say that it does something, such as adding to a basket\. What it did is not recorded\. A form that does not read as a search was sent as an address \(with GET\)\. What it did is not recorded\.$/m);
+    assert.match(opened.text, /^Whether anything else was changed is not known\. An address was asked for whose own words say that it does something, such as adding to a basket\. What it did is not recorded\. A form that does not read as a search was sent as an address \(with GET\)\. What it did is not recorded\.$/m);
     const own = await play(noisy.baseUrl, "Look at the shop.", [() => [use("wait", { duration: 1 })], () => end()]);
     assert.deepEqual(own.report.agent.changed!.byPage, [{ method: "POST", path: "/visits", times: 2 }]);
     assert.match(own.text, /^Sent by the website's own pages, by themselves:\n\n- POST `\/visits`, 2 times$/m);
-    assert.doesNotMatch(own.text, /^Nothing:/m);
+    assert.doesNotMatch(own.text, /^Nothing\b/m);
   } finally {
     await shop.close();
     await noisy.close();
@@ -1197,7 +1225,7 @@ test("an ordinary shop can be used: a basket by script and by form, a checkout w
     const { accounts, forms, others } = report.agent.changed!;
     assert.deepEqual([accounts.length, forms.map(({ requests }) => requests[0]!.path), others.map(({ path, status }) => [path, status])], [1, ["/basket", "/order", "/contact"], [["/api/basket", 201]]]);
     assert.match(text, /^Other changes the agent's actions sent, such as a basket that a script fills: 1\.$/m);
-    assert.match(text, /^What was sent stays on the website: this test deletes nothing\. That the website answered says that it was reached, not that it did what was asked\.$/m);
+    assert.match(text, /^What was sent stays on the website: this test takes back nothing that it sent\. That the website answered says that it was reached, not that it did what was asked\.$/m);
     for (const value of [order.get("email")!, buyer]) inNone(everything, value);
   } finally {
     await shop.close();
