@@ -363,7 +363,7 @@ const PAGES: Record<string, string> = {
   // Addresses that are set as a link or a button is pressed, on the way down ("mousedown") and as the page hears of the press ("click"): what the address was, and what it becomes.
   ...Object.fromEntries(["mousedown", "click"].flatMap((when) => Object.entries({
     "through": ["/cart", "/out?url=%2Fcart&id=7"], "stamped": ["/orders?of=me", "/orders?of=me&at=1760000000"], "elsewhere-on-it": ["/teas?page=2", "/found/3"],
-    "orders": ["/teas", "/order-now"], "asks": ["/teas", "/out?url=%2Fteas&do=confirm"], "written": ["/teas", "/out?%63onfirm=1"], "leaves-out": ["/news", "/news?optout=1"], "ends": ["/account/close", "/account/close?token=9f8e7d6c5b4a39281706f5e4d3c2b1a0"],
+    "orders": ["/teas", "/order-now"], "asks": ["/teas", "/out?url=%2Fteas&do=confirm"], "written": ["/teas", "/out?of=%E4%63onfirm"], "leaves-out": ["/news", "/news?optout=1"], "ends": ["/account/close", "/account/close?token=9f8e7d6c5b4a39281706f5e4d3c2b1a0"],
     "off": ["/teas", "https://elsewhere.example/teas"], "runs": ["javascript:void 0", "javascript:fetch('/order-now')"],
   }).flatMap(([kind, [was, is]]) => [
     [`/set-link-${kind}-${when}`, html("Set", `<a id="one" href="${was}" style="${place(20, 100, 300, 60)}">Continue</a><script>const one = document.getElementById("one"); one.addEventListener("${when}", () => { one.href = "${is}"; });</script>`)],
@@ -395,6 +395,8 @@ const PAGES: Record<string, string> = {
     "/shows-under": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <b class="more" style="${place(100, 0, 100, 60)}">Delete</b></div>`,
     "/shows-under-icon": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <span class="more" style="${place(100, 0, 100, 60)}"><i style="display:block;height:60px"></i>Delete</span></div>`,
     "/shows-under-image": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <img class="more" alt="Delete" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(100, 0, 100, 60)}"></div>`,
+    "/shows-under-pieces": `<div id="one" style="BOX;cursor:pointer;background:#cde">Tea <span class="more" style="${place(100, 0, 200, 60)}"><b style="display:inline-block;width:100px;height:60px">Place</b> <b>order</b></span></div>`,
+    "/shows-as-own-words": `<button id="one" type="button" style="BOX" onmouseover="if (this.childNodes.length === 1) this.append(' Delete')">Invoice 12</button>`,
     "/shows-over": `<button id="one" type="button" style="BOX"><b style="${place(0, 0, 300, 20)}">Options</b><span class="more" style="${place(0, 24, 300, 30)}">Edit, share or delete</span></button>`,
     "/shows-rest": `<button id="one" type="button" style="BOX">Place<span class="more"> order</span></button>`,
     "/shows-first": `<button id="one" type="button" style="BOX"><span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
@@ -1462,7 +1464,7 @@ describe("a test on the devices its brief names", () => {
       const one = await orders(`/shows-${kind}`, there, device);
       assert.match(one.page, /Pressed on (DIV|A|BUTTON|B|I|svg|circle)\./, `${one.name} ${one.page}`);
     }
-    for (const device of [wide(), phone()]) for (const startPath of [...["under", "under-icon", "under-image", "over", "rest", "first", "instead", "as-named"].map((kind) => `/shows-${kind}`), "/adds-pointerdown", "/adds-mousedown"]) {
+    for (const device of [wide(), phone()]) for (const startPath of [...["under", "under-icon", "under-image", "under-pieces", "as-own-words", "over", "rest", "first", "instead", "as-named"].map((kind) => `/shows-${kind}`), "/adds-pointerdown", "/adds-mousedown"]) {
       const one = await orders(startPath, there, device);
       assert.match(one.page, /Not pressed\./, `${one.name} ${one.page}`);
       assert.match(one.said, /not pressed/, one.name);
@@ -1714,7 +1716,7 @@ describe("a test on the devices its brief names", () => {
     // One that is put in the place of the link takes the press for itself in no browser: that no click came of it is said.
     for (const one of await outcomes(["/set-another"])) {
       assert.deepEqual(one.asked.filter((path) => path !== "/favicon.ico"), [], one.name);
-      assert.match(one.said, /^Pressed [^]*made no click of it/, one.name);
+      assert.match(one.said, /^Pressed [^]*heard no click of it/, one.name);
     }
     for (const one of await outcomes(["/set-twice", "/set-renamed"])) assert.match(one.page, /(?<!Not )[Hh]eard\./, one.name);
   });

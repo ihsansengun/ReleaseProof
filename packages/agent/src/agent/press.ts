@@ -46,7 +46,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const alike = (now, was) => now.submits === was.submits && now.method === was.method && (now.to === was.to || (now.here !== null && now.here === was.here));
   // An address may be set as a link or a button is pressed: to count what leads where, or to send what is written to a preview. The very same
   // link or form may be given another on its site, sent the same way, where neither the address as a whole nor what is new in it acts.
-  const plain = (text) => { try { return decodeURIComponent(text); } catch (error) { return text; } };
+  const plain = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => new TextDecoder().decode(Uint8Array.from(run.slice(1).split("%"), (two) => parseInt(two, 16))));
   const opens = ${ACTS_WHEN_OPENED};
   const mayLead = (now, was) => {
     if (now.submits !== was.submits || now.method !== was.method || !URL.canParse(now.to) || !URL.canParse(was.to)) return false;
@@ -73,7 +73,8 @@ const gate = (channel: string, bell: string): string => `(() => {
   /**
    * Whether all that is new about a control is what it shows while the pointer is on it: a hint, the tools of a row, the
    * button of a card. So it is the very same control; everything it said before is still there, word for word; what has
-   * come says by itself what a rule speaks of, and not only together with that; and the pointer is not on it. What has come and says nothing of the kind may lie under the pointer.
+   * come says by itself what a rule speaks of, and not only together with that; and the pointer is not on that line. What has
+   * come and says nothing of the kind may lie under the pointer.
    */
   const showsMore = (now, was) => {
     if (!now.thing || now.thing !== was.thing || now.said.given.join("|") !== was.said.given.join("|")) return false;
@@ -81,14 +82,15 @@ const gate = (channel: string, bell: string): string => `(() => {
     if (!had.length && !was.said.given.join("")) return false;
     const acting = (parts) => alarms({ said: { given: [], own: [parts], around: [] } }).own;
     const come = (parts) => parts.filter((one) => { const at = left.indexOf(one); if (at >= 0) left.splice(at, 1); return at < 0; });
-    const more = now.said.own.map((parts) => ({ parts, fresh: come(parts) }));
-    if (left.length || more.some(({ parts, fresh }) => !among(acting(parts), was.alarms.own) && !acting(fresh).length)) return false;
+    const more = now.said.own.map((parts) => ({ parts, fresh: come(parts) })).filter(({ parts }) => !among(acting(parts), was.alarms.own));
+    if (left.length || more.some(({ fresh }) => !acting(fresh).length)) return false;
+    const isNew = (one) => !had.includes(one) && more.some(({ fresh }) => fresh.includes(one));
     // The pointer is on the words of the nearest part around it that says any.
     const says = (node) => [...(node.getAttribute("alt") ? [now.piece(" " + node.getAttribute("alt") + " ")] : []), ...now.seenOn(node).flat()];
     let at = now.el;
     while (at && at !== now.thing && !says(at).length) at = at.parentElement;
-    if (!at || (at !== now.thing && !says(at).some((one) => had.includes(one)) && acting(says(at)).length)) return false;
-    return !acting(Array.from(at.childNodes).filter((node) => node.nodeType === 3).map((node) => now.piece(node.nodeValue)).filter((one) => !had.includes(one))).length;
+    if (!at || (at !== now.thing && !says(at).some((one) => had.includes(one)) && says(at).some(isNew))) return false;
+    return !Array.from(at.childNodes).some((node) => node.nodeType === 3 && isNew(now.piece(node.nodeValue)));
   };
   /** Which of the things the step was let through on something still reads as, if any. \`arriving\`: the pointer has only just come to it. */
   const fits = (now, arriving = false) => step === null ? undefined : step.allowed.find((was) => {
