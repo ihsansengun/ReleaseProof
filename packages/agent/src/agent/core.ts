@@ -1214,6 +1214,20 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           : " No fresh session is left to look there with.";
     return `${each.join("")}${how}`;
   };
+  /**
+   * In a shared test a finding that an answer rests on says where it was seen as much as a view that it names: the answer
+   * is said of the finding's device too. None shows that an item holds, so an answer that it does is left as it is. Gives
+   * the items whose answers rest on one.
+   */
+  const seenByFinding = (): Check[] =>
+    !share
+      ? []
+      : checks.filter((check) => {
+          if (check.status === "not checked" || check.status === "holds" || NOT_SEEN.test(check.note)) return false;
+          const seenOn = findings.filter((finding) => check.findings.includes(finding.id) || finding.checkId === check.id).map((finding) => finding.device);
+          if (seenOn.length > 0) check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.includes(id) || check.devices?.includes(id));
+          return seenOn.length > 0;
+        });
   const own = async (name: string, input: unknown): Promise<Outcome> => {
     // Nothing is measured, pictured or looked at again on a page of another website: the window is brought back first.
     // A finding is what the agent saw before: it is kept at once, wherever the window is by then (below).
@@ -1277,7 +1291,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         check.status = "could not tell";
         check.note = `${check.note} ${notSeenOn(unseenOn(check))}`.trim();
       }
-      const unnamed = unsaid.filter((id) => !half.some((check) => check.id === id));
+      const placed = [...half, ...seenByFinding()].map((check) => check.id);
+      const unnamed = unsaid.filter((id) => !placed.includes(id));
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
       return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back}${notCounted([...new Set([...elsewhere.filter((check) => check.note.endsWith(SEEN_ELSEWHERE)), ...half])])} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unnamed.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unnamed.join(", ")}: the report cannot say what ${unnamed.length === 1 ? "it was" : "they were"} seen on. Give ${unnamed.length === 1 ? "it" : "them"} again with the views ${unnamed.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
@@ -1803,6 +1818,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     }
     // A finding may have been tied to a check after the check was answered: the checklist is settled once more.
     settle(checks, findings);
+    seenByFinding();
     if (outcome.stopped !== undefined) outcome.stopped = keptWords(outcome.stopped);
     // Everything the test wrote down passes once more through what it has read of secrets by its end: a value is
     // taken out of what was written before the field that holds it was seen, and no character that is not seen stays

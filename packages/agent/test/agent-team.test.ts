@@ -1060,6 +1060,7 @@ const html = (title: string, body: string) => `<!doctype html><html><head><title
 const SECRET = "walrus-9-lantern";
 const PAGES: Record<string, string> = {
   "/": html("Home", `<h1 style="${place(20, 0, 300, 40)}">Home</h1><button style="${place(20, 100, 200, 40)}" onclick="this.textContent = 'Menu open'">Menu</button><p style="${place(20, 200, 300, 40)}">Code: ${SECRET}</p><div style="height:3000px"></div>`),
+  "/saves": html("Saves", `<h1>Saves</h1><script>fetch("/save", { method: "POST" }).catch(() => undefined)</script>`),
   "/sign-in": html("Sign in", `<input type="password" value="${SECRET}" aria-label="Password" style="${place(20, 100, 200, 40)}">`),
 };
 const isPhone = (headers: IncomingHttpHeaders): boolean => / Mobile /.test(headers["user-agent"] ?? "");
@@ -1776,6 +1777,36 @@ describe("a test in several browsers at the same time", () => {
     // A finding recorded on the phone is seen there, whatever the answer leaves out.
     const there = await part([() => [toPhone()], (turn) => [problem(turn)], (turn) => [answered("c2", "does_not_hold", { finding_ids: [numbered(turn)] })], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
     assert.deepEqual([there.checks[1]!.status, there.checks[1]!.note, there.findings.map((one) => one.device)], ["does not hold", "Words on c2.", ["d2"]]);
+  });
+
+  test("an answer that rests on a finding was seen where the finding was, whichever views it names", async () => {
+    const problem = (id: string, more: Block = {}): Line => (turn) => [use("report_finding", { title: "Stays shut", what_was_seen: "Nothing opens.", kind: "other", view: viewIn(turn), check_id: id, ...more })];
+    const numbered = (turn: Turn): number => Number(/Finding (\d+)/.exec(lastWords(turn))![1]);
+    const failed = (id: string, more: Block = {}): Line => (turn) => [answered(id, "does_not_hold", { finding_ids: [numbered(turn)], ...more })];
+
+    // Of the phone alone: the finding is of the phone, and the answer names a view of the desktop.
+    const menu = await withPhone([() => [freshOn("d2")], problem("c2"), failed("c2", { views: [1] }), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.deepEqual([menu.menu.status, menu.menu.devices], ["does not hold", ["d1", "d2"]]);
+    assert.match(menu.row("c2"), /\| Mismatch observed[^|]*\| Words on c2\. \(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. \|$/);
+
+    // Asked for everywhere, with no view named: it is said of the phone, and nobody is asked what it was seen on.
+    const logo = await withPhone([() => [freshOn("d2")], problem("c1"), failed("c1"), seenNow("c2"), () => [finish()], () => [finish()]]);
+    assert.deepEqual([logo.logo.status, logo.logo.devices, logo.logo.otherwiseOn], ["does not hold", ["d2"], ["d3"]]);
+    assert.match(logo.logo.note, /^On phone, 412×839: does not hold\. Not said to be seen on desktop, 1280×800\. Words on c1\./);
+    assert.doesNotMatch(logo.told[3]!, /no view was named/);
+
+    // Recorded after the answer, and tied to it, it counts as well.
+    const after = await withPhone([(turn) => [answered("c1", "does_not_hold", { views: [viewIn(turn)] }), freshOn("d2")], problem("c1"), seenNow("c2"), () => [finish()], () => [finish()]]);
+    assert.deepEqual([after.logo.status, after.logo.devices], ["does not hold", ["d1", "d2"]]);
+
+    // No finding shows that an item holds: one that this run caused itself, on the phone, does not stand in for a look at it there.
+    const caused = await withPhone([() => [freshOn("d2")], () => [use("navigate", { url: "/saves" })], problem("c1", { kind: "missing content", resource: "/save" }), () => [answered("c1", "holds", { views: [1] })], seenNow("c2"), () => [finish()], () => [finish()]]);
+    assert.deepEqual(caused.outcome.findings.map((one) => [one.device, one.checkId, one.ownRefusal]), [["d2", "c1", true]]);
+    assert.deepEqual([caused.logo.status, caused.logo.devices, caused.logo.note.endsWith(notSeenOn([caused.outcome.brief.devices[1]!]))], ["could not tell", ["d1", "d3"], true]);
+
+    // With one browser an answer is said of the views it names, as ever.
+    const alone = await ran({ devices: [wide, phone], checks: checksOf(1) }, { "": [() => [freshOn("d2")], problem("c1"), failed("c1", { views: [1] }), () => [finish()], () => [finish()]] }, { live: false });
+    assert.deepEqual([alone.outcome.checks[0]!.status, alone.outcome.checks[0]!.devices], ["does not hold", ["d1"]]);
   });
 
   test("no agent can say of an item that it is not its own: what it could not tell, nobody could", async () => {
