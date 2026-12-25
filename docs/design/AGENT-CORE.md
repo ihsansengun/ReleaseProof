@@ -240,8 +240,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    whose page did not open, until a later step opens one there. An answer
    keeps every device it was given on for as long as it stays the same: those of the views it names. One that names no
    view once the website was looked at on two is said to be seen on neither, and the agent is asked for the views. The
-   report names a device never looked at, the checks not said to have been looked at on every device, a size not opened
-   as asked and what was left out, and so does the result's own reason, for whoever reads only that.
+   report names a device never looked at, the checks not said to have been looked at on every device that the website was
+   looked at on, a size not opened as asked and what was left out, and so does the result's own reason, for whoever
+   reads only that.
 
    Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
    same eight. The agent is told how many there are, and the report says where not each is reported to have had one:
@@ -886,7 +887,8 @@ device its part has for the check. So the answer has to name something seen on e
 is left as "could not tell" by code, in a sentence that names the device, and the agent is told at once. What it did see
 is said of the devices it saw it on alone. One device is enough for a problem, and it is said of the devices of the
 findings the answer rests on as well as of those of the views it names. With one browser nothing of this applies: the
-answer stands, and the report says of which checks it is that they are not said to have been looked at on every device.
+answer stands, and the report says of which checks it is that they are not said to have been looked at on every device
+the website was looked at on.
 
 An answer that does not count is not lost where the agent has looked at the device it is missing: a view it had there can
 still be named. So finish waits for it, also with no browser session left and in a part that was told to end, and the

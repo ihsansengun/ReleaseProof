@@ -99,7 +99,7 @@ const SHARED_SESSIONS = "The instructions ask for a new browser session for each
 /** Said where some answers are not said to rest on every device the website was looked at on: one that names none may rest on each. */
 function notOnEachWords(of: { brief: Pick<AgentSection["brief"], "cookies">; checks: AgentSection["checks"]; devices: AgentSection["devices"] }): string | undefined {
   const partly = notOnEach(of.checks, of.devices, of.brief.cookies);
-  return partly.length === 0 ? undefined : `Not every check is said to have been looked at on every device: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "is" : "are"} not.`;
+  return partly.length === 0 ? undefined : `Not every check is said to have been looked at on every device the website was looked at on: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "is" : "are"} not.`;
 }
 
 /** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. Where code knows more of it that is in `untried`: of a test that several browsers shared, how many sessions they opened together says nothing of it, and an answer that nothing is asked for after is not one that a session was missing for. */

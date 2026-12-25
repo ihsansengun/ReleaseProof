@@ -891,7 +891,7 @@ describe("the report of a test that several browsers shared", () => {
     assert.match(text, /\| c1 \|[^\n]*Shut here too\./);
     assert.match(text, /Last words\./);
     // Looked at on both, with two answers: it is not said to be unseen on one.
-    assert.doesNotMatch(text, /Not every check is said to have been looked at on every device/);
+    assert.doesNotMatch(text, /Not every check is said to/);
     assert.match(text, /\| c2 \|[^\n]*Mismatch observed[^\n]*On phone, 412×839: does not hold\. Not on the phone\. On desktop, 1280×800: holds\. Fine\.[^\n]*Seen on: phone, 412×839\. \|/);
   });
 

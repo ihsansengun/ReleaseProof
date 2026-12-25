@@ -677,7 +677,7 @@ describe("a test on the devices its brief names", () => {
     assert.match(asked, /Recorded\.[^]*c1[^]*with the views/);
     assert.deepEqual(outcome.checks[0]!.devices, []);
     assert.match(text, /Seen on: not said\./);
-    assert.match(text, /Not every check is said to have been looked at on every device: c1 is not\./);
+    assert.match(text, /Not every check is said to have been looked at on every device the website was looked at on: c1 is not\./);
     // Where it was looked at on one alone, it is that one.
     const one = await run({ devices: [wide(1440), phone()] }, [() => [answered("holds"), finish()]]);
     assert.deepEqual(one.outcome.checks[0]!.devices, ["d1"]);
@@ -695,12 +695,16 @@ describe("a test on the devices its brief names", () => {
     ];
     const partly = await run({ devices: [wide(1440), phone()], checks }, script(() => [finish()]));
     assert.match(held, /Not finished: [^]*c1 \(d1\), c3 \(d1\)[^]*Then call finish again\./);
-    const words = /Not every check is said to have been looked at on every device: c1, c3 are not\./;
+    const words = /Not every check is said to have been looked at on every device the website was looked at on: c1, c3 are not\./;
     assert.match(partly.text, words);
     assert.match(partly.report.results[0]!.reason, words);
     const whole = await run({ devices: [wide(1440), phone()], checks }, script(() => [answers(["c1", "c3"], [3]), finish()]));
     assert.deepEqual(whole.outcome.checks.map((check) => check.devices), [["d1", "d2"], ["d1", "d2"], ["d1", "d2"]]);
     assert.doesNotMatch(whole.text + whole.report.results[0]!.reason, /Not every check is said to/);
+    // It speaks of the devices that were opened alone: one that never was is named by itself.
+    const unopened = await run({ devices: [wide(1440), phone(), wide(1000)], checks }, script(() => [finish()]));
+    assert.match(unopened.report.results[0]!.reason, words);
+    assert.match(unopened.report.results[0]!.reason, /desktop, 1000×800/);
   });
 
   test("finish names the device never looked at together with the items that have no answer", async () => {
