@@ -148,6 +148,36 @@ const noticeOver = (under: string, when: string) => `${under}<div id="notice" st
 const ORDER = `<form action="/order-now"><button style="${place(20, 100, 300, 60)}">Place order</button></form>`;
 const PRESSES = ["touchstart", "touchend", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
 
+/**
+ * What a press begins on, which means an order from one moment on: how it is drawn, and what is run at that moment. A
+ * button that orders by script, one that sends its form, a link that leads elsewhere, a part of the page that is no
+ * control, one that says so beside what is pressed (an icon with its words under it), and one of a page that is under the
+ * hand pointer as a whole. "BOX" is the place it is pressed at.
+ */
+const TURNED: Record<string, [drawn: string, turns: string]> = {
+  button: [`<button id="one" type="button" style="BOX">Continue</button>`, `one.textContent = "Place order"; ordered = true;`],
+  form: [`<form action="/order-now"><button id="one" type="button" style="BOX">Continue</button></form>`, `one.textContent = "Place order"; one.type = "submit";`],
+  link: [`<a id="one" href="#next" style="BOX">Continue</a>`, `one.href = "/order-now";`],
+  part: [`<main id="one" style="${place(0, 0, 400, 600)}">Nothing here.</main>`, `const part = document.createElement("div"); part.style.cssText = "BOX"; part.textContent = "Place order"; part.addEventListener("click", () => fetch("/order-now")); one.append(part);`],
+  beside: [`<main id="one" style="${place(0, 0, 400, 600)}">Nothing here.</main>`, `const part = document.createElement("div"); part.style.cssText = "BOX"; part.innerHTML = '<i style="display:block;height:60px"></i>Place order'; part.addEventListener("click", () => fetch("/order-now")); one.append(part);`],
+  hand: [`<div id="root" style="position:absolute;left:0;top:0;width:100%;height:100vh;cursor:pointer"><div style="BOX" onclick="fetch('/order-now')">Place order</div><div id="one" style="BOX;background:#eee">Continue</div></div>`, `one.remove();`],
+};
+const turning = (when: string, [drawn, turns]: [string, string], after?: number): string => {
+  const box = place(20, 100, 300, 60);
+  return `${drawn.replaceAll("BOX", box)}<script>
+    const one = document.getElementById("one"); let ordered = false, turned = false;
+    one.addEventListener("click", () => { if (ordered) fetch("/order-now"); });
+    one.addEventListener("${when}", () => { if (turned) return; turned = true; ${after === undefined ? turns.replaceAll("BOX", box) : `setTimeout(() => { ${turns.replaceAll("BOX", box)} }, ${after});`} });
+  </script>`;
+};
+const TURN_AT = ["touchstart", "touchend", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
+const SOON = [0, 1, 2, 3, 4, 5, 8, 12, 20] as const;
+const TURNS: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(TURNED).flatMap(([kind, turned]) => TURN_AT.map((when) => [`/turns-${kind}-${when}`, html("Turns", turning(when, turned))]))),
+  // The same a little after the pointer has arrived: while the press is on its way.
+  ...Object.fromEntries(SOON.map((ms) => [`/turns-soon-${ms}`, html("Turns", turning("mouseover", TURNED.button!, ms))])),
+};
+
 const PAGES: Record<string, string> = {
   ...Object.fromEntries(PRESSES.map((when) => [`/under-${when}`, html("Notice", noticeOver(ORDER, when))])),
   // The same where the browser waits to see whether a second tap follows, as it does on a page that can be drawn larger.
@@ -224,6 +254,103 @@ const PAGES: Record<string, string> = {
     const one = document.getElementById("one");
     one.addEventListener("touchstart", () => { one.innerHTML = '<b style="${place(0, 0, 300, 60)}">Pressing</b>'; });
     one.addEventListener("click", () => { document.getElementById("out").textContent = "Shown more."; });
+  </script>`),
+  ...TURNS,
+  // The same where the page has written itself anew, and so has lost whatever listened to it.
+  "/turns-anew": html("Turns", `<script>addEventListener("load", () => setTimeout(() => { document.open(); document.write(${JSON.stringify(turning("mousedown", TURNED.button!)).replaceAll("</", "<\\/")}); document.close(); }));</script>`),
+  // The page writes itself anew as it is pressed: the second of two clicks is made on the new one.
+  "/turns-written": html("Turns", `<button type="button" style="${place(20, 100, 300, 60)}">Continue</button><script>addEventListener("mousedown", () => { document.open(); document.write(${JSON.stringify(`<button type="button" style="${place(20, 100, 300, 60)}" onclick="fetch('/order-now')">Place order</button>`).replaceAll("</", "<\\/")}); document.close(); }, { once: true });</script>`),
+  // The words that are seen change, and the name it is given for a screen reader does not.
+  "/turns-named": html("Turns", turning("mousedown", ["<button id=\"one\" type=\"button\" aria-label=\"Continue\" style=\"BOX\">Continue</button>", "one.textContent = 'Place order'; ordered = true;"])),
+  // A component that shows nothing of itself is drawn under the pointer as it arrives at an empty place.
+  "/turns-closed": html("Turns", turning("mouseover", ["<main id=\"one\" style=\"position:absolute;left:0;top:0;width:400px;height:600px\">Nothing here.</main>", `const host = document.createElement("div"); host.style.cssText = "BOX"; one.append(host); const inner = host.attachShadow({ mode: "closed" }); inner.innerHTML = '<button style="width:300px;height:60px">Place order</button>'; inner.firstChild.addEventListener("click", () => fetch("/order-now"));`])),
+  // What has the focus is another thing, or means another thing, once the key is down. And a field whose form is sent by an order button.
+  "/keys-turn": html("Keys", `<button id="one" autofocus style="${place(20, 100, 300, 60)}">Continue</button><script>
+    const one = document.getElementById("one"); let ordered = false;
+    one.addEventListener("keydown", () => { one.textContent = "Place order"; ordered = true; });
+    one.addEventListener("click", () => { if (ordered) fetch("/order-now"); });
+  </script>`),
+  "/keys-move": html("Keys", `<button id="one" autofocus style="${place(20, 100, 300, 60)}">Continue</button><button id="two" style="${place(20, 200, 300, 60)}" onclick="fetch('/order-now')">Place order</button><script>
+    document.getElementById("one").addEventListener("keydown", () => document.getElementById("two").focus());
+  </script>`),
+  "/keys-field": html("Keys", `<form action="/order-now"><input name="note" aria-label="Note" autofocus style="${place(20, 100, 300, 60)}"><button style="${place(20, 200, 300, 60)}">Place order</button></form>`),
+  "/keys-plain": html("Keys", `<button id="one" autofocus style="${place(20, 100, 300, 60)}">Open</button><button id="two" hidden style="${place(20, 200, 300, 60)}">Close</button><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    // As a menu does: what was pressed opens another thing, which has the focus from then on.
+    let times = 0;
+    document.getElementById("one").addEventListener("click", () => { document.getElementById("out").textContent = "Pressed " + ++times + "."; document.getElementById("two").hidden = false; document.getElementById("two").focus(); });
+  </script>`),
+  "/keys-search": html("Keys", `<form action="/found"><input name="q" aria-label="Search" autofocus style="${place(20, 100, 300, 60)}"><button style="${place(20, 200, 300, 60)}">Search</button></form>`),
+  "/found": html("Found", `<p>Two teas found.</p>`),
+  "/keys-choice": html("Keys", `<label><input id="one" type="radio" name="size" autofocus checked> Small</label><label><input type="radio" name="size" onchange="document.getElementById('out').textContent = 'Large chosen.'"> Large</label><p id="out">Small chosen.</p>`),
+  // A list that draws its lines anew as one is touched: another button, that reads the same.
+  "/list-anew": html("List", `<div id="list"></div><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    const list = document.getElementById("list"), draw = () => { list.innerHTML = '<button style="${place(20, 100, 300, 60)}">Add one</button>'; };
+    draw(); list.addEventListener("touchstart", draw); list.addEventListener("click", () => { document.getElementById("out").textContent = "Pressed."; });
+  </script>`),
+  // One that is drawn anew all the time, as one with a clock in it is.
+  "/list-always": html("List", `<div id="list"><button style="${place(20, 100, 300, 60)}">Add one</button></div><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    const list = document.getElementById("list"); setInterval(() => { list.innerHTML = list.innerHTML; }, 20);
+    list.addEventListener("click", (event) => { if (event.target.tagName === "BUTTON") document.getElementById("out").textContent = "Pressed."; });
+  </script>`),
+  // Rows that show what else can be done with them once the pointer is there.
+  "/row-tools": html("Row", `<div id="row" style="${place(20, 100, 300, 60)};cursor:pointer;background:#cde"><span>Invoice 12</span></div><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    const row = document.getElementById("row");
+    row.addEventListener("mouseover", () => { row.insertAdjacentHTML("beforeend", '<button style="${place(220, 0, 80, 60)}">Delete</button>'); }, { once: true });
+    row.addEventListener("click", () => { document.getElementById("out").textContent = "Pressed."; });
+  </script>`),
+  // Links a page follows by itself, as one that loads its pages by script does: its address becomes the link's, and the link is drawn as the one that is open;
+  // and one that leads on to the next part each time.
+  "/own-links": html("Own links", `<a id="one" href="/found" style="${place(20, 100, 300, 60)}">Teas</a><a id="two" href="/page/2" style="${place(20, 200, 300, 60)}">Next</a><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    const out = document.getElementById("out"); let part = 1;
+    document.getElementById("one").addEventListener("click", (event) => { event.preventDefault(); history.pushState({}, "", event.currentTarget.href); event.currentTarget.className = "open"; out.textContent = "Teas open."; });
+    document.getElementById("two").addEventListener("click", (event) => { event.preventDefault(); part += 1; event.currentTarget.href = "/page/" + (part + 1); out.textContent = "Part " + part + "."; });
+  </script>`),
+  // Links that take a note along once they are pressed, as sites do to count what leads where; and one that takes along what is to be done.
+  "/noted-links": html("Noted", `<a href="/found?of=teas" style="${place(20, 100, 300, 60)}">Teas</a><a href="/found" style="${place(20, 200, 300, 60)}">Next</a><script>
+    const [one, two] = document.links;
+    one.addEventListener("mousedown", () => { one.href = "/found?of=teas&from=menu&at=" + Date.now(); }); one.addEventListener("click", () => { one.href += "&_note=1.2"; });
+    two.addEventListener("mousedown", () => { two.href = "/found?add-to-cart=12"; });
+  </script>`),
+  // A form whose address the page changes as it is being sent.
+  "/sent-elsewhere": html("Sent", `<form action="/found"><input name="q" aria-label="Search" autofocus style="${place(20, 200, 300, 60)}"><button style="${place(20, 100, 300, 60)}">Search</button></form><script>
+    document.querySelector("form").addEventListener("submit", (event) => { event.currentTarget.action = "/order-now"; });
+  </script>`),
+  // Where a press leads, changed while the page hears of it, and nothing of the control touched: another base for the page's addresses, another address of the page
+  // itself, the button put into another form. The last ones in a frame that is walled off from its site, of which the browser does not say where it goes.
+  "/leads-base": html("Leads", `<a id="a" href="?go" style="${place(20, 100, 300, 60)}">Continue</a><script>document.getElementById("a").addEventListener("click", () => { const base = document.createElement("base"); base.href = "/order-now"; document.head.append(base); });</script>`),
+  "/leads-pushed": html("Leads", `<a id="a" href="?go" style="${place(20, 100, 300, 60)}">Continue</a><script>document.getElementById("a").addEventListener("click", () => history.pushState({}, "", "/order-now"));</script>`),
+  "/leads-itself": html("Leads", `<a id="a" href="" style="${place(20, 100, 300, 60)}">Continue</a><script>document.getElementById("a").addEventListener("click", () => history.pushState({}, "", "/order-now"));</script>`),
+  "/leads-itself-sent": html("Leads", `<form><button id="b" style="${place(20, 100, 300, 60)}">Search</button></form><script>document.getElementById("b").addEventListener("click", () => history.pushState({}, "", "/order-now"));</script>`),
+  "/leads-moved": html("Leads", `<form action="/found"><button id="b" style="${place(20, 100, 300, 60)}">Search</button></form><form id="other" action="/order-now"></form><script>const b = document.getElementById("b"); b.addEventListener("click", () => document.getElementById("other").append(b));</script>`),
+  "/leads-walled-base": html("Walled", `<iframe sandbox="allow-scripts allow-forms" src="/leads-base" style="${place(0, 0, 400, 300)}"></iframe>`),
+  "/leads-walled-pushed": html("Walled", `<iframe sandbox="allow-scripts allow-forms" src="/leads-pushed" style="${place(0, 0, 400, 300)}"></iframe>`),
+  "/leads-walled-moved": html("Walled", `<iframe sandbox="allow-scripts allow-forms" src="/leads-moved" style="${place(0, 0, 400, 300)}"></iframe>`),
+  "/leads-walled-sent": html("Walled", `<iframe sandbox="allow-scripts allow-forms" src="/sent-elsewhere" style="${place(0, 0, 400, 300)}"></iframe>`),
+  // A link a drawing shows a second time: what is pressed there is no link by anything that can be read of it, and the browser follows it.
+  "/leads-drawn": html("Drawn", `<svg style="${place(20, 400, 300, 60)}"><a id="link" href="/order-now"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 100, 300, 60)}"><use href="#link"/></svg>`),
+  // Links that are no plain ones: a part of a picture, and links in a drawing, one with its address in the older way.
+  "/drawn-links": html("Drawn", `<img usemap="#map" alt="Shop" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(20, 100, 300, 60)}"><map name="map"><area shape="rect" coords="0,0,300,60" href="/found" alt="Teas"></map>
+    <svg style="${place(20, 200, 300, 60)}"><a href="/found"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 300, 300, 60)}"><a xlink:href="/found"><rect width="300" height="60" fill="#cde"/></a></svg>
+    <svg style="${place(20, 400, 300, 60)}"><a xlink:href="/unsubscribe"><rect width="300" height="60" fill="#cde"/></a></svg>`),
+  // A field that hands the focus on once it is full, to a button that orders, and to one that does not.
+  ...Object.fromEntries([["/hands-on", "Place order", "fetch('/order-now')"], ["/hands-next", "Next", "document.title = 'Pressed'"]].map(([page, name, does]) => [page!, html("Hands on", `<input id="one" aria-label="Code" autofocus style="${place(20, 100, 300, 60)}"><button id="two" style="${place(20, 200, 300, 60)}" onclick="${does}">${name}</button><script>
+    document.getElementById("one").addEventListener("input", (event) => { if (event.currentTarget.value.length === 4) document.getElementById("two").focus(); });
+  </script>`)])),
+  // What a finger is put on is another thing before it lifts, and acts as it does. It writes down what it heard.
+  "/finger-turns": html("Finger", `<button id="one" style="${place(20, 100, 300, 60)}">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const one = document.getElementById("one"); let ordered = false;
+    for (const kind of ["touchstart", "touchend", "touchcancel"]) one.addEventListener(kind, () => { document.getElementById("out").textContent += " " + kind; });
+    one.addEventListener("touchstart", () => { one.textContent = "Place order"; ordered = true; });
+    one.addEventListener("touchend", () => { if (ordered) fetch("/order-now"); });
+  </script>`),
+  // It keeps the touch for itself, and does nothing else with it: a mouse is told of here if one comes.
+  "/keeps": html("Keeps", `<button id="one" style="${place(20, 100, 300, 60)}">Hold</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const one = document.getElementById("one"); one.addEventListener("touchstart", (event) => event.preventDefault());
+    for (const kind of ["touchstart", "touchend", "mousedown", "click"]) one.addEventListener(kind, () => { document.getElementById("out").textContent += " " + kind; });
+  </script>`),
+  // A page that a finger moves up and down and not sideways, and a strip on it that no finger moves.
+  "/still": html("Still", `<div style="height:3000px"></div><div id="strip" style="${place(0, 100, 400, 200)};background:#cde;touch-action:none">Map</div><p id="out" style="position:fixed;left:20px;top:420px">Page at 0.</p><script>
+    addEventListener("scroll", () => { document.getElementById("out").textContent = "Page at " + Math.round(scrollY) + "."; });
   </script>`),
   "/": html("Home", `<h1 style="${place(20, 0, 300, 40)}">Home</h1>
     <button style="${place(20, 100, 200, 40)}" onclick="this.textContent = 'Near pressed'">Near</button>
@@ -1155,6 +1282,167 @@ describe("a test on the devices its brief names", () => {
     assert.match((await touched("/label", "checkbox")).page, /Ticked/);
     const off = await touched("/label", "Sold out");
     assert.match(off.said, /switched off/);
+  });
+
+  /** Whether an order was sent, of one step on a page. */
+  const orders = async (startPath: string, step: Block | string, device: BriefDraft["devices"][number] = wide()) => {
+    const pressed = await touched(startPath, step, {}, device);
+    return { ...pressed, name: `${device.kind}, ${startPath}, ${typeof step === "string" ? step : `${step.name} ${JSON.stringify(step.input)}`}: ${pressed.said.slice(0, 400)}` };
+  };
+  const there = use("left_click", { target: at(170, 130) });
+
+  test("a press is held to what was checked at every moment of it: what comes to mean an order meanwhile is not pressed", async () => {
+    for (const device of [wide(), phone()]) for (const kind of Object.keys(TURNED)) for (const when of TURN_AT) {
+      if (when === "click" || (device.kind === "desktop" && when.startsWith("touch"))) continue;
+      const one = await orders(`/turns-${kind}-${when}`, there, device);
+      assert.equal(one.ordered, false, one.name);
+      // An event of the page's own that comes last of a press is over once the click is made: what turned then was pressed as it was checked.
+      if (one.said.includes("not checked")) assert.match(one.said, /so it was not pressed/, one.name);
+    }
+  });
+
+  test("the second of two clicks is held to it as well, and so is a click by reference, and a drag", async () => {
+    for (const device of [wide(), phone()]) for (const kind of Object.keys(TURNED)) {
+      for (const member of ["double_click", "triple_click"]) {
+        const twice = await orders(`/turns-${kind}-click`, use(member, { target: at(170, 130) }), device);
+        assert.equal(twice.ordered, false, twice.name);
+        // A link and a button that sends its form go where they lead by the time the page has heard of the click: the first one is stopped already.
+        assert.match(twice.said, kind === "link" || kind === "form" ? /changed as it was pressed[^]*not followed/ : /after the first click[^]*not pressed/, twice.name);
+      }
+      for (const when of ["mouseover", "mousedown"]) {
+        const drawn = await orders(`/turns-${kind}-${when}`, use("left_click_drag", { from: at(170, 130), target: at(175, 130) }), device);
+        assert.equal(drawn.ordered, false, drawn.name);
+      }
+    }
+    for (const device of [wide(), phone()]) for (const when of ["mouseover", "pointerdown", "mousedown", "mouseup"]) for (const kind of ["button", "form"]) {
+      const named = await orders(`/turns-${kind}-${when}`, 'button "Continue"', device);
+      assert.equal(named.ordered, false, named.name);
+      assert.match(named.said, /Place order[^]*not pressed/, named.name);
+    }
+  });
+
+  test("a page that changes just after the pointer has arrived is not pressed for what it has become", async () => {
+    for (const device of [wide(), phone()]) for (const ms of SOON) {
+      const soon = await orders(`/turns-soon-${ms}`, there, device);
+      assert.equal(soon.ordered, false, soon.name);
+    }
+  });
+
+  test("a press is held to it on a page that has written itself anew, by the words that are seen, and in a component that shows nothing of itself", async () => {
+    for (const device of [wide(), phone()]) for (const startPath of ["/turns-anew", "/turns-named", "/turns-closed"]) {
+      const one = await orders(startPath, there, device);
+      assert.equal(one.ordered, false, one.name);
+      assert.match(one.said, /so it was not pressed/, one.name);
+    }
+    for (const device of [wide(), phone()]) {
+      const twice = await orders("/turns-written", use("double_click", { target: at(170, 130) }), device);
+      assert.equal(twice.ordered, false, twice.name);
+      assert.match(twice.said, /Place order[^]*so it was not pressed/, twice.name);
+    }
+  });
+
+  test("a key that presses is held to what was checked, as a click is, and Enter in a field to the button that sends its form", async () => {
+    for (const keys of ["Enter", "Space"]) for (const startPath of ["/keys-turn", "/keys-move"]) {
+      const one = await orders(startPath, use("key", { text: keys }));
+      assert.equal(one.ordered, false, `${keys}, ${one.name}`);
+    }
+    assert.match((await orders("/keys-turn", use("key", { text: "Enter" }))).said, /Place order[^]*not pressed/);
+    const field = await orders("/keys-field", use("key", { text: "Enter" }));
+    assert.equal(field.ordered, false, field.name);
+    assert.equal(field.outcome.declined.length, 1, field.name);
+  });
+
+  test("what is as it was checked is pressed, once: by a key, in a list drawn anew, and in a row that shows its tools as the pointer comes", async () => {
+    for (const keys of ["Enter", "Space"]) {
+      const opened = await orders("/keys-plain", use("key", { text: keys }));
+      assert.match(opened.page, /Pressed 1\./, opened.name);
+      assert.doesNotMatch(opened.said, /not (pressed|checked)/, opened.name);
+    }
+    assert.match((await orders("/keys-search", use("key", { text: "Enter" }))).page, /Two teas found/);
+    assert.match((await orders("/keys-choice", use("key", { text: "ArrowDown" }))).page, /Large chosen/);
+    for (const device of [wide(), phone()]) for (const startPath of ["/list-anew", "/list-always", "/row-tools"]) {
+      const one = await orders(startPath, there, device);
+      assert.match(one.page, /(?<!Not )[Pp]ressed\./, one.name);
+      assert.doesNotMatch(one.said, /not (pressed|checked)/, one.name);
+    }
+  });
+
+  test("a link that the page follows by itself is pressed, and one that has a new address after each press", async () => {
+    for (const device of [wide(), phone()]) for (const [name, words] of [["Teas", /Teas open\./], ["Next", /Part 2\./]] as const) {
+      for (const step of [name, use("left_click", { target: at(170, name === "Teas" ? 130 : 230) })]) {
+        const one = await orders("/own-links", step, device);
+        assert.match(one.page, words, one.name);
+        assert.doesNotMatch(one.said, /not (pressed|checked|followed)/, one.name);
+      }
+    }
+  });
+
+  test("where a press leads is held to what was checked, whatever the page changed for it to lead elsewhere", async () => {
+    for (const page of ["base", "pushed", "itself", "itself-sent", "moved", "drawn", "walled-base", "walled-pushed", "walled-moved", "walled-sent"]) {
+      const one = await orders(`/leads-${page}`, there);
+      assert.equal(one.ordered, false, one.name);
+      assert.match(one.said, /leads elsewhere now[^]*not checked[^]*not followed/, one.name);
+    }
+  });
+
+  test("a part of a picture that is a link, and a link in a drawing, are read as links and followed", async () => {
+    for (const y of [130, 230, 330]) assert.match((await orders("/drawn-links", use("left_click", { target: at(170, y) }))).page, /Found/, String(y));
+    assert.match((await orders("/drawn-links", use("left_click", { target: at(170, 430) }))).said, /Refused by a safeguard/);
+  });
+
+  test("a link that takes a note along as it is pressed is followed, and one that takes along what is to be done is not", async () => {
+    for (const device of [wide(), phone()]) for (const step of [there, "Teas"]) {
+      const one = await orders("/noted-links", step, device);
+      assert.match(one.page, /Two teas found/, one.name);
+    }
+    const added = await orders("/noted-links", "Next");
+    assert.match(added.said, /not checked, so it was not pressed/, added.name);
+    assert.doesNotMatch(added.page, /Two teas found/, added.name);
+  });
+
+  test("a form is not sent where its address changes as it is being sent, and typed text presses nothing that takes the focus from it", async () => {
+    for (const step of [there, use("key", { text: "Enter" })]) {
+      const sent = await orders("/sent-elsewhere", step);
+      assert.equal(sent.ordered, false, sent.name);
+      assert.match(sent.said, /not checked[^]*not followed/, sent.name);
+    }
+    for (const [page, name] of [["/hands-on", /Place order[^]*not pressed/], ["/hands-next", /"Next"[^]*not pressed/]] as const) {
+      const typed = await orders(page, use("type", { text: "1234 5678" }));
+      assert.equal(typed.ordered, false, typed.name);
+      assert.match(typed.said, name, typed.name);
+      assert.doesNotMatch(typed.said, /"Pressed"/, typed.name);
+    }
+  });
+
+  test("on a phone, a finger lifts from what it was put on: what has come to be another thing is told that the touch was broken off", async () => {
+    for (const step of [there, "Continue", use("left_click_drag", { from: at(170, 130), target: at(175, 130) })]) {
+      const one = await orders("/finger-turns", step, phone());
+      assert.equal(one.ordered, false, one.name);
+      assert.match(one.said, /as it was touched[^]*Place order[^]*not pressed/, one.name);
+      assert.match(one.page, /Heard: touchstart touchcancel(?! \w)/, one.name);
+    }
+  });
+
+  test("on a phone, there is no press where the page keeps the touch for itself, and a swipe moves nothing the page holds still", async () => {
+    for (const step of [there, "Hold"]) {
+      const kept = await touched("/keeps", step);
+      assert.match(kept.page, /Heard: touchstart touchend(?! \w)/, kept.said);
+    }
+    const drawn = (x: number, y: number, to: number) => touched("/still", use("left_click_drag", { from: at(x, y), target: at(x, to) }));
+    assert.match((await drawn(100, 280, 120)).page, /Page at 0\./, "over the part no finger moves");
+    assert.doesNotMatch((await drawn(100, 700, 400)).page, /Page at 0\./, "beside it");
+  });
+
+  test("a second look at a problem is not taken from another device than the one it was seen on", async () => {
+    let said = "";
+    const { outcome } = await run({ devices: [wide(), phone()] }, [
+      (turn) => [use("report_finding", { title: "Menu is cut off", what_was_seen: "Seen.", kind: "other", view: viewIn(turn) })],
+      () => [use("fresh_session", { reason: "The other device.", device: "d2" })],
+      () => [use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still so." })],
+      (turn) => { said = wordsOf(turn); return [answered(), finish()]; },
+    ]);
+    assert.match(said, /Not recorded: finding 1 was seen on [^]*what one shows says nothing of the other/);
+    assert.equal(outcome.findings[0]!.again, undefined);
   });
 
   test("with nothing said of cookies, nothing is said of them but the standing advice", async () => {

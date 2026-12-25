@@ -1666,7 +1666,7 @@ describe("the agent's page scripts", () => {
     } catch {
       return;
     }
-    for (const file of ["browser.ts", "core.ts"]) {
+    for (const file of ["browser.ts", "core.ts", "press.ts"]) {
       const built = transformSync(readFileSync(new URL(`../src/agent/${file}`, import.meta.url), "utf8"), { loader: "ts", keepNames: true, format: "esm" }).code;
       let calls = 0;
       for (let at = built.indexOf("valuate"); at >= 0; at = built.indexOf("valuate", at + 1)) {

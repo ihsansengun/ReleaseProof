@@ -8,7 +8,7 @@
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { CDPSession, Dialog, ElementHandle, Frame, JSHandle, Locator, Page, Route } from "playwright";
+import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Route } from "playwright";
 import { z } from "zod";
 import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
@@ -16,6 +16,7 @@ import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_P
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
+import { OWN_WORLD, PressGate, type Stopped } from "./press.ts";
 
 /**
  * The slot in which a component shows words of its own at a place in its page, or null. Of such words the browser tells
@@ -30,40 +31,6 @@ const slotAt = (one: Element, [x, y]: readonly [number, number]): Element | null
     if (Array.from(words.getClientRects()).some((part) => x >= part.left && x <= part.right && y >= part.top && y <= part.bottom)) return (node as Text).assignedSlot;
   }
   return null;
-};
-
-/**
- * What a visitor presses as one thing around an element, or null where it lies in none: the control it is in, by its
- * markup or its role, or else the largest part of the page around it that is under the hand pointer. Up through the page as
- * it is put together: out of a slot to where it is shown, out of a component to the element that holds it.
- */
-const controlOf = (one: Element): Element | null => {
-  const controls = `a, button, input, select, textarea, label, summary, option, [onclick], ${["button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option", "treeitem", "checkbox", "radio", "switch", "combobox", "slider", "spinbutton"].map((role) => `[role=${role}]`).join(", ")}`;
-  let pointed: Element | null = null;
-  for (let at: Element | null = one; at && at !== document.body && at !== document.documentElement; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
-    if (at.matches(controls)) return at;
-    if (getComputedStyle(at).cursor === "pointer") pointed = at;
-  }
-  return pointed;
-};
-
-/**
- * Whether what lies at a place is still what was checked there: the same control, or, where neither lies in one, the same
- * part of the page. No function in it has a name: what runs this file adds a call of its own to each that has, which no page knows.
- */
-const isStill = (now: Element, [was, control, nowIn]: readonly [Element, Element | null, Element | null]): boolean => {
-  if (control || nowIn) return control === nowIn;
-  for (const [outer, inner] of [[was, now], [now, was]] as const) {
-    for (let at: Element | null = inner; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) if (at === outer) return true;
-  }
-  return false;
-};
-
-/** Tells an element of a finger at a place in its page, as the browser tells of one. Whether the page took it for itself: the browser then makes no press and no scroll of it. */
-const tellFinger = (one: Element, [kind, x, y]: readonly [string, number, number]): boolean => {
-  const finger = new Touch({ identifier: 1, target: one, clientX: x, clientY: y, pageX: x + scrollX, pageY: y + scrollY, screenX: x, screenY: y, radiusX: 1, radiusY: 1, force: kind === "touchend" ? 0 : 1 });
-  const down = kind === "touchend" ? [] : [finger];
-  return !one.dispatchEvent(new TouchEvent(kind, { bubbles: true, cancelable: true, composed: true, touches: down, targetTouches: down, changedTouches: [finger] }));
 };
 
 /** Whether a finger drawn so far over an element scrolls something, as the page allows it (`touch-action`): the page, or a part of it that scrolls by itself and has room left that way. */
@@ -82,8 +49,9 @@ const scrollsUnder = (one: Element, [across, down]: readonly [number, number]): 
 
 /** What lies at a place in the window (`AgentBrowser.at`). `place`: that place in the page it lies in, a frame's own where it lies in one. */
 type Found = { readonly element: ElementHandle<Element>; readonly closed: boolean; readonly slot?: ElementHandle<Element>; readonly place: readonly [number, number] };
-/** What is to be pressed: what was found, and the control it lay in when it was, if any. */
-type Aim = Found & { readonly control: JSHandle<Element | null> };
+
+/** What came of a press: what is said to have been done, and what more is to be said of it. */
+type Struck = { readonly verb: "Clicked" | "Pressed" | "Touched"; readonly words: string };
 
 /** The most one scroll moves the page, as a share of the window: the rest stays in view, so that nothing is passed over between two scrolls. */
 const MOST_OF_WINDOW = 0.9;
@@ -1499,6 +1467,7 @@ export class AgentBrowser {
 
   constructor(private readonly session: Session, readonly start: URL, private readonly limits: BrowserLimits, readonly held: Held = new Held(), readonly reach: Reach = new Reach()) {
     this.page = session.page;
+    this.gate = new PressGate(this.page);
     this.size = session.page.viewportSize() ?? DESKTOP;
     this.origin = new URL(session.baseUrl).origin;
     this.lastOwn = start.toString();
@@ -1570,6 +1539,8 @@ export class AgentBrowser {
     this.note(`The page showed a dialog of the browser (${what}) saying ${this.told(message, 300)} (in quotes: the page's words). This run answers such dialogs itself and ${answered}. A visitor would have seen it and chosen: what the page shows now may depend on that answer, so do not report what follows from it as a fault of the site on this alone.`, on);
   }
 
+  /** Holds every press to what was checked, in the page itself (`press.ts`). */
+  private readonly gate: PressGate;
   private control?: CDPSession;
   /** The browser's own control channel for the window, for asking what lies at a place (`at`). */
   private async controlOf(): Promise<CDPSession> {
@@ -1642,6 +1613,7 @@ export class AgentBrowser {
   private async listen(): Promise<void> {
     const control = await this.controlOf();
     await control.send("Page.enable");
+    await this.gate.stand(this.session.context, control);
     this.mainId = (await control.send("Page.getFrameTree")).frameTree.frame.id;
     control.on("Page.frameRequestedNavigation", (event) => this.wasAsked(event.frameId === this.mainId, event.url, event.reason));
     // A load of a new document in the window is counted (`navigate`, `place`).
@@ -1660,6 +1632,7 @@ export class AgentBrowser {
     if (!own || this.apart.has(frame)) return;
     this.apart.set(frame, own);
     await own.send("Page.enable").catch(() => undefined);
+    await this.gate.standIn(own).catch(() => undefined);
     own.on("Page.frameRequestedNavigation", (event) => this.wasAsked(false, event.url, event.reason));
     await this.watchHops(own, false).catch(() => undefined);
   }
@@ -2178,7 +2151,6 @@ export class AgentBrowser {
         const { from, target } = input as z.infer<typeof inputs.left_click_drag>;
         const found = await this.at(from.x, from.y);
         if (!found) throw new Failed(`Nothing is at (${from.x}, ${from.y}).`, "not-found");
-        const aim = await this.aimed(found);
         const { element, slot } = found;
         for (const one of slot ? [element, slot] : [element]) {
           await this.mayLeave(one);
@@ -2187,7 +2159,8 @@ export class AgentBrowser {
         await guard?.before("click", { element, ...(slot ? { landsOn: slot } : {}) });
         this.hold(element);
         this.session.acting = "click";
-        const other = await this.draw(from, target, aim);
+        await this.opened("Not dragged", { drawn: true });
+        const other = await this.draw(from, target, found);
         return this.acted("click", `Dragged from (${from.x}, ${from.y}) to (${target.x}, ${target.y}).${other}`, await this.describe(element));
       }
       case "scroll": {
@@ -2303,7 +2276,11 @@ export class AgentBrowser {
           await guard?.before("click", { element });
           this.hold(element);
           this.session.acting = "click";
-          await field.setChecked(value === true || value === "true" || value === 1, { timeout: 4_000 });
+          await this.opened("Not set");
+          const set = await field.setChecked(value === true || value === "true" || value === 1, { timeout: 4_000 }).catch((error: unknown) => ({ error }));
+          const stopped = await this.gate.over();
+          if (stopped) throw new Failed(`Not set: what lay there changed as it was pressed. ${await this.instead(stopped)} Look again, then retry.`, "browser");
+          if (set) throw set.error;
           return this.acted("click", `Set ${target.ref}.`, await this.describe(element));
         }
         await this.maySend(element, false);
@@ -2367,6 +2344,12 @@ export class AgentBrowser {
       if (element) await guard?.before(enters ? "press" : "click", enters ? { element, key: "Enter" } : { element });
       else await guard?.before("press", { key: press.whole });
     } else await guard?.before("press", element ? { element, key: press.whole } : { key: press.whole });
+    // A frame that has the focus as a whole is what the key goes to, and with nothing in focus the page is.
+    const frame = element ? await element.contentFrame().catch(() => null) : this.page.mainFrame();
+    if (enters || (base === "Space" && !focus.editable)) {
+      const whole = (await frame?.evaluateHandle(() => document.body).catch(() => undefined))?.asElement();
+      await this.opened("Not pressed", {}, whole ? [whole] : []);
+    } else await this.gate.openForKeys([...new Set([this.page.mainFrame(), ...(frame ? [frame] : []), ...(element ? [await element.ownerFrame().catch(() => null)] : [])])].filter((one) => one !== null));
     this.session.acting = "press";
     // The held keys go down, the one key is pressed, and they come up: never a chord for the browser to take apart its own way.
     for (const key of held) await this.page.keyboard.down(key);
@@ -2375,6 +2358,8 @@ export class AgentBrowser {
     } finally {
       for (const key of [...held].reverse()) await this.page.keyboard.up(key).catch(() => undefined);
     }
+    const stopped = await this.gate.over();
+    if (stopped) throw new Failed(`What the key was to press changed as the key went down. ${await this.instead(stopped)} See what the page did, then press what you mean to.`, "browser");
   }
 
   /**
@@ -2406,7 +2391,11 @@ export class AgentBrowser {
       if (index > 0) await this.press(ENTER);
       if (piece === "") continue;
       this.session.acting = "fill";
+      await this.gate.openForKeys([(await element.ownerFrame().catch(() => null)) ?? this.page.mainFrame()]);
       await this.page.keyboard.type(piece, { delay: 8 });
+      // A space presses what has come to have the focus meanwhile, where that is no field.
+      const stopped = await this.gate.over();
+      if (stopped) throw new Failed(`Not all of it was typed: something else came to have the focus meanwhile. ${await this.instead(stopped)} See what the field holds, then go on from there.`, "browser");
     }
     return this.acted("fill", done, await this.describe(element));
   }
@@ -2703,56 +2692,54 @@ export class AgentBrowser {
     return this.arrived(opened ? "Opened the page." : "The page was not opened.", opened);
   }
 
-  /** What was found at a place, to be pressed: with the control it lies in, as it is before anything is done. */
-  private async aimed(found: Found): Promise<Aim> {
-    return { ...found, control: await (found.slot ?? found.element).evaluateHandle(controlOf) };
+  /**
+   * Opens the gate for the press the safeguards have just let through, right before it is made. `found`: what is pressed
+   * without having been read by them, as it is now. Where the gate does not answer, nothing would hold the press to
+   * what was checked, and there is none.
+   */
+  private async opened(not: string, how: { drawn?: boolean } = {}, found: readonly ElementHandle<Element>[] = []): Promise<void> {
+    if (await this.gate.open([...(this.session.guard?.passed ?? []), ...found.map((element) => ({ element }))], how)) return;
+    await this.gate.over();
+    throw new Failed(`${not}: what was checked could not be held to until it was pressed (the page may be changing). Look again, then retry.`, "browser");
+  }
+
+  /** What the gate stopped of a press, in words for the agent: what the press would have landed on. `spot`: where it was made, for where the gate cannot say. */
+  private async instead(stopped: Stopped, spot?: { x: number; y: number }): Promise<string> {
+    const on = stopped.on ?? (spot && (await this.at(spot.x, spot.y).catch(() => undefined))?.element);
+    const what = on ? await this.describe(on) : "";
+    const named = what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
+    if (stopped.kind === "leads") return `It leads elsewhere now, or sends its form elsewhere${named}. That was not checked, so it was not followed.`;
+    return `Something else is there now${named}, which was not checked, so it was not pressed.`;
   }
 
   /**
-   * What lies at a place in the window now, in words for the agent, where that is no longer what was checked. Undefined
-   * where it is. The browser presses whatever is there: a notice that closed meanwhile has what lay under it pressed, which
-   * nobody looked at. So this is asked right before a press, with the pointer there already.
+   * Presses what was checked at a place in the window, `count` times, and nothing that has come in its place (`press.ts`).
+   * On a phone what is pressed, and nothing else, is told of a finger first, and there is no press where the page takes
+   * that for itself, as the browser has it. The press is a mouse's there too: a finger's lands on what is near it, and on
+   * what is under it once it lifts, whatever was checked.
    */
-  private async changedAt({ x, y }: { x: number; y: number }, aim: Aim): Promise<string | undefined> {
-    const now = await this.at(x, y).catch(() => undefined);
-    if (!now) return "";
-    const thing = now.slot ?? now.element;
-    // One of another page, or of the same page loaded anew, cannot be held against it: it is another.
-    const still = await thing
-      .evaluateHandle(controlOf)
-      .then((nowIn) => thing.evaluate(isStill, [aim.slot ?? aim.element, aim.control, nowIn] as const))
-      .catch(() => false);
-    if (still) return undefined;
-    const what = await this.describe(thing);
-    return what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
-  }
-
-  /**
-   * Presses what was checked at a place in the window, `count` times, and nothing that has come in its place. On a phone
-   * what is pressed, and nothing else, is told of a finger first, and there is no press where the page takes that for
-   * itself, as the browser has it. The press is a mouse's there too: a finger's lands on what is near it, and on what is
-   * under it once it lifts, whatever was checked. Answers with what is to be said of it, if anything.
-   */
-  private async strike(spot: { x: number; y: number }, aim: Aim, count: number): Promise<{ words: string; pressed: boolean }> {
-    const { place: [x, y] } = aim;
+  private async strike(spot: { x: number; y: number }, on: ElementHandle<Element>, place: readonly [number, number], count: number): Promise<Struck> {
     const touched = this.session.phone === true && count === 1;
-    if (touched) {
-      const on = aim.slot ?? aim.element;
-      const taken = await on.evaluate(tellFinger, ["touchstart", x, y] as const).catch(() => false);
-      if ((await on.evaluate(tellFinger, ["touchend", x, y] as const).catch(() => false)) || taken) return { words: "", pressed: true };
-    }
-    await this.page.mouse.move(spot.x, spot.y);
-    for (let nth = 1; nth <= count; nth++) {
-      const other = await this.changedAt(spot, aim);
-      if (other !== undefined) {
-        if (touched) return { words: ` What lay there changed as it was touched, before it was pressed. Something else is there now${other}, which was not checked, so it was not pressed. See what the page did, and click that by itself if you mean to.`, pressed: false };
-        if (nth > 1) return { words: ` The page changed after ${nth === 2 ? "the first click" : "two clicks"}. Something else is there now${other}, which was not checked, so it was not pressed.`, pressed: true };
-        throw new Failed(`Not clicked: what lay there changed as the pointer came to it. Something else is there now${other}, which was not checked, so it was not pressed. Look again, then click what you mean to.`, "browser");
-      }
-      await this.page.mouse.down({ clickCount: nth });
-      await this.page.mouse.up({ clickCount: nth });
-    }
-    return { words: "", pressed: true };
+    const heard: string[] = [];
+    if (touched) for (const kind of ["touchstart", "touchend"] as const) if (!heard.includes("changed")) heard.push(await this.gate.finger(on, kind, place));
+    const changed = heard.includes("changed");
+    // All of it is sent at once, as each part is judged where it lands: a page that draws itself anew all the time gets few chances to do so in between.
+    if (!changed && !heard.includes("taken")) await this.page.mouse.click(spot.x, spot.y, { clickCount: count });
+    const done = await this.struck(count, spot, touched);
+    return changed && done.words === "" ? { verb: "Touched", words: " The page went away as it was touched, or could not be told of the touch: nothing was pressed. See what it did." } : done;
+  }
+
+  /** What came of a press once it is over, by what the gate stopped of it. Where the page heard nothing of it, the step has failed. */
+  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean): Promise<Struck> {
+    const stopped = await this.gate.over();
+    if (!stopped) return { verb: "Clicked", words: "" };
+    const other = await this.instead(stopped, spot);
+    const see = "See what the page did, and click that by itself if you mean to.";
+    const made = stopped.clicks - (stopped.kind === "leads" ? 1 : 0);
+    if (count > 1 && (made > 0 || stopped.elsewhere)) return { verb: "Clicked", words: ` The page changed after ${made > 1 ? "two clicks" : "the first click"}. ${other}` };
+    if (stopped.kind === "touch" || (stopped.kind === "pointerdown" && touched)) return { verb: "Touched", words: ` What lay there changed as it was touched, before it was pressed. ${other} ${see}` };
+    if (stopped.kind === "pointerdown") throw new Failed(`Not clicked: what lay there changed as the pointer came to it. ${other} Look again, then click what you mean to.`, "browser");
+    return { verb: "Pressed", words: ` What lay there changed as it was pressed. ${other} ${see}` };
   }
 
   /**
@@ -2760,33 +2747,36 @@ export class AgentBrowser {
    * else, is told of a finger drawn so. Where the page takes that for itself, that is all, as the browser has it. Where it
    * does not, what a finger there would scroll is scrolled as far. Answers with what is to be said of it, if anything.
    */
-  private async draw(from: { x: number; y: number }, to: { x: number; y: number }, aim: Aim): Promise<string> {
+  private async draw(from: { x: number; y: number }, to: { x: number; y: number }, { element, slot, place }: Found): Promise<string> {
     const [across, down] = [to.x - from.x, to.y - from.y];
+    let taken = false;
+    let changed = false;
     if (this.session.phone) {
-      const on = aim.slot ?? aim.element;
-      let taken = false;
-      for (let step = 0; step <= 11; step++) {
+      const on = slot ?? element;
+      for (let step = 0; step <= 11 && !changed; step++) {
         const [kind, part] = step === 0 ? ["touchstart", 0] as const : step <= 10 ? ["touchmove", step / 10] as const : ["touchend", 1] as const;
-        taken = (await on.evaluate(tellFinger, [kind, aim.place[0] + across * part, aim.place[1] + down * part] as const).catch(() => false)) || taken;
+        const heard = await this.gate.finger(on, kind, [place[0] + across * part, place[1] + down * part]);
+        taken ||= heard === "taken";
+        changed = heard === "changed";
       }
-      if (taken) return "";
-      if (await on.evaluate(scrollsUnder, [across, down] as const).catch(() => false)) {
+      if (!taken && !changed && (await on.evaluate(scrollsUnder, [across, down] as const).catch(() => false))) {
         await this.page.mouse.move(from.x, from.y);
         await this.page.mouse.wheel(-across, -down);
-        return "";
+        taken = true;
       }
     }
-    await this.page.mouse.move(from.x, from.y);
-    const other = await this.changedAt(from, aim);
-    if (other !== undefined) {
-      const words = `hat lay where the drag begins changed before the pointer went down. Something else is there now${other}, which was not checked, so it was not pressed.`;
-      if (this.session.phone) return ` W${words}`;
-      throw new Failed(`Not dragged: w${words} Look again, then retry.`, "browser");
+    if (!taken && !changed) {
+      await this.page.mouse.move(from.x, from.y);
+      await this.page.mouse.down();
+      await this.page.mouse.move(to.x, to.y, { steps: 10 });
+      await this.page.mouse.up();
     }
-    await this.page.mouse.down();
-    await this.page.mouse.move(to.x, to.y, { steps: 10 });
-    await this.page.mouse.up();
-    return "";
+    const stopped = await this.gate.over();
+    if (!stopped) return "";
+    if (["pointerup", "mouseup", "drop"].includes(stopped.kind)) return ` The page was not told that it was let go. ${await this.instead(stopped, to)}`;
+    const words = await this.instead(stopped, from);
+    if (stopped.kind === "pointerdown" && !this.session.phone) throw new Failed(`Not dragged: what lay where the drag begins changed before the pointer went down. ${words} Look again, then retry.`, "browser");
+    return ` What lay where the drag begins changed as it was ${stopped.kind === "touch" || stopped.kind === "pointerdown" ? "touched" : "pressed"}. ${words}`;
   }
 
   /**
@@ -2886,14 +2876,14 @@ export class AgentBrowser {
     let struck: ElementHandle<Element> | undefined;
     /** Where the click is made, and of what, where that is by the place and not by the browser's own way to an element. */
     let spot: { x: number; y: number } | undefined;
-    let aim: Aim | undefined;
+    let aim: Found | undefined;
     if (target.type === "coordinate") {
       if (target.x < 0 || target.y < 0 || target.x >= this.size.width || target.y >= this.size.height) throw new Failed(`(${target.x}, ${target.y}) is outside the window (${this.size.width}×${this.size.height}). Scroll what you want into view first.`, "form");
       const found = await this.at(target.x, target.y);
       if (!found) throw new Failed(`Nothing is at (${target.x}, ${target.y}).`, "not-found");
       ({ element, slot: struck } = found);
       spot = target;
-      aim = await this.aimed(found);
+      aim = found;
     } else {
       const named = this.locator(target.ref);
       element = (await named.elementHandle({ timeout: 4_000 }).catch(() => null)) ?? undefined;
@@ -2909,7 +2899,7 @@ export class AgentBrowser {
         if (!found) throw new Failed(`Nothing of ${target.ref} lies in the window, so it cannot be clicked. Look at the page again.`, "browser");
         if (found.over) throw new Failed(this.covered(target.ref, await this.describe(found.there.element)), "browser");
         spot = { x: found.x, y: found.y };
-        aim = await this.aimed(found.there);
+        aim = found.there;
         if (found.there.closed) element = found.there.element;
         else struck = found.there.slot ?? found.there.element;
       }
@@ -2933,13 +2923,19 @@ export class AgentBrowser {
     // The page's background is no part of the page: a click on empty space is shown on no element.
     if (what !== BACKGROUND) this.hold(element);
     this.session.acting = "click";
-    let other = { words: "", pressed: true };
+    await this.opened("Not clicked");
+    let done: Struck = { verb: "Clicked", words: "" };
     for (const key of held) await this.page.keyboard.down(key);
     try {
-      if (spot && aim) other = await this.strike(spot, aim, count);
+      if (spot && aim) done = await this.strike(spot, aim.slot ?? aim.element, aim.place, count);
       // By reference the browser checks first that the click would reach the element: one covered by another is not clicked, and the model is told what covers it.
-      else if (target.type === "ref") await this.locator(target.ref).click({ timeout: 4_000 });
+      else if (target.type === "ref") {
+        const clicked = await this.locator(target.ref).click({ timeout: 4_000 }).catch((error: unknown) => ({ error }));
+        done = await this.struck(count, undefined, false);
+        if (clicked && done.words === "") throw clicked.error;
+      }
     } catch (error) {
+      if (error instanceof Failed) throw error;
       // What covers it is told by its first tag. A value in it may hold the mark a tag ends with: values are taken out first.
       await this.refresh();
       const words = this.takenOut((error as Error).message);
@@ -2950,7 +2946,7 @@ export class AgentBrowser {
       for (const key of [...held].reverse()) await this.page.keyboard.up(key).catch(() => undefined);
     }
     const named = what === BACKGROUND ? ` (${BACKGROUND}, no part of the page)` : what ? ` (as the page names it: ${what})` : "";
-    return this.acted("click", target.type === "coordinate" ? `${other.pressed ? "Clicked" : "Touched the page"} at (${target.x}, ${target.y})${named}.${other.words}` : `${other.pressed ? "Clicked" : "Touched"} ${target.ref}${named}.${other.words}`, what);
+    return this.acted("click", target.type === "coordinate" ? `${done.verb === "Touched" ? "Touched the page" : done.verb} at (${target.x}, ${target.y})${named}.${done.words}` : `${done.verb} ${target.ref}${named}.${done.words}`, what);
   }
 
   /**
@@ -3047,7 +3043,7 @@ export class AgentBrowser {
           .catch(() => ({ x: 0, y: 0 }));
         const found = await control.send("DOM.getNodeForLocation", { x: Math.round(px + scrolled.x), y: Math.round(py + scrolled.y), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false });
         // The facts are asked in a world of script of the engine's own, where nothing the page defined is in the way.
-        const world = await control.send("Page.createIsolatedWorld", { frameId: found.frameId, worldName: "releaseproof" });
+        const world = await control.send("Page.createIsolatedWorld", { frameId: found.frameId, worldName: OWN_WORLD });
         const apart = await control.send("DOM.resolveNode", { backendNodeId: found.backendNodeId, executionContextId: world.executionContextId });
         if (!apart.object.objectId) throw new Error("The node at that place could not be resolved.");
         const facts = (await control.send("Runtime.callFunctionOn", { objectId: apart.object.objectId, functionDeclaration: HIT_FACTS, returnByValue: true })).result.value as { closed: boolean; frame: boolean };
@@ -3332,7 +3328,7 @@ export class AgentBrowser {
       const worlds = new Map<string, Promise<number>>();
       const worldOf = (frameId: string): Promise<number> => {
         let world = worlds.get(frameId);
-        if (!world) worlds.set(frameId, (world = control.send("Page.createIsolatedWorld", { frameId, worldName: "releaseproof" }).then((made) => made.executionContextId)));
+        if (!world) worlds.set(frameId, (world = control.send("Page.createIsolatedWorld", { frameId, worldName: OWN_WORLD }).then((made) => made.executionContextId)));
         return world;
       };
       const frames = new Map<number | "whole", Promise<Area | undefined>>();
