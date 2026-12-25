@@ -1164,7 +1164,8 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "component-name": `<button data-testid="component-name"><svg data-icon="DeleteOutline" width="20" height="20"><rect width="20" height="20"/></svg></button>`,
     "file": `<button data-testid="file"><img width="20" height="20" src="/pictures/trash.svg"></button>`,
     "sign": `<button data-testid="sign">\u{1F5D1}\uFE0F</button>`,
-    "invites": `<button data-testid="invites" title="Invite a friend">${DRAWN}</button>`,
+    "invites": `<button data-testid="invites" title="Invite a friend">+</button>`,
+    "pays": `<button data-testid="pays" title="Place order">\u2192</button>`,
   };
   /** What a visitor presses all the time, and nothing is taken away by it. */
   const allowed: Record<string, string> = {
@@ -1176,7 +1177,10 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "tab": `<button data-testid="tab">Drafts <i title="Remove tab">\u00d7</i></button>`,
     "card": `<a data-testid="card" href="#guide"><img alt="How to delete a photo" ${PICTURE}> Photo guide</a>`,
     "row": `<div data-testid="row">Album 3 <button title="Delete">${DRAWN}</button></div>`,
-    "beside": `<div>How do I delete my account? <button data-testid="beside">${DRAWN}</button></div>`,
+    "beside": `<div title="How to delete an account">How do I delete my account? <button data-testid="beside">${DRAWN}</button></div>`,
+    "one-of-two": `<div title="Edit or delete"><button data-testid="one-of-two">${DRAWN}</button> <button>${DRAWN}</button></div>`,
+    "tools": `<div data-testid="tools" style="width:400px"><button title="Edit">${DRAWN}</button> <button title="Delete">${DRAWN}</button></div>`,
+    "typed": `<input data-testid="typed" value="Blue" title="Words to remove">`,
     "field-named-so": `<form data-testid="field-named-so" onclick="event.preventDefault()"><svg width="20" height="20"><rect width="20" height="20"/></svg><input type="hidden" name="children" value="2"></form>`,
     "words-and-class": `<button data-testid="words-and-class" class="btn delete-safe">Save</button>`,
     "described": `<button data-testid="described" aria-describedby="later">Save</button><p id="later">You can delete it later.</p>`,
@@ -1195,7 +1199,7 @@ test("a control is judged by every way it says what it is: a note, a picture's n
         await s.run("navigate", { path: `/${name}` });
         const press = await s.run("click", { element: { by: "testid", value: name } });
         assert.equal(press.ok, false, name);
-        assert.match(press.output, name === "invites" ? /send something to another person/ : /this control deletes, removes or cancels something/, name);
+        assert.match(press.output, name === "invites" ? /send something to another person/ : name === "pays" ? /the step would pay/ : /this control deletes, removes or cancels something/, name);
       } finally {
         await s.close();
       }
