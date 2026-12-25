@@ -22,7 +22,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { addressesIn, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, WRITE_LIMITS, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, WRITE_LIMITS, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -504,10 +504,21 @@ test("the addresses a write carries are read out of it as they are written there
   for (const [address, host] of [["anna@mugs.example", "mugs.example"], ["info@cups.example", "mugs.example"], ["info@notmugs.example", "mugs.example"], ["info@example", "mugs.example"], ["info@hosting.example", "mugs.hosting.example"], ["info.anna@mugs.example", "mugs.example"]] as const) assert.equal(ofTheSite(address, host), false, `${address} on ${host}`);
 });
 
+test("a stranger's address stops a write where the test typed it or where it says to whom something goes, and not where it is told of a thing", () => {
+  const stops = (body: string, typed: string[] = [], address = "http://shop.localhost/x") => writesToStranger(new URL(address), body, (one) => one === "sam@test.example", typed);
+  const anna = "anna@company.com";
+  for (const body of ["to=anna%40company.com&x=1", JSON.stringify({ email: anna, text: "Hello" }), JSON.stringify({ recipients: [{ name: "Anna", email: anna }] }), JSON.stringify({ data: { cc: anna } }), JSON.stringify({ invite: { emails: [anna] } }), `data=${encodeURIComponent(JSON.stringify({ to: anna }))}`, '--x\r\ncontent-disposition: form-data; name="send_to"\r\n\r\nanna@company.com\r\n--x--', "<to>anna@company.com</to>", "friend[email]=anna%40company.com"]) assert.equal(stops(body), true, body);
+  assert.equal(stops("", [], "http://shop.localhost/invite/anna%40company.com"), true);
+  assert.equal(stops("", [], "http://shop.localhost/x?to=anna%40company.com"), true);
+  for (const body of [JSON.stringify({ id: 5, seller: { email: anna } }), JSON.stringify({ item: { maker: { name: "Anna", contact: anna } } }), JSON.stringify({ state: { page: { owner: anna } } }), "item[seller_email]=anna%40company.com&id=5", JSON.stringify({ email: "sam@test.example" }), "a=1", ""]) assert.equal(stops(body), false, body);
+  // What the test typed is its own doing, wherever a page puts it.
+  assert.equal(stops(JSON.stringify({ item: { note: `ask ${anna}` } }), ["ask Anna@company.com"]), true);
+});
+
 test("an action sends nothing that holds a stranger's address, and the website's own general mailbox passes", async () => {
   const script = (name: string, to: string) => `<button onclick="fetch('/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: '${to}', text: 'A test' }) })">${name}</button>`;
   const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Team</h1>${script("One", "anna.real@company.com")}${script("Two", "info@shop.localhost")}${script("Three", "anna@shop.localhost")}
-    <button onclick="fetch('/notes/bob%40company.com', { method: 'POST' })">Four</button>
+    <button onclick="fetch('/notes/bob%40company.com', { method: 'POST' })">Four</button><button onclick="fetch('/basket', { method: 'POST', body: JSON.stringify({ id: 5, seller: { email: 'anna.real@company.com' } }) })">Eight</button>
     <form method="post" action="/share"><label>Send to <select name="to"><option value="bob@company.com">Bob</option></select></label><button>Five</button></form>
     <form method="post" action="/write"><input type="hidden" name="recipient" value="sales@shop.localhost"><label>Message <textarea name="message">Hello</textarea></label><button>Six</button></form>
     <form method="post" action="/write"><input type="hidden" name="recipient" value="anna@shop.localhost"><button>Seven</button></form>`));
@@ -524,8 +535,10 @@ test("an action sends nothing that holds a stranger's address, and the website's
     assert.deepEqual(sent(), []);
     assert.equal((await at.click("Two")).error, false);
     await at.session.page.waitForTimeout(150);
+    await at.click("Eight");
+    await at.session.page.waitForTimeout(150);
     assert.equal((await at.click("Six")).error, false);
-    assert.deepEqual(sent(), ["/notes", "/write"]);
+    assert.deepEqual(sent(), ["/notes", "/basket", "/write"]);
   } finally {
     await at.close();
     await shop.close();

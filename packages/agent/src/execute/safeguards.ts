@@ -1625,6 +1625,50 @@ export function addressesIn(url: URL, body: string): string[] {
   return values.flatMap((value) => value.replace(/\\u0040/g, "@").replace(/:\/\/[^\s/"'@]*@/g, "://").match(ADDRESS) ?? []).filter((address) => !isFile(address));
 }
 
+/** A field that says to whom something goes, by the words of its name. */
+const RECIPIENT = /^(to|cc|bcc|send to|recipients?|receivers?|addressees?|invit\w*|friends?|colleagues?|share (with|to)|guests?|notify|emails)\b/i;
+/** A field for an address and nothing else. At the top of what is sent it is whom that is about; further in, it belongs to a thing. */
+const ONLY_AN_ADDRESS = /^(e ?mails?|mails?|e ?mail address(es)?|address(es)?)$/i;
+/**
+ * Whether a write would reach somebody who is not the test's own: it holds an address that the test may not write to
+ * (`mayReceive`), and the test typed it (`typed`), or the field it stands in says to whom something goes, or no field
+ * tells whose it is. The address of whoever sells a thing, sent along with the thing, is none.
+ */
+export function writesToStranger(url: URL, body: string, mayReceive: (address: string) => boolean, typed: readonly string[]): boolean {
+  const strange = (text: string): string[] => (text.match(ADDRESS) ?? []).map((one) => one.toLowerCase()).filter((one) => !mayReceive(one));
+  const wrote = new Set(typed.flatMap(strange));
+  const carried = addressesIn(url, body).map((one) => one.toLowerCase()).filter((one) => !mayReceive(one));
+  if (carried.length === 0) return false;
+  /** Each address in a field that is read here, and whether that field says that something goes to it. */
+  const goes = new Map<string, boolean>();
+  const walk = (value: unknown, names: readonly string[]): void => {
+    if (value !== null && typeof value === "object") {
+      for (const [key, inner] of Object.entries(value)) walk(inner, Array.isArray(value) ? names : [...names, words(key).trim()]);
+      return;
+    }
+    const text = String(value);
+    if (/^\s*[[{]/.test(text)) {
+      try {
+        return walk(JSON.parse(text), names);
+      } catch {
+        // Not JSON: a text that begins so.
+      }
+    }
+    const to = names.some((name) => RECIPIENT.test(name)) || (names.length === 1 && ONLY_AN_ADDRESS.test(names[0]!));
+    for (const address of strange(text)) goes.set(address, (goes.get(address) ?? false) || to);
+  };
+  const fields = (pairs: Iterable<[string, string]>): void => {
+    for (const [key, value] of pairs) walk(value, key.split(/[[\].]+/).filter(Boolean).map((name) => words(name).trim()));
+  };
+  fields(url.searchParams);
+  try {
+    walk(JSON.parse(body), []);
+  } catch {
+    fields(/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : new URLSearchParams(body));
+  }
+  return carried.some((address) => wrote.has(address) || (goes.get(address) ?? true));
+}
+
 /** The names of mailboxes that nobody in particular reads. */
 const GENERAL_MAILBOX = /^(info|contact|support|sales|hello|hi|help|office|shops?|stores?|services?|enquir(y|ies)|inquir(y|ies)|no-?reply|do-?not-?reply|mail|team|care|feedback|bookings?|reservations?|newsletter)$/;
 /** What a website's name may have before it where the same website is meant, in its own test environment too. */
@@ -2024,6 +2068,8 @@ export class SessionGuard {
   private submitting = false;
   /** What was read of each control the current action was let through on: a press is held to it (`agent/press.ts`). */
   passed: { readonly element: ElementHandle<Element>; readonly facts: ControlFacts }[] = [];
+  /** What was typed into fields in this session, the last of it, for what may be sent to whom (`writesToStranger`). In memory only. */
+  private typed: string[] = [];
   /** Where the current action's link leads that names somebody to write to (`checkControl`), and the page it stands on. */
   private leadsToSomebody?: { to: string; from: string };
   /** Every page such a link leads to: it is one whenever the window is on it. */
@@ -2632,7 +2678,7 @@ export class SessionGuard {
       return route.abort("blockedbyclient");
     }
     // Whatever control or script sends it: no action of an agent's sends anything to a person.
-    if (this.mayChange && (acted || loads) && addressesIn(url, body).some((one) => !this.mayReceive(one))) {
+    if (this.mayChange && (acted || loads) && writesToStranger(url, body, (one) => this.mayReceive(one), this.typed)) {
       this.noteRefused(url, method, type, "holds an e-mail address this run did not make");
       this.interfere("foreign-address", sent, type);
       return route.abort("blockedbyclient");
@@ -2857,6 +2903,7 @@ export class SessionGuard {
     if (tool === "fill" && given.element && typeof given.text === "string") {
       await this.checkTyping(given.element, given.text);
       this.toSomebody?.typed.push(given.text);
+      this.typed = [...this.typed, given.text].slice(-200);
     }
     if (tool === "select" && given.element && typeof given.option === "string") await this.checkChoice(given.element, given.option);
     if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControls([given.element, ...(given.landsOn ? [given.landsOn] : [])], tool === "press");
