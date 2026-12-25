@@ -216,10 +216,10 @@ describe("sharing a test out", () => {
   });
 
   test("each part has every limit of the instructions, and nothing of what was left out of the test", () => {
-    const brief = briefOf(12, 0, { noLookups: true, stayOnStartPage: true, checksLeftOut: 2, devicesLeftOut: 1 });
+    const brief = briefOf(12, 0, { noLookups: true, stayOnStartPage: true, checksLeftOut: 2, devicesLeftOut: 1, placesDropped: { checks: ["c1"] } });
     for (const lane of lanesOf(brief, 4)) {
       assert.deepEqual([lane.brief.stayOnStartPage, lane.brief.noFormSubmission, lane.brief.noLookups, lane.brief.otherLimits, lane.brief.unclear, lane.brief.summary], [true, true, true, ["Do not open the chat."], ["Which menu is meant."], "Look at the menu"]);
-      assert.deepEqual([lane.brief.checksLeftOut, lane.brief.devicesLeftOut], [undefined, undefined]);
+      assert.deepEqual([lane.brief.checksLeftOut, lane.brief.devicesLeftOut, lane.brief.placesDropped], [undefined, undefined, undefined]);
     }
   });
 
@@ -519,6 +519,14 @@ describe("putting the parts together", () => {
     assert.deepEqual(notOnEach(checks.map((one) => ({ ...one, devices: ["d1", "d3"] })), devices, brief.cookies).map((one) => one.id), ["c2", "c3"]);
     // An answer that is not asked for on a device takes what is asked for after it alone away from there as well.
     assert.deepEqual(notOnEach([check("c2", "holds", "Fine.", { devices: ["d1"], askedOnly: { cookies: ["reject"] } })], devices, [said("accept"), { ...said("reject"), devices: ["d1"] }]), []);
+  });
+
+  test("a part that has an answer to a cookie notice for its other checks alone does not say it of this one", () => {
+    const brief = narrowed(briefOf(2, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] }), { c1: { cookies: ["accept"] }, c2: { devices: ["d1"] } });
+    const parts = lanesOf(brief, 2);
+    assert.deepEqual(shown(parts), ["d1 | accept+reject | c1 c2", "d2 | accept | c1"]);
+    const { checks } = mergeOutcomes(brief, parts.map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.")) }) })));
+    assert.equal(checks[0]!.note, "On desktop, 1280×800: holds. Fine. On phone, 412×839: holds. Fine.");
   });
 
   test("a check that one part alone carried out is as that part left it", () => {
