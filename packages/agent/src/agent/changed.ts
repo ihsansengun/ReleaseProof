@@ -10,7 +10,7 @@ export type Taken = "answered" | "error" | "tried";
 export type SentRequest = { method: string; path?: string; status?: number };
 
 export type Changed = {
-  /** The made-up accounts whose address the website was given, each by its placeholder, at the step that sent it first. */
+  /** The made-up accounts the website was given, each by the placeholder of its address, or as one it knows by a user name alone, at the step that sent it first. */
   accounts: { address: string; step: number; taken: Taken }[];
   /** The forms that were sent, one for each action that sent one, whatever number of requests it made (`requests`). */
   forms: { step: number; page?: string; requests: SentRequest[]; taken: Taken }[];

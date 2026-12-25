@@ -1319,6 +1319,49 @@ function asksByField(key: string, value: unknown): boolean {
 /** "list[action]" is judged as "action". */
 const innermost = (key: string): string => key.replace(/\]$/, "").split("[").pop() ?? key;
 
+/** Every field a body holds, at any depth, by its innermost name: of JSON, of a multipart body or of a form's. Read in memory to decide, and never kept. */
+function fieldsIn(body: string): [key: string, value: unknown][] {
+  const found: [string, unknown][] = [];
+  const walk = (key: string, value: unknown, depth: number): void => {
+    if (value === null || typeof value !== "object") found.push([key, value]);
+    // What stands in a list goes by the list's name.
+    else if (depth <= 8) for (const [name, inner] of Object.entries(value)) walk(Array.isArray(value) ? key : name, inner, depth + 1);
+  };
+  try {
+    walk("", JSON.parse(body), 0);
+    return found;
+  } catch {
+    // Not JSON: a multipart or a form body.
+  }
+  return (/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)]).map(([key, value]) => [innermost(key), value]);
+}
+
+/**
+ * Whether a body is GraphQL that only asks: every operation in it a query, by what stands outside its braces, where a
+ * word in a text, a note or a field's name counts for nothing. One that is sent by a name alone cannot be told to be.
+ */
+export function asksToRead(body: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const operations = Array.isArray(parsed) ? parsed : [parsed];
+  return operations.length > 0 && operations.every((operation) => {
+    const query = (operation as { query?: unknown } | null)?.query;
+    if (typeof query !== "string") return false;
+    let depth = 0;
+    let outside = "";
+    for (const [token] of query.matchAll(/"""[^]*?"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*|[A-Za-z_]\w*|[{}()]/g)) {
+      if (token === "{" || token === "(") outside += depth++ === 0 ? ` ${token}` : "";
+      else if (token === "}" || token === ")") depth -= 1;
+      else if (depth === 0 && /^\w/.test(token)) outside += ` ${token}`;
+    }
+    return /^ (query\b|\{)/.test(outside.replace(/^( fragment \w+ on \w+ \{)+/, "")) && !/ (mutation|subscription)\b/.test(outside);
+  });
+}
+
 /** What the GraphQL mutations a body carries are called: each operation's name, and the fields it selects first. */
 export function mutationsIn(body: string): string[] {
   if (!/mutation/i.test(body)) return [];
@@ -1346,15 +1389,18 @@ export function asksToDelete(url: URL, body: string): boolean {
   if (url.pathname.split("/").some((part) => saysDeletes(decoded(part)))) return true;
   if ([...url.searchParams].some(([key, value]) => asksByField(innermost(key), value))) return true;
   if (mutationsIn(body).some(saysDeletes)) return true;
-  const walk = (value: unknown, depth: number): boolean =>
-    depth <= 8 && value !== null && typeof value === "object" && Object.entries(value).some(([key, inner]) => asksByField(key, inner) || walk(inner, depth + 1));
-  try {
-    return walk(JSON.parse(body), 0);
-  } catch {
-    // Not JSON: a multipart or a form body.
-  }
-  const fields = /content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)];
-  return fields.some(([key, value]) => asksByField(innermost(key), value));
+  return fieldsIn(body).some(([key, value]) => asksByField(key, value));
+}
+
+/** A field for the name somebody signs in by. One called "name" alone is taken for it where there is none of these. */
+const USER_NAME_FIELD = /^(user([-_ ]?(name|login))?|login([-_ ]?name)?|log|uname|nick([-_ ]?name)?|handle|screen[-_ ]?name|account([-_ ]?name)?|member([-_ ]?name)?|pseudo(nym)?|identifier)$/i;
+const PASSWORD_FIELD = /pass(word|wd|phrase|code)?$|^pass|pwd/i;
+/** The user name that is sent together with a password: what a website that asks for no e-mail address knows an account by. `isPassword`: whether a value is one the run entered as a password. */
+export function userNameIn(url: URL, body: string, isPassword: (value: string) => boolean): string | undefined {
+  const fields = [...[...url.searchParams].map(([key, value]): [string, unknown] => [innermost(key), value]), ...fieldsIn(body)].filter((field): field is [string, string] => typeof field[1] === "string" && field[1].trim() !== "");
+  if (!fields.some(([key, value]) => isPassword(value) || PASSWORD_FIELD.test(key))) return undefined;
+  const named = fields.find(([key]) => USER_NAME_FIELD.test(key)) ?? fields.find(([key]) => key.toLowerCase() === "name");
+  return named?.[1].trim().toLowerCase();
 }
 
 /** The words that say an address deletes when it is opened. "Cancel" is none of them: it most often only shows a page. */
@@ -1706,6 +1752,37 @@ export class Safeguards {
     this.issued.add(address.toLowerCase());
   }
 
+  /** The passwords an agent's run entered, and the user names it sent with one: to know an account by its name (`accountsIn`). In memory only. */
+  private readonly passwords = new Set<string>();
+  private readonly userNames = new Set<string>();
+  /** Remembers a password the run enters. */
+  enters(password: string): void {
+    this.passwords.add(password);
+  }
+
+  /**
+   * The accounts a request gives the website that are not counted yet: each made-up address it carries, or, where it
+   * carries none, the user name it sends with a password. A name sent together with an address is that account's.
+   */
+  accountsIn(url: URL, body: string): { by: "address" | "name"; value: string }[] {
+    const carried = `${url.href}\n${body}`;
+    const name = userNameIn(url, body, (value) => this.passwords.has(value));
+    if (this.madeUpIn(carried).length === 0) return name === undefined || this.userNames.has(name) || this.counted.has(name) ? [] : [{ by: "name", value: name }];
+    return this.madeUpIn(carried).filter((address) => !this.counted.has(address)).map((value) => ({ by: "address", value }));
+  }
+
+  /** Notes the user name of a request that is sent on: from then on it is known. */
+  knows(url: URL, body: string): void {
+    const name = userNameIn(url, body, (value) => this.passwords.has(value));
+    if (name !== undefined) this.userNames.add(name);
+  }
+
+  /** The addresses the run made up that a text carries. */
+  private madeUpIn(text: string): string[] {
+    const lower = text.toLowerCase();
+    return [...this.issued].filter((address) => lower.includes(address) || lower.includes(encodeURIComponent(address)));
+  }
+
   /** Remembers an address the manifest supplies, of an account or a fixture. */
   declare(value: unknown): void {
     if (typeof value === "string") {
@@ -1725,14 +1802,7 @@ export class Safeguards {
 
   /** An address the run made up that a text carries and that has not yet been counted as an account. */
   uncountedIn(text: string): string | undefined {
-    return this.allUncountedIn(text)[0];
-  }
-
-  /** Every one of them. */
-  allUncountedIn(text: string): string[] {
-    if (text === "") return [];
-    const lower = text.toLowerCase();
-    return [...this.issued].filter((address) => !this.counted.has(address) && (lower.includes(address) || lower.includes(encodeURIComponent(address))));
+    return text === "" ? undefined : this.madeUpIn(text).find((address) => !this.counted.has(address));
   }
 
   /**
@@ -2411,18 +2481,7 @@ export class SessionGuard {
       if (byPage && browserRequestAllowed(this.policy!(), { url: url.toString(), method, resourceType: type, isNavigation: request.isNavigationRequest(), byPage: true })) {
         this.notePage(url, method, PAGE_REQUEST_OUTCOMES["let-through"]);
       }
-      // An address of the site that carries a made-up account's e-mail address gives it to the website, as a write does.
-      if (this.mayChange && url.origin === this.origin) {
-        const read = {};
-        for (const address of this.run.allUncountedIn(url.href)) {
-          if (this.admitAccount(address, read)) continue;
-          this.noteRefused(url, method, type, "a limit on writes was reached");
-          this.interfere("write-limit", sent, type, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
-          return route.abort("blockedbyclient");
-        }
-        this.answered.set(request, read);
-      }
-      return route.fallback();
+      return this.mayChange && url.origin === this.origin ? this.read(route, request, url, "", sent) : route.fallback();
     }
     // A write to another website: the request filter refuses it, whoever sends it (`refusedOnTheWay`).
     if (url.origin !== this.origin) return route.fallback();
@@ -2440,6 +2499,8 @@ export class SessionGuard {
     if (!allowed) return route.fallback();
     const acted = this.acted.has(request);
     const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
+    // Many websites send with POST what they only ask for.
+    if (this.mayChange && !loads && asksToRead(body)) return this.read(route, request, url, body, sent);
     if (this.opensOnly && acted) {
       this.noteRefused(url, method, type, "would send something to another person");
       this.interfere("sends-to-others", sent, type);
@@ -2451,12 +2512,15 @@ export class SessionGuard {
       this.interfere("foreign-address", sent, type);
       return route.abort("blockedbyclient");
     }
-    const address = this.run.uncountedIn(body);
-    if (address !== undefined && !this.admitAccount(address)) {
-      this.noteRefused(url, method, type, "a limit on writes was reached");
-      this.interfere("write-limit", sent, type, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
-      return route.abort("blockedbyclient");
-    }
+    const uncounted = this.run.uncountedIn(body);
+    const given = this.mayChange ? this.run.accountsIn(url, body) : uncounted === undefined ? [] : [{ by: "address", value: uncounted } as const];
+    if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, method, type, sent);
+    // An agent's run counts an account once something is sent: a limit met after this has the website given none.
+    const counts = (): void => {
+      for (const one of given) this.admitAccount(one);
+      if (this.mayChange) this.run.knows(url, body);
+    };
+    if (!this.mayChange) counts();
     // A submission: a write of a form the run's action submitted (by its control, or by Enter in one of its fields),
     // or a POST that loads a document into the page. An action counts once, however many writes it sends. Every other
     // write an action of the run sets off (a page's own call as a link is followed, say, or a link's ping) counts once
@@ -2472,6 +2536,7 @@ export class SessionGuard {
         }
         this.current = { action: this.action, submission };
       }
+      if (this.mayChange) counts();
       const entry = { ...sent };
       this.current.submission.requests.push(entry);
       this.answered.set(request, entry);
@@ -2484,9 +2549,28 @@ export class SessionGuard {
       this.interfere("write-limit", sent, type, stop);
       return route.abort("blockedbyclient");
     }
+    if (this.mayChange) counts();
     this.writes.push(write);
     this.answered.set(request, write);
     return route.fallback();
+  }
+
+  /** A request that only asks, on its way to the website in an agent's functional test: a made-up account in it is given to the website all the same, and is counted. */
+  private read(route: Route, request: Request, url: URL, body: string, sent: { method: string; path?: string }): Promise<void> {
+    const given = this.run.accountsIn(url, body);
+    if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, sent.method, request.resourceType(), sent);
+    const read = {};
+    for (const one of given) this.admitAccount(one, read);
+    this.run.knows(url, body);
+    if (given.length > 0) this.answered.set(request, read);
+    return route.fallback();
+  }
+
+  /** Stops a request that would give the website one account more than a run may use. */
+  private pastAccounts(route: Route, url: URL, method: string, type: string, sent: { method: string; path?: string }): Promise<void> {
+    this.noteRefused(url, method, type, "a limit on writes was reached");
+    this.interfere("write-limit", sent, type, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
+    return route.abort("blockedbyclient");
   }
 
   /** A request's origin and path as the record names them: decoded, nothing of the test data, at most `most` characters. */
@@ -2519,10 +2603,10 @@ export class SessionGuard {
     return shown.length > most ? `${shown.slice(0, most)}…` : shown;
   }
 
-  private admitAccount(address: string, read?: { status?: number }): boolean {
-    const shown = this.session.vault.scrub(address);
-    const account = { address: shown !== address ? shown : "a made-up address", ...this.where(), ...(read ? { read } : {}) };
-    if (!this.run.admitAccount(address, account)) return false;
+  private admitAccount({ by, value }: { by: "address" | "name"; value: string }, read?: { status?: number }): boolean {
+    const shown = this.session.vault.scrub(value);
+    const account = { address: shown !== value ? shown : by === "name" ? "a user name" : "a made-up address", ...this.where(), ...(read ? { read } : {}) };
+    if (!this.run.admitAccount(value, account)) return false;
     this.accounts.push(account);
     return true;
   }
@@ -2703,6 +2787,11 @@ export class SessionGuard {
     this.run.issue(address);
   }
 
+  /** Remembers a password that is entered in this session (`Safeguards.accountsIn`). */
+  enters(password: string): void {
+    this.run.enters(password);
+  }
+
   /** Remembers the addresses in test data the manifest supplies for this session. */
   declare(data: unknown): void {
     this.run.declare(data);
@@ -2785,7 +2874,7 @@ export class SessionGuard {
     if (url !== undefined && !requestAllowed(this.session.writes, upper, url.pathname)) this.refuse("request-filter", `${upper} ${form ?? "that address"} is not among the writes this run may send.`);
     if (this.run.scope !== "functional") return;
     const address = this.run.uncountedIn(text);
-    if (address !== undefined && !this.admitAccount(address)) this.raise(this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
+    if (address !== undefined && !this.admitAccount({ by: "address", value: address })) this.raise(this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
     const submission: Submission = { ...this.where(), tool: "api_request", page: this.pathOf(this.session.page.url()), form, requests: [{ ...this.own }] };
     if (!this.admitSubmission(submission)) this.raise(this.stopOf("submission-limit", this.run.writesSent()));
     this.current = { action: this.action, submission };

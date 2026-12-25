@@ -21,7 +21,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { addressesIn, asksToDelete, deletesWhenOpened, ofTheSite, Pacer, Safeguards, WRITE_LIMITS, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, WRITE_LIMITS, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -127,6 +127,92 @@ test("the write past the run's limit is refused, the agent is told in a plain se
     const next = await at.click("Other page", "link");
     assert.equal(next.error, false, wordsOf(next));
     assert.deepEqual(at.session.guard!.declinedActions().map(({ kind }) => kind), ["submission-limit", "submission-limit"], "each is kept for the report, once");
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("a query sent with POST is a read, and what cannot be told to be one is a change", () => {
+  const read = (query: unknown, more: object = {}) => asksToRead(JSON.stringify({ query, ...more }));
+  for (const query of ["query List { items { id } }", "{ items { id } }", "query A($id: ID = 5) { item(id: $id) { ...F } } fragment F on Item { name }", '# mutation\nquery { search(q: "mutation { x }") { id } }', "query { me { subscription { ends } } }"]) assert.equal(read(query), true, query);
+  assert.equal(asksToRead(JSON.stringify([{ query: "{ a }" }, { query: "query { b }" }])), true);
+  for (const query of ["mutation { itemAdd(id: 1) { id } }", "query A { a } mutation B { b }", "subscription { news }", "mugs", "fragment F on Item { name }", "", 5, undefined]) assert.equal(read(query), false, String(query));
+  for (const body of ["", "query=mugs", "[]", "{}", JSON.stringify([{ query: "{ a }" }, { query: "mutation { b }" }]), JSON.stringify({ operationName: "List", extensions: { persistedQuery: {} } })]) assert.equal(asksToRead(body), false, body);
+});
+
+test("queries sent with POST use up none of what a test may send, and are no change in its record", async () => {
+  const ask = (name: string, query: string) => `<button onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: '${query}' }) })">${name}</button>`;
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "{}" : `<h1>Shop</h1>${ask("List", "query List { items { id } }")}${ask("Rename", "mutation { itemRename(id: 5) { id } }")}`));
+  const safeguards = quick();
+  const at = await browserOn(shop.baseUrl, { safeguards, limits: functional() });
+  try {
+    for (let n = 0; n < 3; n += 1) assert.equal((await at.click("List")).error, false);
+    await at.session.page.waitForTimeout(150);
+    assert.equal(shop.writes().length, 3);
+    assert.deepEqual([safeguards.submissionsLeft, safeguards.record.created.writes.length], [WRITE_LIMITS.submissions, 0]);
+    assert.equal((await at.click("Rename")).error, false);
+    assert.deepEqual([safeguards.submissionsLeft, safeguards.record.created.writes.length], [WRITE_LIMITS.submissions - 1, 1]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("an account is counted by a user name as by an address, each once, and none of which nothing was sent", async () => {
+  const join = (action: string, inside: string, button: string) => `<form method="post" action="${action}">${inside}<label>Password <input name="p" type="password"></label><button>${button}</button></form>`;
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : hit.path === "/both" ? join("/join", `<label>Username <input name="user[login]"></label><label>Email <input name="email"></label>`, "Sign up") : join("/enter", `<label>Username <input name="username"></label>`, "Go in")));
+  const safeguards = quick();
+  const accounts = madeUpAccounts();
+  const at = await browserOn(shop.baseUrl, { safeguards, limits: functional(accounts), accounts });
+  const counted = () => safeguards.record.created.accounts.map(({ address }) => address);
+  const send = async (path: string, button: string, fields: Record<string, string>) => {
+    await at.browser.run("navigate", { url: path });
+    for (const [name, value] of Object.entries(fields)) assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(name, new RegExp(`textbox "${name}"`)) }, value })).error, false, name);
+    return wordsOf(await at.click(button));
+  };
+  const Password = "{{secret:account1.password}}";
+  try {
+    // A name given with an address is that account's: signing in with it later counts no other.
+    await send("/both", "Sign up", { Username: "tester1", Email: "{{secret:account1.email}}", Password });
+    await send("/", "Go in", { Username: "Tester1", Password });
+    assert.deepEqual(counted(), ["{{secret:account1.email}}"]);
+    await send("/", "Go in", { Username: "tester2", Password });
+    await send("/", "Go in", { Username: "tester2", Password: "another-made-up-1" });
+    await send("/", "Go in", { Username: "tester3", Password: "another-made-up-1" });
+    assert.deepEqual(counted(), ["{{secret:account1.email}}", "a user name", "a user name"]);
+    const before = shop.writes().length;
+    assert.match(await send("/", "Go in", { Username: "tester4", Password }), /^Not sent: this test has already used the 3 made-up accounts it may use\./m);
+    assert.equal(shop.writes().length, before);
+    assert.doesNotMatch(JSON.stringify(safeguards.record), /tester\d/, "no value that was typed is in the record");
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+  // Past the limit on what is sent, nothing goes out, and so no account does.
+  const spent = quick();
+  for (let n = 0; n < WRITE_LIMITS.submissions; n++) spent.admitWrite({ scenario: "agent", attempt: "first", step: 1, tool: "click", method: "POST", path: "/before" });
+  const club = await site((_, response) => page(response, `<h1>Club</h1><label>Email <input name="email" id="e"></label><button onclick="fetch('/join', { method: 'POST', body: JSON.stringify({ email: e.value }) })">Sign up</button>`));
+  const other = await browserOn(club.baseUrl, { safeguards: spent, limits: functional(accounts), accounts });
+  try {
+    await other.browser.run("form_input", { target: { type: "ref", ref: await other.refOf("Email", /textbox "Email"/) }, value: "{{secret:account1.email}}" });
+    assert.match(wordsOf(await other.click("Sign up")), /^Not sent: this test has already sent the 20 forms and other changes it may send\./m);
+    assert.deepEqual([club.writes().length, spent.record.created.accounts.length], [0, 0]);
+  } finally {
+    await other.close();
+    await club.close();
+  }
+});
+
+test("two made-up accounts in one sending are two", async () => {
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "ok" : `<h1>Shop</h1><label>First <input id="a"></label><label>Second <input id="b"></label><button onclick="fetch('/pair', { method: 'POST', body: JSON.stringify({ a: a.value, b: b.value }) })">Save both</button>`));
+  const safeguards = quick();
+  const accounts = madeUpAccounts();
+  const at = await browserOn(shop.baseUrl, { safeguards, limits: functional(accounts), accounts });
+  try {
+    for (const [name, value] of [["First", "{{secret:account1.email}}"], ["Second", "{{secret:account2.email}}"]] as const) await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(name, new RegExp(`textbox "${name}"`)) }, value });
+    assert.equal((await at.click("Save both")).error, false);
+    assert.deepEqual(safeguards.record.created.accounts.map(({ address }) => address), ["{{secret:account1.email}}", "{{secret:account2.email}}"]);
   } finally {
     await at.close();
     await shop.close();
@@ -1049,7 +1135,7 @@ test("an agent signs up, and signs in again in a browser that knows nobody, with
     });
     assert.equal(report.safeguards!.scope, "functional");
     assert.deepEqual([report.safeguards!.created.accounts.length, report.safeguards!.created.submissions.length, report.safeguards!.created.writes.length], [1, 2, 0]);
-    assert.match(text, /^Made-up accounts whose address the website was given: 1 of the 3 a test may use\.$/m);
+    assert.match(text, /^Made-up accounts the website was given: 1 of the 3 a test may use\.$/m);
     assert.match(text, /^- `\{\{secret:account1\.email\}\}`, first at step 8: the website answered\.$/m);
     assert.match(text, /^Forms sent: 2\.$/m);
     assert.match(text, /^- Step 15, on `\/enter`: POST `\/enter`, answered with 303\.$/m);

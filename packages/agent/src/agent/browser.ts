@@ -2513,6 +2513,7 @@ export class AgentBrowser {
     if (password && !field) throw new Failed(NOT_A_PASSWORD_FIELD, "refused", DECLINED.password);
     const refused = field && !password ? passwordNotEntered(real, functional) : undefined;
     if (refused !== undefined) throw new Failed(refused, "refused", DECLINED.password);
+    if (field) this.session.guard?.enters(real);
     return { text: real, password };
   }
 
