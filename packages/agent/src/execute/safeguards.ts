@@ -1468,10 +1468,12 @@ export function asksToDelete(url: URL, body: string): boolean {
 /** A field for the name somebody signs in by. One called "name" alone is taken for it where there is none of these. */
 const USER_NAME_FIELD = /^(user([-_ ]?(name|login))?|login([-_ ]?name)?|log|uname|nick([-_ ]?name)?|handle|screen[-_ ]?name|account([-_ ]?name)?|member([-_ ]?name)?|pseudo(nym)?|identifier)$/i;
 const PASSWORD_FIELD = /pass(word|wd|phrase|code)?$|^pass|pwd/i;
+/** Whether a write holds a password: by the name of a field, or by a value the run entered as one (`isPassword`). */
+const holdsPassword = (url: URL, body: string, isPassword: (value: string) => boolean): boolean => [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => typeof value === "string" && value.trim() !== "" && (isPassword(value) || PASSWORD_FIELD.test(innermost(key))));
 /** The user name that is sent together with a password: what a website that asks for no e-mail address knows an account by. `isPassword`: whether a value is one the run entered as a password. */
 export function userNameIn(url: URL, body: string, isPassword: (value: string) => boolean): string | undefined {
   const fields = [...url.searchParams, ...fieldsIn(body)].flatMap(([key, value]): [string, string][] => (typeof value === "string" && value.trim() !== "" ? [[innermost(key), value]] : []));
-  if (!fields.some(([key, value]) => isPassword(value) || PASSWORD_FIELD.test(key))) return undefined;
+  if (!holdsPassword(url, body, isPassword)) return undefined;
   const named = fields.find(([key]) => USER_NAME_FIELD.test(key)) ?? fields.find(([key]) => key.toLowerCase() === "name");
   return named?.[1].trim().toLowerCase();
 }
@@ -1566,8 +1568,16 @@ const ADDRESS_FIELD = /\be-?mail\b/i;
 
 // ---- to whom something goes: an agent's own test that may change the website (`SessionGuard.mayChange`) ------------
 
-/** A control that names somebody to write to. Many only open the website's own form for it. */
-const CONTACTS = /\b(contact|message|e-?mail|write\s+to)\s+(the\s+)?(seller|vendor|host|owner|landlord|agent|author|member|user|advertiser|poster|recruiter|employer|candidate)s?\b/gi;
+/** The page an address is of: without its query, and without a place on it, but with the page that a site's own script draws ("#/ask/5"). */
+const pageOf = (address: string): string => address.replace(/\?[^#]*/, "").replace(/#(?!!?\/).*$/, "");
+/** Whether a write carries something that was typed, in its address or its body, however either writes it. A word or two of a few letters counts only where it is all a field holds. */
+function carriesTyped(url: URL, body: string, typed: readonly string[]): boolean {
+  const even = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const values = [...url.searchParams, ...fieldsIn(body)].map(([, value]) => even(String(value)));
+  const all = [...values, even(decoded(url.pathname)), even(body)];
+  // The body is read byte by byte: what was typed is looked for as it was typed and as its bytes read.
+  return typed.flatMap((text) => [text, Buffer.from(text, "utf8").toString("latin1")]).map(even).some((text) => text !== "" && (text.length < 4 ? values.includes(text) : all.some((one) => one.includes(text))));
+}
 /** A visitor who has no account is a guest too: the word names somebody else only where the form asks for an address beside the guest's, or says whose guest. */
 const GUEST = /\bguests?\b/i;
 const SOMEBODYS_GUEST = /\bguests\b|\b(your|their|other|additional|extra|each|every|another|invited?)\s+guest\b|\bguest'?s\s+(e-?mail|name|address|phone)\b/i;
@@ -1864,6 +1874,11 @@ export class Safeguards {
     return this.madeUpIn(carried).filter((address) => !this.counted.has(address)).map((value) => ({ by: "address", value }));
   }
 
+  /** Whether a request holds a password, by the name of a field or by what a run entered as one: it signs in or up. */
+  holdsPassword(url: URL, body: string): boolean {
+    return holdsPassword(url, body, (value) => this.passwords.has(value));
+  }
+
   /** Notes the user name of a request that is sent on: from then on it is known. */
   knows(url: URL, body: string): void {
     const name = userNameIn(url, body, (value) => this.passwords.has(value));
@@ -1999,8 +2014,12 @@ export class SessionGuard {
   private submitting = false;
   /** What was read of each control the current action was let through on: a press is held to it (`agent/press.ts`). */
   passed: { readonly element: ElementHandle<Element>; readonly facts: ControlFacts }[] = [];
-  /** Whether the current action pressed a control that names somebody to write to, for the form it may open (`checkControl`): it sends nothing. */
-  private opensOnly = false;
+  /** Where the current action's link leads that names somebody to write to (`checkControl`), and the page it stands on. */
+  private leadsToSomebody?: { to: string; from: string };
+  /** Every page such a link leads to: it is one whenever the window is on it. */
+  private readonly somebodys = new Set<string>();
+  /** The page such a link opened, by the addresses it may have, with what was typed there, until the window leaves it: none of that is sent. `from`: the page the link stands on, where that is another. `told`: whether the agent has heard so. */
+  private toSomebody?: { pages: ReadonlySet<string>; from?: string | undefined; typed: string[]; told: boolean };
   /** Whether a write of the current action went on to the website. */
   private went = false;
   /** The submission the current action is making, once it has been counted. */
@@ -2596,7 +2615,8 @@ export class SessionGuard {
     const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
     // Many websites send with POST what they only ask for.
     if (this.mayChange && !loads && asksToRead(body)) return this.read(route, request, url, body, sent);
-    if (this.opensOnly && acted) {
+    // On a page for writing to somebody, whichever control or script sends it. To sign in there first is no message.
+    if (this.onPageToSomebody() && !this.run.holdsPassword(url, body) && carriesTyped(url, body, this.toSomebody!.typed)) {
       this.noteRefused(url, method, type, "would send something to another person");
       this.interfere("sends-to-others", sent, type);
       return route.abort("blockedbyclient");
@@ -2801,7 +2821,11 @@ export class SessionGuard {
     this.loading = false;
     this.committed = false;
     this.submitting = false;
-    this.opensOnly = false;
+    this.leadsToSomebody = undefined;
+    if (!this.onPageToSomebody()) {
+      const page = pageOf(this.session.page.url());
+      this.toSomebody = this.somebodys.has(page) ? { pages: new Set([page]), typed: [], told: true } : undefined;
+    }
     this.went = false;
     this.passed = [];
     this.keptBack = undefined;
@@ -2820,7 +2844,10 @@ export class SessionGuard {
     }
     if (tool === "navigate" && typeof given.path === "string") this.checkAddress(given.path);
     if (tool === "api_request") this.checkRequest(String(given.method), String(given.path), given.body);
-    if (tool === "fill" && given.element && typeof given.text === "string") await this.checkTyping(given.element, given.text);
+    if (tool === "fill" && given.element && typeof given.text === "string") {
+      await this.checkTyping(given.element, given.text);
+      this.toSomebody?.typed.push(given.text);
+    }
     if (tool === "select" && given.element && typeof given.option === "string") await this.checkChoice(given.element, given.option);
     if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControls([given.element, ...(given.landsOn ? [given.landsOn] : [])], tool === "press");
     if (PAGE_ACTIONS.has(tool)) this.unlooked = true;
@@ -2836,6 +2863,12 @@ export class SessionGuard {
     if (tool === "api_request") this.answerOwn(output);
     await this.settled();
     await this.settleAnswer();
+    if (this.leadsToSomebody !== undefined) {
+      const { to, from } = this.leadsToSomebody;
+      // The page may answer with another address, or show its form on the page the link is on: then only what is stopped says so.
+      this.toSomebody = { pages: new Set([to, from, pageOf(this.session.page.url())]), from: to === from ? undefined : from, typed: [], told: false };
+      this.somebodys.add(to);
+    }
     const pending = this.pending;
     this.pending = undefined;
     if (pending) this.raise(pending);
@@ -2885,6 +2918,18 @@ export class SessionGuard {
   /** Remembers the address of an identity made up for this session. */
   issue(address: string): void {
     this.run.issue(address);
+  }
+
+  /** Whether the window is on a page that a link which names somebody to write to has opened. */
+  private onPageToSomebody(): boolean {
+    return this.toSomebody !== undefined && this.toSomebody.pages.has(pageOf(this.session.page.url()));
+  }
+
+  /** The same, to be told: true once for each such page. */
+  opensToSomebody(): boolean {
+    if (!this.onPageToSomebody() || this.toSomebody!.told || this.toSomebody!.from === pageOf(this.session.page.url())) return false;
+    this.toSomebody!.told = true;
+    return true;
   }
 
   /** Remembers a password that is entered in this session (`Safeguards.accountsIn`). */
@@ -3115,11 +3160,9 @@ export class SessionGuard {
     // A plain link only opens a page; what that page would send is judged there. One that leads nowhere of its own opens
     // none: in an agent's functional test it is held to the rules as the button it is.
     const plainLink = facts.href !== null && !facts.submits && !(this.mayChange && facts.leadsNowhere);
-    // One that names somebody to write to and sends no form is pressed, for the form it may open: what it sends by itself is
-    // stopped on its way (`send`).
-    const opens = this.mayChange && !facts.submits && !plainLink && says.some((name) => TO_OTHERS.test(name)) && says.every((name) => !TO_OTHERS.test(name.replace(CONTACTS, " ")));
-    this.opensOnly ||= opens;
-    if ((says.some((name) => TO_OTHERS.test(name)) && !plainLink && !opens) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
+    const namesSomebody = says.some((name) => TO_OTHERS.test(name));
+    if (this.mayChange && plainLink && namesSomebody) this.leadsToSomebody = { to: pageOf(facts.href!), from: pageOf(this.session.page.url()) };
+    if ((namesSomebody && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
     if (facts.submits) {
@@ -3128,6 +3171,8 @@ export class SessionGuard {
       if ((toOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
       const ours = (value: string): boolean => this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase());
       if (this.mayChange && goesToSomebody(facts.fields, ours)) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
+      const message = facts.fields.some(({ type, text, value }) => value.trim() !== "" && !["hidden", "submit", "button", "image", "reset", "checkbox", "radio", "select"].includes(type) && (type === "textarea" || MESSAGE_FIELD.test(words(text)) || this.toSomebody?.typed.includes(value)));
+      if (this.onPageToSomebody() && message && !facts.fields.some(({ type }) => type === "password")) this.refuse("sends-to-others", "this form is on a page for writing to somebody else, and it would send them a message. This run sends nothing to anyone.");
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
     // In a dialog that asks only for a visitor's preferences, the step is refused and nothing is done, and the

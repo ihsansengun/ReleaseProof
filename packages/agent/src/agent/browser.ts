@@ -141,6 +141,9 @@ class Failed extends Error {
   }
 }
 
+/** Said once of a page that a link which names somebody to write to has opened, in a functional test. */
+const TO_SOMEBODY = "This page is there for writing to somebody else. What is typed on it is not sent for as long as the window is on it: look at it, and go on from there.";
+
 /** What the agent is told of a press that leads elsewhere by now, where it has no address to open by itself. */
 const PRESS_IT_AGAIN = "Press it again only if you mean where that goes now.";
 /** What the agent is told of a drag that was not made: a report is not to say of the site what this run did not do. */
@@ -2545,7 +2548,7 @@ export class AgentBrowser {
     const here = place && away === undefined && back === undefined ? await this.here() : undefined;
     // The page a window was opened from is named where the window has gone on to another since.
     const told = stops.map((stop) => (stop.on === this.page.url() ? stop.words : `${stop.words} The window was then on ${this.pageOf(stop.on)}.`));
-    const words = [said, ...told, away, back].filter((part): part is string => part !== undefined);
+    const words = [said, ...told, away, back, this.session.guard?.opensToSomebody() ? TO_SOMEBODY : undefined].filter((part): part is string => part !== undefined);
     if (here) words.push(here.words);
     const declined = away !== undefined ? DECLINED.away : back !== undefined ? DECLINED.left : stops[0]?.declined;
     return { parts: [text(words.join(" "))], error: declined !== undefined, ...(declined !== undefined ? { failure: "refused" as const, declined } : {}), changed: true, ...(target !== undefined ? { target } : {}), ...(here ? { at: here.at } : {}) };
