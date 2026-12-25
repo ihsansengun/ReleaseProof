@@ -451,12 +451,15 @@ function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
   return [...asRead, `The instructions name ${named.length} ways to answer a cookie notice (${named.map((answer) => COOKIE_WORDS[answer]).join("; ")}). Not each is known to have been tried from a clean start: ${gaps.join("; ")}.`];
 }
 
-/** Which parts were told to end before all of their items had an answer, in a sentence or two. None where there are none. */
+/**
+ * Which parts were told to end, and the limit that was near for them, a sentence for each limit. That is all code knows: it
+ * is not said to be why an item has no answer, for the agent may have had a reason of its own.
+ */
 function endedInTime(parts: readonly Carried[], names: readonly string[]): string[] {
-  const short = parts.flatMap(({ near, outcome }, part) => (near !== undefined && outcome.checks.some((check) => check.status === "could not tell" || check.status === "not checked") ? [{ near, name: names[part]! }] : []));
-  if (short.length === 0) return [];
-  const limits = [...new Set(short.map(({ near }) => near))];
-  return [`The ${limits.length === 1 ? "limit" : "limits"} on ${limits.join(" and ")} ${limits.length === 1 ? "was" : "were"} near before all of the test was done. ${short.length === 1 ? "This part was" : "These parts were"} asked to end there, with what ${short.length === 1 ? "it" : "they"} had seen: ${short.map(({ name }) => name).join("; ")}.`];
+  return [...new Set(parts.flatMap(({ near }) => near ?? []))].map((limit) => {
+    const told = names.filter((_name, part) => parts[part]!.near === limit);
+    return `${told.length === 1 ? "This part" : "These parts"} of the test ${told.length === 1 ? "was" : "were"} asked to end because the limit on ${limit} was near: ${told.join("; ")}.`;
+  });
 }
 
 /**
@@ -567,10 +570,10 @@ const LAST_MINUTES = 1;
 /** One call of a part's conversation: how long the conversation was with its answer, and what it cost. */
 export type Called = { tokens: number; usd: number };
 /** What the last turns of a part take, all together. `dearerUsd`: how much dearer its last call could be than one now, as the conversation grows until then. */
-export type Ahead = { tokens: number; usd: number; dearerUsd: number; minutes: number };
+export type Ahead = { tokens: number; usd: number; dearerUsd: number };
 
 /** What the last turns of a part will take, going by its calls so far: two at least. `written` and `answered`: the price of so many tokens as new words of a conversation, and as an answer. Pure. */
-export function aheadOf(calls: readonly Called[], minutesEach: number, written: (tokens: number) => number, answered: (tokens: number) => number): Ahead {
+export function aheadOf(calls: readonly Called[], written: (tokens: number) => number, answered: (tokens: number) => number): Ahead {
   // The first call writes to the cache all that the later ones read there: it says nothing of what a turn costs.
   const last = calls.slice(1).slice(-LAST_TURNS);
   const now = calls.at(-1)!.tokens;
@@ -579,22 +582,21 @@ export function aheadOf(calls: readonly Called[], minutesEach: number, written: 
     tokens: LAST_TURNS * now + grows * ((LAST_TURNS * (LAST_TURNS + 1)) / 2),
     usd: (LAST_TURNS * last.reduce((sum, one) => sum + one.usd, 0)) / last.length + answered(LAST_ANSWERS),
     dearerUsd: written(LAST_TURNS * grows),
-    minutes: LAST_TURNS * minutesEach,
   };
 }
 
 /**
- * Which limit of the run is so near that the parts still going have to end now. An agent may keep its answers for the
- * end: one that is stopped at a limit then leaves none, whatever it has seen. Pure.
+ * Which limit of the run is so near that a part has to end now. An agent may keep its answers for the end: one that is
+ * stopped at a limit then leaves none, whatever it has seen. What is spent is spent by all of the parts still going
+ * (`going`), so it has to be enough for the last turns of each. The time passes for all of them at once, so there a part
+ * goes by what its own last turns take (`minutes`), and a slow one ends no other. Pure.
  */
-export function nearing(left: { usd: number; tokens: number; minutes: number; dearest: number }, going: readonly Ahead[], maxMinutes: number): Limit | undefined {
+export function nearing(left: { usd: number; tokens: number; minutes: number; dearest: number }, going: readonly Ahead[], minutes: number, maxMinutes: number): Limit | undefined {
   const all = (of: (ahead: Ahead) => number): number => going.reduce((sum, one) => sum + of(one), 0);
-  const most = (of: (ahead: Ahead) => number): number => Math.max(0, ...going.map(of));
   if (left.tokens <= all((one) => one.tokens)) return "tokens";
   // The last of their calls, too, is only let through with room for the dearest answer it could get.
-  if (left.usd <= left.dearest + most((one) => one.dearerUsd) + all((one) => one.usd)) return "cost";
-  // They work at the same time: the slowest of them counts.
-  if (left.minutes <= Math.max(most((one) => one.minutes), Math.min(LAST_MINUTES, maxMinutes / 10))) return "time";
+  if (left.usd <= left.dearest + Math.max(0, ...going.map((one) => one.dearerUsd)) + all((one) => one.usd)) return "cost";
+  if (left.minutes <= Math.max(minutes, Math.min(LAST_MINUTES, maxMinutes / 10))) return "time";
   return undefined;
 }
 
@@ -638,11 +640,11 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
   /** What the last turns of each part still going will take. One that has not taken two yet is counted as the others are on average. */
   const ahead = (model: string): Ahead[] => {
     const going = parts.filter(({ ended }) => !ended);
-    const known = going.flatMap(({ calls, began: since }) =>
-      calls.length < 2 ? [] : [aheadOf(calls, (Date.now() - since) / 60_000 / calls.length, (tokens) => budget.billOf({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: tokens }, model), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model))],
+    const known = going.flatMap(({ calls }) =>
+      calls.length < 2 ? [] : [aheadOf(calls, (tokens) => budget.billOf({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: tokens }, model), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model))],
     );
     const usual = (of: (one: Ahead) => number): number => known.reduce((sum, one) => sum + of(one), 0) / Math.max(1, known.length);
-    return [...known, ...going.slice(known.length).map(() => ({ tokens: usual((one) => one.tokens), usd: usual((one) => one.usd), dearerUsd: usual((one) => one.dearerUsd), minutes: usual((one) => one.minutes) }))];
+    return [...known, ...going.slice(known.length).map(() => ({ tokens: usual((one) => one.tokens), usd: usual((one) => one.usd), dearerUsd: usual((one) => one.dearerUsd) }))];
   };
 
   const carry = async (lane: Lane, part: number): Promise<void> => {
@@ -670,7 +672,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         hasToEnd: ({ usage, model }, turnsLeft) => {
           own.calls.push({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model) });
           if (own.near !== undefined) return undefined;
-          own.near = turnsLeft <= LAST_TURNS ? "turns" : nearing(budget.left(), ahead(model), budget.limits.maxMinutes);
+          own.near = turnsLeft <= LAST_TURNS ? "turns" : nearing(budget.left(), ahead(model), (LAST_TURNS * (Date.now() - own.began)) / 60_000 / own.calls.length, budget.limits.maxMinutes);
           return own.near && lastCall(own.near);
         },
         mostFresh: () => freshFor(part),

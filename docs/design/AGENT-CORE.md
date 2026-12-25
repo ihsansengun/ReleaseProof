@@ -885,11 +885,12 @@ checks on two devices came to it with between about $0.50 and $1.40 of the $2 sp
 For a test of that length it can be set higher: the limit on cost holds as before.
 
 *Ending in good time.* An agent may keep its answers for the end, and one that is stopped at a limit leaves none. So each
-part is told once to end when the turns, the money, the tokens or the time are enough for only about three more turns of
-every part still going, with room for the dearest answer to the last call. It is to answer each item with what it has
-seen, and "could not tell" for what it has not looked at. Finish then waits for nothing more to be looked at. Where such a
-part had items without a clear answer, the result names it and the limit that was near. A test with one browser is told
-nothing of this.
+part is told once to end. Money and tokens are spent by all, so it is told when they are enough for only about three more
+turns of every part still going, with room for the dearest answer to the last call. Turns are its own, and the time
+passes for all at once, so there each part goes by three turns of its own: a slow part ends no quick one. It is to answer
+each item with what it has seen, and "could not tell" for what it has not looked at. Finish then waits for nothing more
+to be looked at. The result names each part that was told to end and the limit that was near, and no more: why an item has
+no answer is for the agent to say. A test with one browser is told nothing of this.
 
 *One report.* A check carried out by several holds only if it held in every part that was asked it. If it did not hold
 in one, it does not hold, and the report names that device; the others are named beside it with their own answer.
@@ -906,7 +907,8 @@ met it: an item answered as holding is then "could not tell", as with one browse
 code can be sure that they are one (the same page, kind and title, for the same item, on two devices): the finding then
 keeps both devices, places and pictures. Otherwise both stay.
 A part that fails or runs out ends no other. What it had is kept, what it did not get to is not checked, and the
-report says which part ended early and why. The run as a whole then did not finish.
+report says which part ended early and why. Where another part met a problem with such an item, its row names the finding.
+A note that is too long for the report is cut in the agents' words, never in what code says. The run as a whole then did not finish.
 
 *For whoever watches.* The live log stays one log of one scenario. A step has the number it has in the report, and
 `browser` says which browser took it. A reader that does not know the field can leave it out: each step names its own

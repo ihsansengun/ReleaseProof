@@ -170,30 +170,30 @@ describe("what each part may take", () => {
 
 describe("when the parts are told to end", () => {
   const plenty = { usd: 2, tokens: 3_000_000, minutes: 25, dearest: 0.2 };
-  /** Two parts whose last turns take 90,000 tokens, five cents and three quarters of a minute each, and one cent more as they grow. */
-  const two = [{ tokens: 90_000, usd: 0.05, dearerUsd: 0.01, minutes: 0.75 }, { tokens: 90_000, usd: 0.05, dearerUsd: 0.01, minutes: 0.75 }];
-  const near = (left: Partial<typeof plenty>, going = two) => nearing({ ...plenty, ...left }, going, 25);
+  /** Two parts whose last turns take 90,000 tokens and five cents each, and one cent more as they grow. */
+  const two = [{ tokens: 90_000, usd: 0.05, dearerUsd: 0.01 }, { tokens: 90_000, usd: 0.05, dearerUsd: 0.01 }];
+  /** Asked for a part whose own last turns take so many minutes. */
+  const near = (left: Partial<typeof plenty>, going = two, minutes = 0.75) => nearing({ ...plenty, ...left }, going, minutes, 25);
 
   test("while there is room for the last turns of every part still going, and for the dearest answer to the last of them", () => {
     assert.equal(near({}), undefined);
     assert.deepEqual([near({ tokens: 180_001 }), near({ tokens: 180_000 })], [undefined, "tokens"]);
     assert.deepEqual([near({ usd: 0.32 }), near({ usd: 0.3 })], [undefined, "cost"]);
-    // They work at the same time, so the slowest of them counts, and the last answers may take a minute.
+    // They work at the same time, so each goes by its own minutes, and the last answers may take one.
     assert.deepEqual([near({ minutes: 1.1 }), near({ minutes: 1 })], [undefined, "time"]);
-    assert.deepEqual([near({ minutes: 1.6 }, [two[0]!, { ...two[1]!, minutes: 1.5 }]), near({ minutes: 1.5 }, [two[0]!, { ...two[1]!, minutes: 1.5 }])], [undefined, "time"]);
+    assert.deepEqual([near({ minutes: 1.6 }, two, 1.5), near({ minutes: 1.5 }, two, 1.5)], [undefined, "time"]);
   });
 
   test("so later the fewer of them are left, and in a short test not from its start", () => {
     assert.deepEqual([near({ tokens: 180_000 }, two.slice(1)), near({ tokens: 90_000 }, two.slice(1))], [undefined, "tokens"]);
-    const quick = two.map((one) => ({ ...one, minutes: 0.05 }));
-    assert.deepEqual([nearing({ ...plenty, minutes: 0.9 }, quick, 1), nearing({ ...plenty, minutes: 0.1 }, quick, 1)], [undefined, "time"]);
+    assert.deepEqual([nearing({ ...plenty, minutes: 0.9 }, two, 0.05, 1), nearing({ ...plenty, minutes: 0.1 }, two, 0.05, 1)], [undefined, "time"]);
   });
 
   test("the last turns of a part are three as long as its conversation has become by then, and an answer to every item", () => {
-    const of = (...calls: [number, number][]) => aheadOf(calls.map(([tokens, usd]) => ({ tokens, usd })), 0.2, (tokens) => tokens / 1_000_000, (tokens) => tokens / 100_000);
+    const of = (...calls: [number, number][]) => aheadOf(calls.map(([tokens, usd]) => ({ tokens, usd })), (tokens) => tokens / 1_000_000, (tokens) => tokens / 100_000);
     // Growing by 2,000 a turn: 26, 28 and 30 thousand. The first call, which costs most, is not counted for what a turn costs.
     const grown = of([18_000, 0.5], [20_000, 0.01], [22_000, 0.02], [24_000, 0.03]);
-    assert.deepEqual({ ...grown, usd: Math.round(grown.usd * 1_000) / 1_000, minutes: Math.round(grown.minutes * 1_000) / 1_000 }, { tokens: 84_000, usd: 0.08, dearerUsd: 0.006, minutes: 0.6 });
+    assert.deepEqual({ ...grown, usd: Math.round(grown.usd * 1_000) / 1_000 }, { tokens: 84_000, usd: 0.08, dearerUsd: 0.006 });
     // One that became shorter is not taken to go on so.
     assert.equal(of([20_000, 0.5], [10_000, 0.01]).tokens, 30_000);
   });
@@ -518,16 +518,18 @@ describe("putting the parts together", () => {
     assert.deepEqual(plain.environment, { commitEstablished: "x" });
   });
 
-  test("parts that were told to end before they were done are named, with the limit that was near", () => {
+  test("parts that were told to end are named, with the limit that was near, and nothing is said of what they left open", () => {
     const told = (one: Partial<Parameters<typeof mergeOutcomes>[1][number]>, other: Partial<Parameters<typeof mergeOutcomes>[1][number]>, status: Check["status"] = "could not tell") =>
       mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { answers: [check("c1", "holds"), check("c2", status)] }), ...one }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { answers: [check("c1", "holds"), check("c2", status)] }), ...other }]);
     const both = told({ near: "tokens" }, { near: "tokens" });
-    assert.deepEqual(both.untried, [`The limit on tokens was near before all of the test was done. These parts were asked to end there, with what they had seen: ${ON_DESKTOP}; ${ON_PHONE}.`]);
+    assert.deepEqual(both.untried, [`These parts of the test were asked to end because the limit on tokens was near: ${ON_DESKTOP}; ${ON_PHONE}.`]);
     assert.equal(reported(both).report.results[0]!.reason.includes(both.untried![0]!), true);
-    assert.deepEqual(told({ near: "turns" }, {}).untried, [`The limit on turns was near before all of the test was done. This part was asked to end there, with what it had seen: ${ON_DESKTOP}.`]);
-    assert.deepEqual(told({ near: "cost" }, { near: "time" }).untried, [`The limits on cost and time were near before all of the test was done. These parts were asked to end there, with what they had seen: ${ON_DESKTOP}; ${ON_PHONE}.`]);
-    // One that had an answer to all of its items by then lost nothing.
-    assert.equal(told({ near: "tokens" }, {}, "holds").untried, undefined);
+    assert.deepEqual(told({ near: "turns" }, {}).untried, [`This part of the test was asked to end because the limit on turns was near: ${ON_DESKTOP}.`]);
+    // Each limit with the parts that it was near for.
+    assert.deepEqual(told({ near: "cost" }, { near: "time" }).untried, [`This part of the test was asked to end because the limit on cost was near: ${ON_DESKTOP}.`, `This part of the test was asked to end because the limit on time was near: ${ON_PHONE}.`]);
+    // It is no reason for an answer: the same is said where each item has a clear one, for a look for problems may have been cut short all the same.
+    assert.deepEqual(told({ near: "tokens" }, {}, "holds").untried, told({ near: "tokens" }, {}).untried);
+    assert.equal(told({}, {}).untried, undefined);
   });
 
   test("closing words are put together, each named by what it covered, and a part without any is said to have none", () => {
@@ -1185,6 +1187,22 @@ describe("a test in several browsers at the same time", () => {
 
     const alone = await ran({ checks: checksOf(1) }, { "": looks(9) }, { browsers: 8, maxTurns: 5, budget: new Budget({ ...DEFAULT_LIMITS, maxTokens: 1_000_000 }, DEFAULT_PRICES) });
     assert.deepEqual([toldIn(alone.driver.of("")).times, alone.driver.of("").length], [0, 5]);
+  });
+
+  test("as the time runs out each part is told to end by how long its own turns take, not by those of the slowest", async () => {
+    const budget = new Budget({ ...DEFAULT_LIMITS, maxMinutes: 0.2 }, DEFAULT_PRICES);
+    /** How much of the time was left when each was first told. */
+    const leftAsTold: Record<string, number> = {};
+    const looks = (name: string, every: number): Line[] => Array.from({ length: 200 }, () => async (turn) => {
+      if (lastWords(turn).includes("the time of the whole test is nearly up")) leftAsTold[name] ??= budget.left().minutes;
+      await new Promise((resolve) => setTimeout(resolve, every));
+      return [use("find", { query: "Menu" })];
+    });
+    await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks("slow", 1_200), "for c4, c5, c6": looks("quick", 60) }, { browsers: 2, maxTurns: 200, budget });
+    const { slow, quick } = leftAsTold;
+    // Three of its turns are more than three and a half seconds. The other needs a tenth of the time at the most.
+    assert.equal(slow !== undefined && slow > 0.03, true, `the slow one had ${slow} minutes left`);
+    assert.equal(quick !== undefined && quick < 0.03, true, `the quick one had ${quick} minutes left`);
   });
 
   test("a part that was told to end is not sent to look at more, and is asked once for the items it left out", async () => {
