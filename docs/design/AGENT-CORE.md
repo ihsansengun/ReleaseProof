@@ -880,8 +880,8 @@ in all.
 *The token limit comes first.* A long test in several browsers can reach the limit on tokens (`--max-tokens`, 3,000,000
 unless set) long before the one on cost. Every call counts its whole conversation again, also what is read from the
 cache at a small part of the price, and more browsers mean more conversations. In trials with a scripted model, thirty
-checks on two devices came to it with between $0.60 and $1.40 of the $2 spent, with four browsers as with eight. For a
-test of that length it can be set higher: the limit on cost holds as before.
+checks on two devices came to it with between about $0.50 and $1.40 of the $2 spent, with four browsers as with eight.
+For a test of that length it can be set higher: the limit on cost holds as before.
 
 *Ending in good time.* An agent may keep its answers for the end, and one that is stopped at a limit leaves none. So each
 part is told once to end when the turns, the money, the tokens or the time are enough for only about three more turns of
