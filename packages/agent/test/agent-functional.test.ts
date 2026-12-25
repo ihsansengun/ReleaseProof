@@ -1007,11 +1007,15 @@ test("a link that leads nowhere of its own and acts by a script is a button for 
   const shop = await site((_, response) => page(response, SCRIPT_LINKS));
   const at = await browserOn(shop.baseUrl);
   try {
-    for (const [name, why] of [["Place order", /the step would pay, and/], ["Buy now", /the step would pay, and/], ["Invite Anna", /would send something to another person/], ["Share by e-mail", /would send something to another person/], ["Contact the seller", /would send something to another person/]] as const) {
+    for (const [name, why] of [["Place order", /the step would pay, and/], ["Buy now", /the step would pay, and/], ["Invite Anna", /would send something to another person/], ["Share by e-mail", /would send something to another person/]] as const) {
       const pressed = await at.click(name, "link");
       assert.equal(pressed.error, true, name);
       assert.match(wordsOf(pressed), why, name);
     }
+    // One that names somebody to write to may only open the website's form, and is pressed: what it sends by itself is stopped.
+    assert.equal((await at.click("Contact the seller", "link")).error, false);
+    await at.session.page.waitForTimeout(150);
+    assert.deepEqual(at.session.guard!.refusedRequests().kept.map(({ why }) => why), ["would send something to another person"]);
     assert.deepEqual(shop.writes(), []);
     // A place on the page, a link to a page, and what nothing rules out are pressed as ever.
     for (const name of ["More", "Add to basket"]) assert.equal((await at.click(name, "link")).error, false, name);
