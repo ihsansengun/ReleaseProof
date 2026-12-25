@@ -13,7 +13,8 @@ import { z } from "zod";
 import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
-import { doneBy, notDoneFor, sentFor } from "./ruled-out.ts";
+import type { NotKnown } from "./changed.ts";
+import { actsAsOpened, doneBy, notDoneFor, sentFor } from "./ruled-out.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
@@ -324,6 +325,9 @@ const decoded = (address: string): string => {
     return address;
   }
 };
+/** Whether an address a form was sent to with GET reads as a search, a sort or a filter: by a part of its path, or by the name of a field. */
+const readsAsLookup = (address: URL): boolean =>
+  address.pathname.split("/").some((part) => LOOKUP_PATH.test(part)) || [...address.searchParams.keys()].some((name) => LOOKUP_NAME.test(name) || LOOKS_UP.test(spaced(name)));
 /**
  * The most fields, and the most buttons, of one form that are read, and the most of a field's or a button's words, and
  * of the values the page set in a field, that are read: a form with more, or any of it cut short, is no form that only
@@ -1414,6 +1418,8 @@ export class AgentBrowser {
   private lastOwn: string;
   /** Dialogs of the browser (a notice, a confirmation, a question) the run answered itself. */
   dialogs = 0;
+  /** In a functional test: what this session met that may have changed something and that the record of what was sent does not hold. */
+  readonly notKnown = new Set<NotKnown>();
   private dialogsInStep = 0;
   private lastDialogAt = 0;
 
@@ -1956,6 +1962,7 @@ export class AgentBrowser {
     await this.session.context.route("**/*", async (route: Route) => {
       const request = route.request();
       if (this.ruledOut(request)) return route.abort("aborted").catch(() => undefined);
+      if (this.limits.functional && request.method() === "GET" && this.onSite(request.url()) && ["document", "fetch", "xhr"].includes(request.resourceType()) && actsAsOpened(request.url())) this.notKnown.add("address that acts");
       if (!request.isNavigationRequest()) return route.fallback();
       let top: boolean;
       let own: boolean;
@@ -2037,6 +2044,7 @@ export class AgentBrowser {
       }
       if (own && to !== undefined && to.origin === this.origin) this.reach.opens(to);
       if (to !== undefined && to.origin === this.origin && sentWithGet && formSent) this.reach.formsSent.add(to.pathname);
+      if (this.limits.functional && to !== undefined && sentWithGet && formSent && !readsAsLookup(to)) this.notKnown.add("form as an address");
       // Counted once nothing else stopped it.
       if (lookup) this.reach.lookups += 1;
       return route.fallback();

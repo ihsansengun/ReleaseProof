@@ -39,6 +39,12 @@ export function handTo(session: Session, accounts: readonly Account[]): void {
   if (accounts.length > 0) session.credentialed = true;
 }
 
+/** The accounts as the agent is told of them, before the test: by their placeholders alone. */
+export const accountWords = (accounts: readonly Account[]): string[] =>
+  accounts.length === 0
+    ? ["This test has no accounts. Sign up nowhere, sign in nowhere, and enter no password."]
+    : ["The made-up accounts of this test, by their placeholders. None is on the website before you sign up with it:", ...accounts.map((account) => `- ${account.alias}: name ${placeholderOf(account, "name")}, e-mail address ${placeholderOf(account, "email")}, password ${placeholderOf(account, "password")}`)];
+
 /** A text with each placeholder in it replaced by what it stands for. `password`: one of them was a password's. `unknown`: one of them is of no account of this test. */
 export function filled(text: string, accounts: readonly Account[]): { text: string; password: boolean; unknown: boolean } {
   let password = false;

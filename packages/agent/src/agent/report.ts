@@ -7,10 +7,11 @@
 import path from "node:path";
 import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
-import type { RunSafeguards } from "../execute/safeguards.ts";
+import { WRITE_LIMITS, type RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, MOST_CHECKS, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
+import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken } from "./changed.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
@@ -63,6 +64,8 @@ export type AgentSection = {
   reachCutShort?: string;
   /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
   removedFeatureErrors?: number;
+  /** What a functional test changed on the website, as far as the run knows. Absent in a read-only test, and where no browser was opened. */
+  changed?: Changed;
 };
 
 export type AgentRunReport = RunReport & { agent: AgentSection };
@@ -284,6 +287,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...((outcome.siteRefused ?? 0) > 0 ? { siteRefused: outcome.siteRefused } : {}),
       ...((outcome.dialogs ?? 0) > 0 ? { dialogs: outcome.dialogs } : {}),
       ...((outcome.removedFeatureErrors ?? 0) > 0 ? { removedFeatureErrors: outcome.removedFeatureErrors } : {}),
+      ...(outcome.changed ? { changed: outcome.changed } : {}),
     },
   };
 }
@@ -363,6 +367,28 @@ function againLines(finding: Pick<Finding, "id" | "again">, named = "Second look
   const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.seenAt ?? again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : " Picture of the second look: not collected.";
   if (again.seen) return [`- ${named}: ${SEEN_AGAIN}. The browser was closed and a clean one opened; the agent saw the same problem. ${line(again.note, 700)}${picture}`];
   return [`- ${named}: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
+}
+
+/** A path, or a placeholder, as code on one line: a page chooses its own paths. */
+const inCode = (words: string): string => asCode(words.replace(/\s+/g, " ").slice(0, 200));
+const TAKEN: Record<Taken, string> = { answered: "the website answered", error: "the website answered with an error", tried: "tried; no answer was seen, so it may or may not have arrived" };
+const requestWords = ({ method, path, status }: SentRequest): string => `${method}${path === undefined ? "" : ` ${inCode(path)}`}${status === undefined ? ` (${TAKEN.tried})` : status >= 400 ? `, answered with an error (${status})` : `, answered with ${status}`}`;
+const more = (count: number, most: number): string[] => (count > most ? [`- and ${count - most} more`] : []);
+
+/** What a functional test changed on the website: each account, form and other change with its step and how it was taken. Never a value that was entered. */
+function changedLines(changed: Changed | undefined): string[] {
+  if (changed === undefined) return ["Nothing: no page of the website was opened in a browser.", ""];
+  if (changedNothing(changed)) return ["Nothing: the website was given no account, and no form or other change was sent to it.", ""];
+  const { accounts, forms, others, byPage, notKnown = [] } = changed;
+  const lines: string[] = [];
+  if (accounts.length + forms.length + others.length > 0) lines.push("What was sent stays on the website: this test deletes nothing. That the website answered says that it was reached, not that it did what was asked.", "");
+  else lines.push("The agent gave the website no account, and sent no form and no other change.", "");
+  if (accounts.length > 0) lines.push(`Made-up accounts whose address the website was given: ${accounts.length} of the ${WRITE_LIMITS.accounts} a test may use.`, "", ...accounts.map(({ address, step, taken }) => `- ${inCode(address)}, first at step ${step}: ${TAKEN[taken]}.`), "");
+  if (forms.length > 0) lines.push(`Forms sent: ${forms.length}.`, "", ...forms.map(({ step, page, requests }) => `- Step ${step}${page === undefined ? "" : `, on ${inCode(page)}`}: ${requests.slice(0, 5).map(requestWords).join("; ")}${requests.length > 5 ? `; and ${requests.length - 5} more` : ""}.`), "");
+  if (others.length > 0) lines.push(`Other changes the agent's actions sent, such as a basket that a script fills: ${others.length}.`, "", ...others.map((one) => `- Step ${one.step}: ${requestWords(one)}.`), "");
+  if (byPage.length > 0) lines.push("Sent by the website's own pages, by themselves:", "", ...byPage.slice(0, 10).map(({ method, path, times }) => `- ${method}${path === undefined ? "" : ` ${inCode(path)}`}, ${many(times, "time")}`), ...more(byPage.length, 10), "");
+  if (notKnown.length > 0) lines.push(`Whether anything else was changed is not known. ${notKnown.map((why) => NOT_KNOWN[why]).join(" ")}`, "");
+  return lines;
 }
 
 /** The report a person reads. */
@@ -451,6 +477,9 @@ export function renderAgentReport(report: AgentRunReport): string {
     }
   }
 
+  const functional = report.safeguards?.scope === "functional";
+  if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed));
+
   lines.push("## Limits this run met", "");
   if (agent.refused.length === 0 && agent.declined.length === 0 && saidNo === 0 && (agent.dialogs ?? 0) === 0 && (agent.removedFeatureErrors ?? 0) === 0) lines.push("None: the run refused no request and declined no action.", "");
   if (saidNo > 0) lines.push(`The website answered ${many(saidNo, "request")} for data with 403 Forbidden (sent on or just after an action of this run, or by the page itself). The test went on; what those answers would have shown is missing from what the agent saw.`, "");
@@ -488,8 +517,9 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
   const fresh = Math.max(0, agent.sessions - 1);
   lines.push(
-    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : agent.browsers ? `The test was shared out among ${agent.browsers} browsers at the same time, each with an agent of its own; ${many(agent.sessions, "browser session")} ${agent.sessions === 1 ? "was" : "were"} opened in all.` : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start ${agent.devices.length > 1 || agent.brief.cookies || agent.brief.cleanEach ? "for another device, cookie answer or check the instructions ask one for, or to look again at what was found" : "to look again at what was found"}.`}`,
+    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : agent.browsers ? `The test was shared out among ${agent.browsers} browsers at the same time, each with an agent of its own; ${many(agent.sessions, "browser session")} ${agent.sessions === 1 ? "was" : "were"} opened in all.` : fresh === 0 ? "One browser session, kept open for the whole test." : functional ? `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened with nobody signed in.` : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start ${agent.devices.length > 1 || agent.brief.cookies || agent.brief.cleanEach ? "for another device, cookie answer or check the instructions ask one for, or to look again at what was found" : "to look again at what was found"}.`}`,
   );
+  if (functional && began) lines.push("- This test may change the website, so it ran in one browser, and no problem was looked at a second time from a clean one: the same steps again would have sent everything twice.");
   // Of several, those the website was looked at through: that nothing was on the others is said at the top.
   const looked = agent.devices.length > 1 ? agent.devices.filter((device) => device.sessions.length > 0) : agent.sessions > 0 ? agent.devices : [];
   if (looked.length > 0) lines.push(`- ${looked.length === 1 ? "Window" : "Windows"}: ${looked.map(deviceWords).join("; ")}.`);

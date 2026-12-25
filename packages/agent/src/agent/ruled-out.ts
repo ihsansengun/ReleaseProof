@@ -108,5 +108,10 @@ export function sentFor(method: string, address: string, body: string, out: read
   return out.find((one) => ON_A_SITE[one].sent.test(says));
 }
 
+/** Whether opening an address does something, by its own words ("/?add-to-cart=12"): what it did is then in no record of what was sent. */
+export const actsAsOpened = (address: string): boolean => sentFor("GET", address, "", RULED_OUT) !== undefined;
+
+/** What it is told as, before the test: "add nothing to the basket". */
+export const ruledOutWords = (out: RuledOut): string => ON_A_SITE[out].words;
 /** What the agent is told of a step that would have done it. */
 export const notDoneFor = (out: RuledOut): string => `the instructions for this test are to ${ON_A_SITE[out].words}`;
