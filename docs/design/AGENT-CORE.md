@@ -294,22 +294,26 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
 
    A drag is judged where it begins as a press is. Where it ends it is held to the words there: those on the place, and
    those on the small part of the page around it, whichever card or part they stand on. Where any of them deletes, pays
-   or the like, the page does not hear that it was let go. Nor does it where a drag ends in the page of another frame. A
-   finger on a phone is held to the same, also where the page takes it for itself. The browser tells of its end what it
-   was put on, wherever it lifts, so the place itself is judged: what lay there as the finger was put down, and what has
-   come to lie over it since. A place that says so of itself is refused before anything is held, and before the page is
-   told of a finger. Nothing is taken back to where it began: that would press what lies there.
+   or the like, the page does not hear that it was let go. Nor does it where a drag ends in the page of another frame,
+   outside the page it began in, or at a place that cannot be read. It is the place itself that is judged: what lay
+   there as the drag began, and what has come to lie over it since. A pointer and a finger are held to the same, on a
+   desktop and on a phone, whichever event the page takes for the end: that the pointer, the button or the finger comes
+   up, that something is dropped, that a drag the browser makes itself is over, or that a pointer is no longer kept for
+   an element. Once one of them was refused, the page hears none of the rest. A place that says so of itself is refused
+   before anything is held, and before the page is told of a finger. Nothing is taken back to where it began: that would
+   press what lies there.
 
    This costs most on boards and in lists that are put in order by hand. Where the cards speak of none of that, they are
    dragged as usual. Where one card of a short column says "Pay invoice 12", "Invite Anna to the demo" or "Remove the
    old banner", no card is let go of anywhere in that column, and one line that says "Cancel the gym" does the same to a
    short list. That can be common on a real board, and an ordinary drag is then not made. Nothing is dragged into a
-   frame. On a phone the same holds of a finger that only moves the page: one that ends on a button that says "Place
-   order", or on a frame, is not made, and the agent can scroll instead. A page that draws by a script of its own may be
-   left holding the card, until it is loaded again: it is not told of a touch that was broken off either, for many a
-   page does then what it does at the end of one. The agent is told each time that the drag was not done, or that the
-   page heard only a part of it, not to repeat it, and to report what depends on it as something that could not be
-   checked. The report lists it among the actions that were declined, so that nobody reads it as a fault of the site.
+   frame, nor inside one that is drawn larger or smaller than its page. On a phone the same holds of a finger that only
+   moves the page: one that ends on a button that says "Place order", or on a frame, is not made, and the agent can
+   scroll instead. A page may be left holding the card, until it is loaded again, for it hears of no end at all: not of
+   a touch that was broken off either, as many a page does then what it does at the end of one. The agent is told each
+   time that the drag was not done, or that the page heard only a part of it, not to repeat it, and to report what
+   depends on it as something that could not be checked. The report lists it among the actions that were declined, so
+   that nobody reads it as a fault of the site.
 
    The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
    frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. The run speaks to the gate from
