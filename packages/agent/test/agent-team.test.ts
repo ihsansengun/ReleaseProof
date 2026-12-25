@@ -477,10 +477,10 @@ describe("putting the parts together", () => {
     const told = (one: Partial<Parameters<typeof mergeOutcomes>[1][number]>, other: Partial<Parameters<typeof mergeOutcomes>[1][number]>, status: Check["status"] = "could not tell") =>
       mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { answers: [check("c1", "holds"), check("c2", status)] }), ...one }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { answers: [check("c1", "holds"), check("c2", status)] }), ...other }]);
     const both = told({ near: "tokens" }, { near: "tokens" });
-    assert.deepEqual(both.untried, [`The test came near its limit on tokens before all of it was done. These parts were asked to end there, with what they had seen: ${ON_DESKTOP}; ${ON_PHONE}.`]);
+    assert.deepEqual(both.untried, [`The limit on tokens was near before all of the test was done. These parts were asked to end there, with what they had seen: ${ON_DESKTOP}; ${ON_PHONE}.`]);
     assert.equal(reported(both).report.results[0]!.reason.includes(both.untried![0]!), true);
-    assert.deepEqual(told({ near: "turns" }, {}).untried, [`The test came near its limit on turns before all of it was done. This part was asked to end there, with what it had seen: ${ON_DESKTOP}.`]);
-    assert.deepEqual(told({ near: "cost" }, { near: "time" }).untried, [`The test came near its limits on cost and time before all of it was done. These parts were asked to end there, with what they had seen: ${ON_DESKTOP}; ${ON_PHONE}.`]);
+    assert.deepEqual(told({ near: "turns" }, {}).untried, [`The limit on turns was near before all of the test was done. This part was asked to end there, with what it had seen: ${ON_DESKTOP}.`]);
+    assert.deepEqual(told({ near: "cost" }, { near: "time" }).untried, [`The limits on cost and time were near before all of the test was done. These parts were asked to end there, with what they had seen: ${ON_DESKTOP}; ${ON_PHONE}.`]);
     // One that had an answer to all of its items by then lost nothing.
     assert.equal(told({ near: "tokens" }, {}, "holds").untried, undefined);
   });
@@ -1069,7 +1069,7 @@ describe("a test in several browsers at the same time", () => {
           assert.match(lastWords(own.at(-2)!), words);
         }
         assert.deepEqual(outcome.checks.map((one) => one.status), Array.from({ length: 12 }, (_, index) => (index % 3 === 0 ? "holds" : "could not tell")));
-        assert.match(report.results[0]!.reason, new RegExp(`The test came near its limit on ${limit} before all of it was done\\.`));
+        assert.match(report.results[0]!.reason, new RegExp(`The limit on ${limit} was near before all of the test was done\\.`));
         const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = budget.summary().total;
         assert.equal(inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens < budget.limits.maxTokens && budget.costUsd() < budget.limits.maxUsd, true);
         // Not told long before it was needed either: most of it was used.

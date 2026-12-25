@@ -451,7 +451,7 @@ function endedInTime(parts: readonly Carried[], names: readonly string[]): strin
   const short = parts.flatMap(({ near, outcome }, part) => (near !== undefined && outcome.checks.some((check) => check.status === "could not tell" || check.status === "not checked") ? [{ near, name: names[part]! }] : []));
   if (short.length === 0) return [];
   const limits = [...new Set(short.map(({ near }) => near))];
-  return [`The test came near its ${limits.length === 1 ? "limit" : "limits"} on ${limits.join(" and ")} before all of it was done. ${short.length === 1 ? "This part was" : "These parts were"} asked to end there, with what ${short.length === 1 ? "it" : "they"} had seen: ${short.map(({ name }) => name).join("; ")}.`];
+  return [`The ${limits.length === 1 ? "limit" : "limits"} on ${limits.join(" and ")} ${limits.length === 1 ? "was" : "were"} near before all of the test was done. ${short.length === 1 ? "This part was" : "These parts were"} asked to end there, with what ${short.length === 1 ? "it" : "they"} had seen: ${short.map(({ name }) => name).join("; ")}.`];
 }
 
 /**
