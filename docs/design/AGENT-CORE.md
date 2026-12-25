@@ -240,14 +240,24 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    whose page did not open, until a later step opens one there. An answer
    keeps every device it was given on for as long as it stays the same: those of the views it names. One that names no
    view once the website was looked at on two is said to be seen on neither, and the agent is asked for the views. The
-   report names a device never looked at, the checks not said to have been looked at on every device, a size not opened
-   as asked and what was left out, and so does the result's own reason, for whoever reads only that.
+   report names a device never looked at, the checks not said to have been looked at on every device that the website was
+   looked at on, a size not opened as asked and what was left out, and so does the result's own reason, for whoever
+   reads only that.
 
    Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
-   same eight. The agent is told how many there are, and the report says where not each is known
-   to have had one: where, at any time, more had been carried out, on one device or another, than browsers had been
-   opened by then, where two answers rest on views of the same one, or where an answer does not say which it was seen
-   in. The agent is asked for the views then, and may still say.
+   same eight. The agent is told how many there are, and the report says where not each is reported to have had one:
+   where two were looked at in the same one, or may have been. This goes by what the agent says. A thing to check was
+   looked at in the browser of each view its answers name, of each finding put down against it or named by its answer,
+   and of the second look at one. An answer that names no view was seen in the one browser there was, where there was no
+   more than one. With more, it is not known which of those open by then it was, so it may have been another's. The
+   agent is asked for the view then, and may still say, or the finding that the answer rests on says it. No finding shows
+   that something holds. Where an answer changes, the views of the old one say nothing of the new one, and where the old
+   one never said where it was seen, that stays open. A finding says where a changed answer was seen only if it was put
+   down, looked at again or named by an answer since the answer before, the one that brings the change included. One that
+   an answer named says it for as long as the answer names it. One that could not be told, with no view and no finding,
+   may have been tried anywhere or not at all: that counts for as long as it is the answer. This is worked out again after
+   every answer, finding and second look (`own-sessions.ts`). In a shared test it is worked out as well for a part with
+   one thing to check: it may put down a finding against another part's.
 
    *A press is made on what was checked.* A click names a place or an element, and the safeguards look at it before
    anything is done: at what was named, at what the press lands on where that is another thing (a button in the middle of
@@ -936,7 +946,8 @@ device its part has for the check. So the answer has to name something seen on e
 is left as "could not tell" by code, in a sentence that names the device, and the agent is told at once. What it did see
 is said of the devices it saw it on alone. One device is enough for a problem, and it is said of the devices of the
 findings the answer rests on as well as of those of the views it names. With one browser nothing of this applies: the
-answer stands, and the report says of which checks it is that they are not said to have been looked at on every device.
+answer stands, and the report says of which checks it is that they are not said to have been looked at on every device
+the website was looked at on.
 
 An answer that does not count is not lost where the agent has looked at the device it is missing: a view it had there can
 still be named. So finish waits for it, also with no browser session left and in a part that was told to end, and the
@@ -951,7 +962,8 @@ are four browsers with six checks each. More browsers than that share the checks
 and where there are fewer, one browser takes several devices or answers in turn, as a test with one browser does, and is
 told in which of them each check is asked for. Where a clean browser for each check is asked for, one check is enough for
 a browser. A look for any problem is never cut up, for no part of it is the whole: it goes to one browser on each device,
-after the first cookie answer it is asked for after, and its note says after which it was done and after which it was not.
+with the first cookie answer it is asked for after. Its note names the answer that browser was told to give, and those that
+no browser was told to give for it.
 Each agent is given the instructions whole, with every limit in them, its own part, and what the others cover. A device
 or a cookie answer that nothing is asked for on or after is given to none, also where one browser carries out the whole
 test, and the report says of it that nothing was read as asked for there.
@@ -960,7 +972,9 @@ test, and the report says of it that nothing was read as asked for there.
 and their answers, not by how many browsers there were. An answer that nothing is asked for after is no part's, and is
 among them. A notice is answered once in each browser session. Where a part had fewer of them on a device than answers to
 give there, a check's row does not name the answers as where it was looked at: it says that not each is known to have been
-tried. What was seen to hold still holds, for a notice does not always come up.
+tried. What was seen to hold still holds, for a notice does not always come up. No code checks how a notice was answered,
+so a part is named by what it was told to do and not by what it did: "Told to refuse cookies: holds." Where a part has
+several devices and it was not told the same for each, that is said of each apart.
 
 *What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
 cases of the calls that are open. One that does not fit only because others are open waits for them. One set of
