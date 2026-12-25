@@ -992,12 +992,20 @@ export const READ_CONTROL = `
     read(root, root);
     return Array.from(lines.values()).flatMap((parts) => [squash(parts.join("")), squash(parts.join(" "))]);
   };
+  // An icon font writes the name of its picture as text ("remove" is a minus sign, "delete" a bin): that is no word a
+  // visitor sees. Only by the first font of the list, as an ordinary list of fonts often ends in one that draws signs.
+  const drawsSigns = (style) => /^["']?material[\\s_-]*(design[\\s_-]*)?(icons?|symbols?)/i.test(style.fontFamily);
+  const signsIn = (node) => [node, ...Array.from(node.querySelectorAll('i, span, mat-icon, md-icon, [class*="material" i]')).slice(0, 100)]
+    .filter((one) => one.childElementCount === 0 && drawsSigns(getComputedStyle(one)))
+    .map((one) => squash(one.textContent))
+    .filter((text) => /^[a-z0-9_]+$/.test(text));
+  const wordsOf = (node) => squash(signsIn(node).reduce((rest, sign) => rest.replace(sign, " "), String(node.innerText || "")));
   const name = squash(
     pressable
-      ? attr(pressable, "aria-label") || pressable.innerText || attr(pressable, "title") || attr(pressable, "alt")
+      ? attr(pressable, "aria-label") || wordsOf(pressable) || attr(pressable, "title") || attr(pressable, "alt")
       : ownWords && !within
       ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
-      : attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")
+      : attr(control, "aria-label") || wordsOf(control) || control.value || attr(control, "title") || attr(control, "alt")
   );
   const also = (() => {
     if (el.matches('textarea, select, option, input:not([type="button"], [type="submit"], [type="reset"], [type="image"])')) return [];
@@ -1025,34 +1033,69 @@ export const READ_CONTROL = `
         walk(one);
       }
     };
-    walk(lead);
+    // Of a drawing that is no control, only the part that is pressed: another part of it may do something else.
+    const alone = !within && !pressable && drawing !== el;
+    walk(alone ? el : lead);
     const loose = ownWords && !within && !pressable;
     const written = (node) => Array.from(node.childNodes).filter((one) => one.nodeType === 3).map((one) => one.nodeValue).join(" ");
-    const shown = squash(lead.tagName === "INPUT" ? lead.value : lead.innerText === undefined ? Array.from(lead.querySelectorAll("text")).map((one) => one.textContent).join(" ") : loose ? written(lead) : lead.innerText);
-    const names = [shown, ...path.flatMap(notes)];
+    const textsIn = (node) => Array.from(node.querySelectorAll("text")).map((one) => one.textContent);
+    const texts = !alone || textsIn(lead).length === 1 ? textsIn(lead) : el.localName === "text" ? [el.textContent] : textsIn(el);
+    const shown = squash(lead.tagName === "INPUT" ? lead.value : lead.innerText === undefined ? texts.join(" ") : loose ? written(lead) : wordsOf(lead));
+    // What shows no word is read by its pictures and notes; what no word names at all, by everything that is written of it.
     const silent = !worded(shown);
-    if (silent) names.push(...inner.flatMap(notes), byId(lead, "aria-describedby"));
-    else if (within && !within.matches('a[href], [role="link"]')) names.push(...inner.filter((one) => one.ownerSVGElement || one.matches('svg, img, [role="img"]')).flatMap(notes));
-    // Around a control that shows no word, as long as nothing else is in there: a note is often put on what holds it.
-    for (let node = holder(lead), left = 3; silent && node && !wholePage(node) && left > 0; node = holder(node), left--) {
+    // A link with an address of its own opens a page: what is in its picture says what that page is of, more often than not.
+    const opens = !!within && within.matches("a[href], area[href]") && !/^\\s*(#|javascript:|$)/i.test(attr(within, "href"));
+    // Its own notes, and those of the parts from what is pressed up to it. A picture in it is read as one, wherever in it is pressed.
+    const picture = (one) => !!one.ownerSVGElement || one.matches('svg, img, [role="img"]');
+    const own = path.filter((one) => one === lead || !(opens || ((within || pressable) && picture(one)))).flatMap(notes);
+    const unnamed = silent && ![name, ...own].some(worded);
+    // A question or an explanation is not what the control does: "How do I delete my account?", "Cancel any time".
+    const tells = (text) => /\\b(how|why|when|what|where|which|whether) (to|do|does|did|can|could|is|are|will|would|should|happens?)\\b/i.test(text) || /\\bcancel\\b.*\\b(any ?time|up to|until|within|before|free)\\b/i.test(text);
+    const begins = (text) => /^(delete|remove|erase|discard|destroy|purge|unsubscribe|pay)\\b/i.test(squash(text));
+    const brief = (text) => squash(text).split(" ").length <= 4 || begins(text);
+    // Beside words, a part counts that says it deletes: the cross of a filter says "Remove", a logo "Pay in 3 parts".
+    const deletes = (text) => /^(delete|erase|discard|destroy|purge)\\b|^(trash|bin)$/i.test(squash(text));
+    const names = [shown, ...own.filter((text) => (silent && !worded(name)) || brief(text))];
+    if (silent || !opens) names.push(...inner.flatMap(notes).filter(!unnamed ? deletes : opens ? begins : brief));
+    if (unnamed) names.push(...[byId(lead, "aria-describedby"), attr(lead, "aria-description"), attr(lead, "uk-tooltip")].filter(brief));
+    // Around a control that nothing names, as long as nothing else is in there: a note is often put on what holds it.
+    for (let node = holder(lead), left = 3; unnamed && node && !wholePage(node) && left > 0; node = holder(node), left--) {
       const notesUp = Array.from(node.querySelectorAll('[role="tooltip"], [class*="tooltip" i]')).filter((one) => !holds(one, lead) && !holds(lead, one));
       const rest = notesUp.reduce((text, one) => text.replace(squash(one.innerText), " "), squash(node.innerText));
       if (worded(rest) || node.querySelectorAll(controls).length > (within ? 1 : 0)) break;
-      names.push(...notes(node), ...notesUp.map((one) => one.textContent));
+      names.push(...[...notes(node), ...notesUp.map((one) => one.textContent)].filter(brief));
     }
-    const plain = [...new Set(names.map(squash))].filter(Boolean);
-    if (![name, ...plain].some(worded)) {
-      const apart = (text) => text.replace(/([a-z])([A-Z])/g, "$1 $2");
-      const calls = (node) => [
-        attr(node, "class"),
-        ...["id", "name", "icon", ...node.getAttributeNames().filter((name) => name.startsWith("data-"))].map((name) => attr(node, name)).filter((text) => text.length <= 80).map(apart),
-        ...["src", "href", "xlink:href"].filter(() => node.matches("img, input, use, image")).map((name) => attr(node, name)).filter((address) => !/^data:/i.test(address)).map((address) => apart(address.split(/[/#]/).pop())),
-      ];
-      if (/[\\u{1F5D1}\\u{1F6AE}]/u.test(shown) || [...path, ...inner].flatMap(calls).some((text) => /(^|[^a-z])(trash|delete|garbage|dustbin|wastebasket)(?![a-z])/i.test(text))) plain.push("Delete");
+    // What the page's style writes and draws: words, a sign of an icon font, the file of a picture.
+    const signs = signsIn(lead);
+    const files = [];
+    for (const node of [lead, ...inner.slice(0, 50)]) {
+      for (const part of ["", "::before", "::after"]) {
+        const style = getComputedStyle(node, part);
+        const text = part && /^"/.test(style.content) ? squash(style.content.replace(/"/g, " ")) : "";
+        if (text && drawsSigns(style)) signs.push(text);
+        else if (text && (unnamed ? brief : deletes)(text)) names.push(text);
+        files.push(...Array.from((style.backgroundImage + " " + (style.maskImage || "")).matchAll(/url\\(["']?([^"')]+)/g), (found) => found[1]));
+      }
+      if (node.matches("img, input, image")) files.push(attr(node, "src"), attr(node, "href"), attr(node, "xlink:href"));
     }
-    // What a longer name of it says in full is not said again: "Remove" on what is called "Remove all filters".
-    const inFull = (one, other) => other.length > one.length && other.toLowerCase().includes(one.toLowerCase());
-    return plain.filter((one) => one !== name && ![name, ...plain].some((other) => inFull(one, other)));
+    const plain = [...new Set(names.map(squash))].filter((text) => text && !tells(text) && !(/^pay\\b/i.test(text) && lead.matches('[aria-pressed], [aria-checked], [role="radio"], [role="tab"], [role="option"]')));
+    // What the page itself calls the control and what is drawn on it, in words: "List_deleteButton__3x" is "list delete button 3x".
+    const apart = (text) => " " + text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase() + " ";
+    const calls = (node) => [...attr(node, "class").split(/\\s+/), ...["id", "name", "icon", ...node.getAttributeNames().filter((one) => one.startsWith("data-"))].map((one) => attr(node, one)).filter((text) => text.length <= 80), ...(node.localName === "use" ? [attr(node, "href"), attr(node, "xlink:href")].map((address) => address.split(/[/#]/).pop()) : [])].filter(Boolean).map(apart);
+    const other = / (chip|tag|token|filter|search|close|dismiss|dialog|modal|key|keypad|restore|undo|slash|off|arrow|auto) /;
+    const bin = (words) => !other.test(words) && (/ (trash|garbage|dustbin|wastebasket|wastebin)\\d* | recycle bin | icon bin | bin icon /.test(words) || (/ delete /.test(words) && / (icon|anticon|mdi|outlined?|forever|sweep) /.test(words)));
+    const called = [...path, ...inner].flatMap(calls);
+    // Bulma draws its closing cross by the class "delete" and nothing else.
+    const cross = (words) => words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
+    const settled = [name, ...plain].some((text) => /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
+    // A file named as an icon is, not a photograph: trash.svg, icon-delete-white.png.
+    const icon = (address) => !/^data:/i.test(address) && /^ (icons? )?(trash|bin|delete|garbage)( (icon|can|bin|outlined?|alt|solid|black|white|red|grey|gray|\\d+))* $/.test(apart(address.split(/[?#]/)[0].split("/").pop().replace(/\\.(svg|png|gif)$/i, "")));
+    const drawn = /[\\u{1F5D1}\\u{1F6AE}]/u.test(shown) || signs.some((text) => /(^|_)delete(_|$)/.test(text) && !other.test(apart(text))) || called.some(bin) || files.some(icon);
+    const only = unnamed && !/\\u232B/.test(shown) && called.some((words) => / delete /.test(words) && !other.test(words) && !cross(words));
+    if ((drawn && (!opens || silent) && !settled) || only) plain.push("Delete");
+    // What a longer name says in full of a filter and the like is not said again: "Remove" on what is called "Remove all filters".
+    const inFull = (one, longer) => longer.length > one.length && /\\b(filters?|search|selection|sort(ing)?)\\b/i.test(longer) && longer.toLowerCase().includes(one.toLowerCase());
+    return plain.filter((one) => one !== name && ![name, ...plain].some((longer) => inFull(one, longer)));
   })();
   const said = { own: [], around: [] };
   if (ownWords) {
