@@ -858,11 +858,12 @@ part of it is the whole: it goes to one browser on each device, after the first 
 which it was done and after which it was not. Each agent is given the instructions whole, with every limit in them, its
 own part, and what the others cover.
 
-*Cookie answers.* An answer is given on every device, unless its own words clearly say one: "accept on desktop, refuse
-on mobile" is two cases and not four. "Accept the cookies, then open the Phones category" names no device, and any doubt
-is read the same way. The result says which answers were read as asked for on one kind of device alone. It also says
-which are not known to have been tried. That goes by the parts, their devices and their answers, not by how many
-browsers there were.
+*Cookie answers.* An answer is given on every device, unless the instructions share the answers out: every answer names one
+kind of device in so many plain words, and between them they name each kind the test has. "Accept on desktop, refuse on
+mobile" is so two cases and not four. "Accept on mobile too", or one answer beside them that names no device, and each
+answer is given on every device: a case too many costs a browser, a case too few is a gap. The result says which answers
+were read as asked for on one kind of device alone. It also says which are not known to have been tried. That goes by the
+parts, their devices and their answers, not by how many browsers there were.
 
 *What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
 cases of the calls that are open. One that does not fit only because others are open waits for them. One set of

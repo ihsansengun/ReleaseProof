@@ -64,42 +64,32 @@ describe("sharing a test out", () => {
     { name: "a clean browser for each check, as many as there are", brief: briefOf(2, 1, { cleanEach: true }), most: 8, lanes: ["d1 | c3", "d1 | c1", "d1 | c2"] },
     { name: "an answer said of one kind of device alone is not given on the other", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept all cookies on desktop"), said("reject", "on mobile, refuse")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | reject | c1 c2"] },
     { name: "an answer whose words could mean either is given on both", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept, but not on mobile"), said("reject", "refuse on desktop and phone")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d1 | reject | c1 c2", "d2 | accept | c1 c2", "d2 | reject | c1 c2"] },
-    { name: "a device that no answer is said of has none", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept all cookies on desktop")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | c1 c2"] },
+    { name: "answers that leave one kind of device without any are given on both", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept all cookies on desktop")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | accept | c1 c2"] },
+    { name: "one answer that names no device, and all are given on both", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "on desktop"), said("reject", "on mobile"), said("manage")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d1 | reject | c1 c2", "d1 | manage | c1 c2", "d2 | accept | c1 c2", "d2 | reject | c1 c2", "d2 | manage | c1 c2"] },
+    { name: "with one kind of device alone every answer is given on it, whatever device is named", brief: briefOf(2, 0, { on: [wide], cookies: [said("accept", "on desktop"), said("reject", "on mobile")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d1 | reject | c1 c2"] },
   ];
   for (const { name, brief, most, lanes } of cases) test(name, () => assert.deepEqual(shown(lanesOf(brief, most)), lanes));
 
-  test("an answer is read as belonging to one kind of device only where its words clearly say so, and else it is given on both", () => {
-    const given = (words: string): string => {
-      const lanes = lanesOf(briefOf(1, 0, { on: [wide, phone], cookies: [said("accept", words), said("reject")] }), 8);
+  test("answers are kept to one kind of device only where each names one plainly and together they name them all, and else each is given on both", () => {
+    /** The devices that accepting is given on, in these words, beside a refusal in those. */
+    const given = (words: string, beside: string): string => {
+      const lanes = lanesOf(briefOf(1, 0, { on: [wide, phone], cookies: [said("accept", words), said("reject", beside)] }), 8);
       return lanes.filter((lane) => lane.brief.cookies?.some((one) => one.answer === "accept")).map((lane) => lane.brief.devices[0]!.id).join(" ");
     };
-    const table: [string, string][] = [
-      ["on desktop", "d1"],
-      ["Accept all cookies on desktop", "d1"],
-      ["accept them on a laptop, with Accept all", "d1"],
-      ["accept on desktop using Accept all", "d1"],
-      ["on mobile", "d2"],
-      ["On mobile, accept all", "d2"],
-      ["accept all on a phone", "d2"],
-      ["on mobile devices: accept", "d2"],
-      ["accept all, on the phone", "d2"],
-      ["accept on mobile, then open the mobile menu", "d2"],
+    const onDesktop = ["on desktop", "Accept all cookies on desktop", "accept them on a laptop", "accept on desktop only", "On the computer: accept all.", "On desktop, using Accept all"];
+    const onMobile = ["on mobile", "On mobile, accept all", "accept all on a phone", "on mobile devices: accept", "accept all, on the phone", "on mobile, using Manage Cookies, switch everything off"];
+    for (const words of onDesktop) assert.deepEqual([given(words, "refuse on mobile"), given(words, "refuse on desktop"), given(words, "refuse"), given(words, "refuse on mobile too")], ["d1", "d1 d2", "d1 d2", "d1 d2"], words);
+    for (const words of onMobile) assert.deepEqual([given(words, "refuse on desktop"), given(words, "refuse on mobile"), given(words, ""), given(words, "refuse on desktop and mobile")], ["d2", "d1 d2", "d1 d2", "d1 d2"], words);
+    const onBoth = [
+      // Said of both, whatever words widen it.
+      ...["accept on mobile too", "accept on mobile as well", "On mobile and PC", "Accept all on mobile, PC", "accept on mobile and web", "Accept on the phone and everywhere else", "On the phone and in a normal browser accept all", "On mobile and the big screen, accept", "On mobile and everywhere", "on mobile and on PC", "accept all, also on mobile", "accept, including on mobile", "accept on desktop and phone", "accept on both", "on every device", "first on mobile, then on the other", "on mobile, on desktop, accept"],
+      // Turned round, or of a third kind.
+      ...["accept, but not on mobile", "accept all, except on mobile", "accept on a phone or a tablet", "do not accept on mobile", "accept unless on desktop"],
       // A word such as Phones is what is looked at here, and no device.
-      ["Accept the cookies, then open the Phones category", "d1 d2"],
-      ["accept the notice, then open the mobile menu", "d1 d2"],
-      ["accept the cookies and check the menu on mobile", "d1 d2"],
-      ["accept the cookies, then click on Phone", "d1 d2"],
-      ["click on Phone", "d1 d2"],
-      ["accept the notice on the phone page", "d1 d2"],
-      ["accept, with 20% off on phones", "d1 d2"],
-      ["accept on desktop, then open the Phones category", "d1 d2"],
-      // Said of both, turned round, or of a third kind.
-      ["accept on desktop and phone", "d1 d2"],
-      ["accept, but not on mobile", "d1 d2"],
-      ["accept on a phone or a tablet", "d1 d2"],
-      ["", "d1 d2"],
+      ...["Accept the cookies, then open the Phones category", "accept the notice, then open the mobile menu", "accept the cookies and check the menu on mobile", "accept the cookies, then click on Phone", "click on Phone", "accept on phones", "accept the notice on the phone page", "accept, with 20% off on phones", "accept on desktop, then open the Phones category", "accept on mobile, then open the mobile menu"],
+      "",
     ];
-    assert.deepEqual(table.map(([words]) => [words, given(words)]), table);
+    for (const words of onBoth) assert.deepEqual([given(words, "refuse on desktop"), given(words, "refuse on mobile")], ["d1 d2", "d1 d2"], words);
   });
 
   test("one browser is the whole test, as it was read", () => {
@@ -275,7 +265,7 @@ describe("putting the parts together", () => {
 
   test("an item is left to another part only where it is one plain sentence with that part's device or cookie answer at its start or its end", () => {
     const onDevices = (text: string, skips = "d1") => together(text, two, 2, (lane) => (lane.brief.devices[0]!.id === skips ? flagged : { status: "holds", note: "Opens." })).status;
-    for (const text of ["On mobile, the menu opens.", "The menu opens on mobile.", "the menu opens on mobile", "On a phone, the menu opens.", "On the phone, the main menu opens.", "On smartphones, the search bar is shown.", "On mobile, filters open."]) assert.deepEqual([onDevices(text), onDevices(text, "d2")], ["holds", "could not tell"], text);
+    for (const text of ["On mobile, the menu opens.", "The menu opens on mobile.", "the menu opens on mobile", "On a phone, the menu opens.", "On the phone, the main menu opens.", "On mobile devices, the search bar is shown.", "On mobile, filters open."]) assert.deepEqual([onDevices(text), onDevices(text, "d2")], ["holds", "could not tell"], text);
     for (const text of ["On desktop, the menu opens.", "The side menu is hidden on desktop.", "On the laptop, the menu opens."]) assert.deepEqual([onDevices(text), onDevices(text, "d2")], ["could not tell", "holds"], text);
 
     const onAnswers = (text: string, skips: string) => together(text, answers, 2, (lane) => (lane.brief.cookies![0]!.answer === skips ? flagged : { status: "holds", note: "Plays." })).status;
@@ -308,7 +298,7 @@ describe("putting the parts together", () => {
       ...["The header stays in view while scrolling. On mobile it collapses.", "The header shows the logo; on mobile it is smaller.", "The basket shows the right count (on mobile, behind an icon).", "The menu lists the same categories on mobile as in the full version."],
       ...["On mobile, on PC and on tablet the menu opens.", "The menu opens on PC, on mobile.", "The menu opens on mobile, PC.", "On mobile and PC the menu opens.", "On mobile, and in the wide window, the menu opens.", "The menu opens on mobile and in a normal browser.", "The menu opens on mobile, on desktop.", "The menu opens on both.", "The text is readable on mobile and everywhere else.", "The menu opens except on mobile.", "The page looks fine on mobile devices and big screens.", "If the menu opens on mobile, it opens on the big screen."],
       // What is sold may be a phone or a laptop.
-      ...["The sale price is shown on the laptop.", "The discount is shown on the phone.", "There is a two year warranty on the phone.", "The price on the laptop is the one in the basket.", "The badge on a phone with an offer is red.", "The Phones category opens.", "The offer on the phone page shows."],
+      ...["On phones, the filters open.", "On laptops, the filters work.", "The sale price is shown on the laptop.", "The discount is shown on the phone.", "There is a two year warranty on the phone.", "The price on the laptop is the one in the basket.", "The badge on a phone with an offer is red.", "The Phones category opens.", "The offer on the phone page shows."],
       ...["The basket works regardless of whether cookies are accepted.", "The basket works no matter if you accept cookies.", "The basket works even when cookies are accepted.", "The page works the same after accepting cookies as it did before.", "The basket works. After accepting cookies the chat appears.", "The basket works with cookies accepted too.", "The basket works both with cookies accepted and without.", "The basket works with cookies accepted or not.", "The basket works with cookies accepted and with them declined."],
       // The notice itself is what is looked at, or something else that is called so.
       ...["The cookie notice has a button to accept all cookies.", "The notice explains what happens when you accept cookies.", "The link to refuse cookies is as clear as the other one.", "The cookie settings link in the footer works.", "The shop has chocolate cookies to choose from.", "Cookies can be refused from the notice.", "The page lists cookies and allows comments.", "The video plays before cookies are accepted.", "The video plays without accepting cookies.", "The terms can be accepted."],

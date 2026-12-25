@@ -50,36 +50,20 @@ function dealt(loads: readonly number[], most: readonly number[], browsers: numb
   return counts;
 }
 
-/** Words that may name a kind of device, whatever they are said of: a shop has a category Phones as well. */
-const MAY_NAME: Record<DeviceKind, RegExp> = { desktop: /\b(?:desktops?|laptops?|computers?)\b/i, phone: /\b(?:phones?|mobiles?|smartphones?|iphones?|android|handsets?)\b/i };
-const A_TABLET = /\b(?:tablets?|ipads?)\b/i;
-/** Words after which naming a device may mean every other one. */
-const NOT_SO = /\b(?:not?|never|except|unless|without|but|other|only|cannot)\b|n['’]t\b/i;
-/**
- * Something said of a device: "on mobile", "on a phone", "on desktop devices", with nothing after it that could make it
- * the name of something on the page ("on the phone page"), and not as what is clicked on.
- */
-const ON_A_DEVICE = /(?<!\b(?:click|tap|press|hover|select|focus)(?:s|ing)?\s+)\bon\s+(?:(?:an?|the|your|any|every)\s+)?(?:desktop|laptop|computer|phone|mobile|smartphone|iphone|android|handset)(?:\s+(?:phone|devices?|screens?|browsers?|windows?|view|viewport|size|width|version|layout))?(?=\s*(?:$|[,;:.!?)]|(?:with|using|by|via|through|the|an?|its?|this|that|these|each|every|all|there|when|while|after|before|if|is|are|too|also|as)\b))/i;
+/** One device named in so many plain words. Never several: "on phones" may be a shop's category, as "on the phone" may be about what is sold (see where each is used). */
+const ON_DEVICE: Record<DeviceKind, string> = {
+  desktop: "on (?:desktop|(?:a|the) (?:desktop|laptop|computer)|desktop devices)",
+  phone: "on (?:mobile|(?:a|the) (?:mobile )?phone|(?:a|the) smartphone|mobile devices)",
+};
+/** Whether some words are of this shape from the first to the last. */
+const isWhole = (words: string, shape: string): boolean => new RegExp(`^(?:${shape})\\.?$`, "i").test(words.trim());
 
-/** The one kind of device some words name, if they name one kind alone and clearly say something of it. Undefined in any doubt. `within`: the words of them it has to be said in. */
-function deviceSaid(words: string, within: string = words): { kind: DeviceKind; at: number } | undefined {
-  const kinds = DEVICE_KINDS.filter((kind) => MAY_NAME[kind].test(words));
-  const at = within.search(ON_A_DEVICE);
-  return kinds.length === 1 && !A_TABLET.test(words) && at >= 0 ? { kind: kinds[0]!, at } : undefined;
-}
+/** What the words of an answer to a cookie notice may hold beside a device, for the device to be all that is said of where it is given. */
+const HOW_TO_ANSWER = "(?:(?:accept|refuse|reject|decline|manage|choose|use|using|with|via|all|every|everything|the|cookies?|notice|banner|it|them|settings|preferences|switch|turn|off),? ?)+";
 
-/**
- * The one kind of device an answer to a cookie notice is asked for on: only where its own words clearly say so, in what
- * they say of the answer itself ("accept all on desktop", "on mobile, refuse"). "Accept the cookies, then open the
- * Phones category" is said of every device, and so is anything that could be read in two ways.
- */
-function askedOn({ words }: CookieAnswer): DeviceKind | undefined {
-  if (NOT_SO.test(words)) return undefined;
-  const [first, ...others] = words.split(/[,;:.]|\b(?:then|and)\b/i);
-  // Past the first comma only where that is all that is said there: "accept all, on the phone".
-  const said = [first!, ...others.filter((one) => one.trim().replace(ON_A_DEVICE, "") === "")].find((one) => deviceSaid(words, one));
-  return said === undefined ? undefined : deviceSaid(words, said)!.kind;
-}
+/** The one kind of device that an answer's own words plainly name, first or last in them, with nothing beside it that is not known here. Undefined otherwise. */
+const namedBy = ({ words }: CookieAnswer): DeviceKind | undefined =>
+  DEVICE_KINDS.find((kind) => isWhole(words, `${ON_DEVICE[kind]}(?: only)?(?:[,:]? ${HOW_TO_ANSWER})?|${HOW_TO_ANSWER}${ON_DEVICE[kind]}(?: only)?`));
 
 // Which items are one part's alone. An item that a part leaves to the others is out of the count, so a wrong reading here
 // would hide a check that nobody made. The words that can widen a sentence, or turn it round, are without number ("too",
@@ -91,15 +75,11 @@ const PART_OF_A_PAGE =
   "(?:main|side|top|bottom|sticky|menus?|navigation|header|footer|sidebar|logo|page|homepage|basket|cart|checkout|search|filters?|sort|bar|box|field|form|button|call|links?|icons?|tabs?|banner|notice|popup|dialog|chat|map|videos?|images?|pictures?|text|title|headings?|list|gallery|carousel|slider)";
 const DOES = "(?:opens?|closes?|works?|loads?|plays?|appears?|scrolls?|collapses?|(?:is|are) (?:shown|hidden|visible|readable|open|closed|gone)|stays? (?:shown|hidden|visible|open|closed|away))";
 const PLAINLY = `(?:(?:the|an?) )?${PART_OF_A_PAGE}(?: ${PART_OF_A_PAGE}){0,2} ${DOES}`;
-/** A device named at the start of it, with a comma after it. */
-const FIRST_ON: Record<DeviceKind, string> = { desktop: "on (?:desktop|(?:a|the) (?:desktop|laptop|computer)|desktops|laptops)", phone: "on (?:mobile|(?:a|the) (?:mobile )?phone|(?:a|the) smartphone|(?:mobile )?phones|smartphones)" };
-/** And at the end of it, where "on the phone" may be what the sentence is about: a price, an offer. */
+/** A device at the end of it. At the start, with a comma after it, any of `ON_DEVICE` will do. Here "on the phone" may be what the sentence is about: a price, an offer. */
 const LAST_ON: Record<DeviceKind, string> = { desktop: "on desktop", phone: "on mobile" };
 const cookiesDone = (done: string, doing: string): string => `(?:with (?:all )?cookies ${done}|when (?:all )?cookies are ${done}|after ${doing} (?:all )?cookies)`;
 /** An answer to a cookie notice, at either end. What "with cookies managed" would mean nobody can say. */
 const AFTER_ANSWER: Partial<Record<CookieAnswer["answer"], string>> = { accept: cookiesDone("accepted", "accepting"), reject: cookiesDone("(?:refused|rejected|declined)", "(?:refusing|rejecting|declining)") };
-
-const isWhole = (text: string, shape: string): boolean => new RegExp(`^(?:${shape})\\.?$`, "i").test(text.trim());
 
 /**
  * Whether an item is another part's alone: it asks for something on a device, or after an answer to a cookie notice, that
@@ -110,7 +90,7 @@ export function asksAnother({ id, text }: Pick<Brief["checks"][number], "id" | "
   const given = lanes.filter(({ brief }) => brief.checks.some((check) => check.id === id));
   const isOthers = (has: (lane: Lane) => boolean): boolean => !has(part) && given.some(has);
   return (
-    DEVICE_KINDS.some((kind) => isWhole(text, `${FIRST_ON[kind]}, ${PLAINLY}|${PLAINLY} ${LAST_ON[kind]}`) && isOthers(({ brief }) => brief.devices.some((one) => one.kind === kind))) ||
+    DEVICE_KINDS.some((kind) => isWhole(text, `${ON_DEVICE[kind]}, ${PLAINLY}|${PLAINLY} ${LAST_ON[kind]}`) && isOthers(({ brief }) => brief.devices.some((one) => one.kind === kind))) ||
     COOKIE_ANSWERS.some((answer) => {
       const after = AFTER_ANSWER[answer];
       return after !== undefined && isWhole(text, `${after}, ${PLAINLY}|${PLAINLY} ${after}`) && isOthers(({ brief }) => brief.cookies?.some((one) => one.answer === answer) ?? false);
@@ -119,14 +99,16 @@ export function asksAnother({ id, text }: Pick<Brief["checks"][number], "id" | "
 }
 
 /**
- * The answers to a cookie notice asked for on a device, each with all that is said of it. An answer asked for on one kind
- * of device is not given on the other kind: "accept on desktop, refuse on mobile" is two cases and not four. Any doubt,
- * and it is given on both: a case too many costs a browser, and one too few would be a gap. Which were read so is said in
- * the outcome (`cookiesSaid`).
+ * The answers to a cookie notice asked for on a device, each with all that is said of it. Each is given on every device,
+ * unless the list as a whole shares them out: every answer in it plainly names one kind of device, and each kind that the
+ * test has is named by one. So "accept on desktop, refuse on mobile" is two cases and not four. A case too many costs a
+ * browser, and one too few would be a gap. Which were read so is said in the outcome (`cookiesSaid`).
  */
 function answersOn(brief: Brief, device: Device): CookieAnswer[][] {
-  const kinds = new Set(brief.devices.map((one) => one.kind));
-  const asked = (brief.cookies ?? []).filter((one) => kinds.size < 2 || (askedOn(one) ?? device.kind) === device.kind);
+  const cookies = brief.cookies ?? [];
+  const named = cookies.map(namedBy);
+  const sharedOut = !named.includes(undefined) && brief.devices.every((one) => named.includes(one.kind));
+  const asked = new Set(brief.devices.map((one) => one.kind)).size < 2 || !sharedOut ? cookies : cookies.filter((_one, index) => named[index] === device.kind);
   const each = new Map<string, CookieAnswer[]>();
   for (const one of asked) each.set(one.answer, [...(each.get(one.answer) ?? []), one]);
   return each.size === 0 ? [[]] : [...each.values()];
