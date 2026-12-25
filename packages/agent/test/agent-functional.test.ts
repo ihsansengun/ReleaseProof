@@ -13,6 +13,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
 import { handTo, madeUpAccounts, type Account } from "../src/agent/accounts.ts";
 import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/browser.ts";
+import { changedNothing, changedOf, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { ruledOutIn } from "../src/agent/ruled-out.ts";
@@ -796,6 +797,7 @@ test("that nothing was changed is said only where it is known", async () => {
 
 test("an ordinary shop can be used: a basket by script and by form, a checkout with a test card, and a contact form", async () => {
   const lines: string[] = [];
+  let buyer = "";
   const shop = await site((hit, response) => {
     if (hit.method === "POST" && hit.path === "/api/basket") {
       lines.push("Tea");
@@ -803,12 +805,12 @@ test("an ordinary shop can be used: a basket by script and by form, a checkout w
       return response.end(JSON.stringify({ count: lines.length }));
     }
     if (hit.method === "POST" && hit.path === "/basket") return void (lines.push("Coffee"), sendTo(response, "/basket"));
-    if (hit.method === "POST" && hit.path === "/order") return sendTo(response, "/thanks");
+    if (hit.method === "POST" && hit.path === "/order") return void (buyer = new URLSearchParams(hit.body).get("name")!, sendTo(response, "/thanks"));
     if (hit.method === "POST" && hit.path === "/contact") return page(response, "<h1>Thank you for writing to us</h1>");
     if (hit.path === "/basket") return page(response, `<h1>Your basket</h1><ul>${lines.map((line) => `<li>${line} <button onclick="fetch('/api/basket/1', { method: 'DELETE' })">Remove ${line}</button></li>`).join("")}</ul><a href="/pay">To the checkout</a>`);
     if (hit.path === "/pay") return page(response, `<h1>Checkout</h1><form method="post" action="/order"><p>Test mode: no card is charged.</p><label>Name <input name="name"></label><label>Email <input name="email" type="email"></label><label>Card number <input name="cardnumber" autocomplete="cc-number"></label><label>Expiry <input name="exp" autocomplete="cc-exp"></label><label>CVC <input name="cvc" autocomplete="cc-csc"></label><button>Pay now</button></form>`);
     if (hit.path === "/contact") return page(response, `<h1>Contact us</h1><form method="post" action="/contact"><label>Your email <input name="email" type="email"></label><label>Message <textarea name="message"></textarea></label><button>Send message</button></form>`);
-    if (hit.path === "/thanks") return page(response, "<h1>Order 1001 received</h1>");
+    if (hit.path === "/thanks") return page(response, `<h1>Order 1001 received</h1><p>Thank you, ${buyer}.</p>`);
     return page(response, `<h1>Shop</h1><p id="count">0 items</p><button onclick="fetch('/api/basket', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 1 }) }).then((r) => r.json()).then((b) => { count.textContent = b.count + ' items' })">Add tea to basket</button><form method="post" action="/basket"><button>Add coffee to basket</button></form>`);
   });
   try {
@@ -827,6 +829,7 @@ test("an ordinary shop can be used: a basket by script and by form, a checkout w
         use("left_click", at(refIn(turn, /textbox "CVC"/))), use("type", { text: "123" }),
         use("left_click", at(refIn(turn, /button "Pay now"/))),
       ],
+      () => [use("get_page_text")],
       go("/contact"),
       (turn) => [...enter(turn, /textbox "Your email"/, "{{secret:account1.email}}"), ...enter(turn, /textbox "Message"/, "This is a test. Please ignore it."), use("left_click", at(refIn(turn, /button "Send message"/)))],
       () => end(),
@@ -838,11 +841,12 @@ test("an ordinary shop can be used: a basket by script and by form, a checkout w
     const order = new URLSearchParams(shop.writes()[2]!.body);
     assert.equal(order.get("cardnumber"), "4242 4242 4242 4242");
     assert.match(order.get("name")!, /^Test /);
+    assert.match(after(8), /Thank you, \{\{secret:account1\.name\}\}\./);
     const { accounts, forms, others } = report.agent.changed!;
     assert.deepEqual([accounts.length, forms.map(({ requests }) => requests[0]!.path), others.map(({ path, status }) => [path, status])], [1, ["/basket", "/order", "/contact"], [["/api/basket", 201]]]);
     assert.match(text, /^Other changes the agent's actions sent, such as a basket that a script fills: 1\.$/m);
     assert.match(text, /^What was sent stays on the website: this test deletes nothing\. That the website answered says that it was reached, not that it did what was asked\.$/m);
-    inNone(everything, order.get("email")!);
+    for (const value of [order.get("email")!, buyer]) inNone(everything, value);
   } finally {
     await shop.close();
   }
@@ -1069,7 +1073,7 @@ test("a page that takes the password out of its field at once is covered all the
   const shop = await site((hit, response) => {
     if (hit.method === "POST") {
       password = JSON.parse(hit.body).p;
-      return void setTimeout(() => page(response, "ok"), 2_000);
+      return void setTimeout(() => page(response, "ok"), 4_500);
     }
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(`<!doctype html><html><head><title>Join</title></head><body style="margin:0"><div id="shown" style="position:absolute;left:0;top:0;width:1000px;height:60px;font:40px monospace"></div><div style="position:absolute;top:80px"><label>Email <input name="email" id="e"></label><label>Password <input id="p" type="password" oninput="window.taken = this.value; this.value = ''; shown.textContent = window.taken"></label>
@@ -1081,7 +1085,8 @@ test("a page that takes the password out of its field at once is covered all the
       (turn) => [...enter(turn, /textbox "Email"/, "{{secret:account1.email}}"), ...enter(turn, /textbox "Password"/, "{{secret:account1.password}}"), use("get_page_text")],
       () => [use("report_finding", { title: "The page shows the password", what_was_seen: "It stands at the top.", kind: "other", view: 7 })],
       look,
-      (turn) => [use("left_click", at(refIn(turn, /button "Sign up"/))), ...end()],
+      (turn) => [use("left_click", at(refIn(turn, /button "Sign up"/)))],
+      () => end(),
     ]);
     assert.equal(outcome.stopped, undefined);
     assert.match(password, /^Rp-/);
@@ -1093,4 +1098,42 @@ test("a page that takes the password out of its field at once is covered all the
   } finally {
     await shop.close();
   }
+});
+
+// ---- what a test changed, out of its record -----------------------------------------------------------------------
+
+test("what a test changed is read from its record: whose doing it was, how it was taken, and what is not known", () => {
+  const at = { scenario: "agent", attempt: "first" } as const;
+  const created: RunSafeguards["created"] = {
+    accounts: [{ ...at, address: "{{secret:account1.email}}", step: 3 }, { ...at, address: "{{secret:account2.email}}", step: 9 }],
+    submissions: [
+      { ...at, step: 3, tool: "click", page: "/join", form: "/join", requests: [{ method: "POST", path: "/check", status: 200 }, { method: "POST", path: "/join", status: 422 }] },
+      { ...at, step: 5, tool: "click", form: "/none", requests: [] },
+    ],
+    writes: [{ ...at, step: 7, method: "POST", path: "/basket", status: 201 }, { ...at, step: 9, method: "POST", path: "/enter" }, { ...at, step: 7, method: "POST", path: "/visits", status: 204, sentBy: "page" }, { ...at, step: 8, method: "POST", path: "/visits", sentBy: "page" }] as RunSafeguards["created"]["writes"],
+  };
+  const changed = changedOf(created, new Set(["live connection"]));
+  assert.deepEqual(changed.accounts.map(({ step, taken }) => [step, taken]), [[3, "error"], [9, "tried"]]);
+  assert.deepEqual(changed.forms.map(({ step, page, taken }) => [step, page, taken]), [[3, "/join", "error"], [5, undefined, "tried"]], "a form of which no request was seen was tried, and no more");
+  assert.deepEqual(changed.others, [{ step: 7, method: "POST", path: "/basket", status: 201, taken: "answered" }, { step: 9, method: "POST", path: "/enter", taken: "tried" }]);
+  assert.deepEqual(changed.byPage, [{ method: "POST", path: "/visits", times: 2 }]);
+  assert.deepEqual(changed.notKnown, ["live connection"]);
+  assert.equal(unanswered(created), true);
+  const nothing = { accounts: [], submissions: [], writes: [] };
+  assert.equal(changedNothing(changedOf(nothing, new Set())), true);
+  assert.equal(changedNothing(changedOf(nothing, new Set(["address that acts"]))), false);
+  assert.equal(changedNothing(changedOf({ ...nothing, writes: created.writes.slice(2) }, new Set())), false, "what a page sent by itself counts as well");
+
+  // The agent is told of each once, of a late answer once more, and of a page's own sends never.
+  const notes = new SentNotes(created);
+  const quoted = (path: string) => `"${path}"`;
+  const first = notes.news(quoted)!;
+  assert.match(first, /^Sent to the website since you were last told: a form, POST "\/check", answered with 200; a form, POST "\/join", answered with an error \(422\)/);
+  assert.match(first, /POST "\/enter", to which no answer was seen yet/);
+  assert.match(first, /16 of the 20 forms and other changes this test may send are left\.$/);
+  assert.doesNotMatch(first, /visits/);
+  assert.equal(notes.news(quoted), undefined);
+  created.writes[1]!.status = 200;
+  assert.equal(notes.news(quoted), 'The website has now answered what it had not: POST "/enter", answered with 200. 16 of the 20 forms and other changes this test may send are left.');
+  assert.equal(notes.news(quoted), undefined);
 });
