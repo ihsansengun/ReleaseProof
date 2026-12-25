@@ -1840,6 +1840,13 @@ describe("a test in several browsers at the same time", () => {
     assert.match(none.told[2]!, new RegExp(`Not finished: ${missing.source} No fresh session is left\\. Where a view you had there shows it, or the browser that is open can, give each its answer again with the views it rests on\\. Then call finish again\\.`));
     assert.deepEqual([none.told.length, none.logo.status, none.logo.devices], [3, "holds", ["d1", "d2", "d3"]]);
 
+    // With sessions left it is asked for as ever, and not a second time in other words.
+    const some = await withPhone([() => [freshOn("d2")], (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), answered("c2", "holds", { views: [viewIn(turn)] }), finish()], () => [answered("c1", "holds", { views: [1] }), finish()]]);
+    const [, asked] = some.told[2]!.split("Not finished: ");
+    assert.match(asked!, /^not every item is said to be seen on every device you looked at: c1 \(d2\)\./);
+    assert.doesNotMatch(asked!, /counts as could_not_tell/);
+    assert.deepEqual([some.told.length, some.logo.status], [3, "holds"]);
+
     // Once for the whole part: an agent that leaves it as it is ends, and so does one whose finish was held for something else before.
     const kept = await withPhone([...seenBoth, (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), finish()], (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), finish()]], { maxTurns: 8 });
     assert.deepEqual([kept.told.length, heldFor(kept.told.join("")), kept.logo.status], [7, 1, "could not tell"]);
