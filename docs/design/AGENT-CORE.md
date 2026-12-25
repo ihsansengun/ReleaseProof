@@ -855,7 +855,7 @@ for this.
 
 ## What stays exactly as it is
 
-Browser isolation and its refusal to run without it. The request filter. Read-only scope and the refusal of
+Browser isolation and its refusal to run without it. The request filter. In a read-only test, the refusal of
 writes. Pacing. Redaction of secrets and of sensitive paths in what is stored and what is sent to a model. No
 customer data, no signed-in page of a real account, in a model request. The cost limit. The rule that a picture or
 a successful navigation never establishes Passed. The existing pipeline, which remains the default until the owner
@@ -892,6 +892,8 @@ session, except the last five:
 - `execute/safeguards.ts`: four lists of words, for deleting, for an address that deletes, for paying and for
   sending to others, are exported, unchanged (the one for paying under a second name, `PAYS_WORDS`), so that
   the agent core reads a form by the same words.
+- `execute/safeguards.ts` and `execute/run.ts`, only in a session that goes on after a refusal, in a functional run: a
+  limit on accounts or on what is sent refuses the one action, and a page's live connections are closed.
 - `execute/preloading.ts` (new), `execute/run.ts`, `execute/request-policy.ts`, for every session that is
   held to safeguards or limits what may be sent: a page's rules for loading ahead are kept from the browser
   (see "Loading ahead"). This closes a way past the request rules that the default pipeline had too, so it
@@ -1021,11 +1023,48 @@ words, never in what code says.
 `browser` says which browser took it. A reader that does not know the field can leave it out: each step names its own
 page, picture and box, as before. The limits on the log's length and pictures are those of a run, not of a browser.
 
+## A test that may change the website
+
+A manifest with the scope `functional` lets the agent do what a visitor does: sign up and sign in with made-up
+accounts, send the site's own forms, fill a basket, and go through a checkout with a test card. Everything above
+holds for it, and a read-only test is told and does exactly what it did before. What is different:
+
+- *Accounts* (`agent/accounts.ts`). Three made-up people at `example.com` are made once for the run, where the
+  manifest says `testAccounts: "sign-up"`, and are known to every browser session of it. The agent is given
+  placeholders (`{{secret:account1.email}}`) and never a value. The value is put in before the safeguards read what a
+  field would hold. A password goes only into a password field of the website itself, in one step with nothing of the
+  page running in between. A password that stands in the instructions is not entered: it may be a real person's.
+- *Limits.* 3 accounts and 20 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
+  the agent is told in one sentence, and the test goes on. The bound on what a page sends by itself (200) still ends
+  the run. Deleting, removing, cancelling, sending to other people, a payment outside a provider's test mode, a card
+  number no provider publishes and a foreign e-mail address are refused by the code that always refused them.
+- *Nothing is sent twice by the run.* One browser, whatever `--browsers` says. No second look from a clean browser,
+  so `recheck_finding` is not offered. One press for each step, on anything that may send. A page that answered a form is
+  not opened again in a way that sends the form again. The agent is told what each step sent and how it was answered, and to
+  look at the website before it sends anything again.
+- *The instructions tighten it.* With "submit no form" nothing at all is sent that changes the site. What else they
+  rule out (filling a basket, an account, an order, a message, a newsletter) is read by code (`agent/ruled-out.ts`)
+  and held at the control, by its words, and at the request, by its address and the operation it names. As with
+  the other limits code reads, where the same instructions ask for the thing somewhere, code holds nothing and the
+  agent goes by what it was told.
+- *Live connections.* A page's WebSocket is closed as it opens, since what goes over one is in no record. The page
+  works otherwise, and the agent and the report say so.
+- *What it changed* (`agent/changed.ts`). `run.json` keeps the safeguards' record as every run does
+  (`safeguards.created`). `agent.changed` says it by step: each account by its placeholder, each form, each other
+  change, and what the pages sent by themselves. Each has how the website took it: `answered`, `error` (a status of
+  400 or more), or `tried`, where no answer was seen. The report has a section on it. It says that nothing was
+  changed only where nothing was sent and nothing speaks against it (`notKnown`): an address opened that says it
+  adds to a basket, a form sent as an address that is no search, a live connection that stayed open.
+
+What it does not do yet: take anything out of a basket or remove what it made, confirm an e-mail address, pay in a
+provider's own frame, use an application whose data comes from another address, or answer the browser's own question
+("Are you sure?") with yes.
+
 ## The switch
 
 `releaseproof run --core agent`, or `RELEASEPROOF_CORE=agent`. The default is `pipeline`, the engine as it was.
 The agent core takes the model API driver only, and the customer's instructions from the ticket's description.
-It carries out read-only tests and no other: a manifest whose scope is not `read_only` is refused before
+It carries out read-only tests and functional ones (above). A manifest that states no scope is refused before
 anything is asked of the website. At its start it is held to what every run is: the access given must be
 taken, the website must run the commit the run is held to (unless `--allow-sha-mismatch`), and a refusal there
 ends the test before the agent takes a turn.
