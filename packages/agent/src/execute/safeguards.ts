@@ -1340,6 +1340,11 @@ export function refusalKey(method: string, address: string): string {
 
 /** The stops that refuse one action and no more, in a session that goes on after a refusal. */
 const ACTION_STOPS: ReadonlySet<string> = new Set(["human-check", "real-payment"]);
+/** The limits on what a run may send. In such a session each refuses the one action that would pass it, and says so in one sentence. */
+const LIMIT_REACHED: Readonly<Partial<Record<StopKind, string>>> = {
+  "account-limit": `this test has already used the ${WRITE_LIMITS.accounts} made-up accounts it may use`,
+  "submission-limit": `this test has already sent the ${WRITE_LIMITS.submissions} forms and other changes it may send`,
+};
 /** How many refused requests such a session keeps in full, for its report. */
 export const REFUSED_KEPT = 200;
 /** How much of such a request's address is kept. Far more than is told of it: the agent core cuts it to that once it has taken out what it knows for a secret. */
@@ -1780,9 +1785,25 @@ export class SessionGuard {
     return kept;
   }
 
+  /**
+   * In a session that goes on: a request of the action under way that a limit on what the run may send kept back
+   * (`interfere`). The action itself was done, so it is told of once it is over (`after`), and once however many it sent.
+   */
+  private keptBack?: SafeguardStop;
+
+  /** Keeps an action refused in a session that goes on, for its report. */
+  private decline(stop: Pick<SafeguardStop, "kind" | "detail">): void {
+    this.declined.push({ kind: stop.kind, detail: stop.detail, step: this.session.steps.length + 1 });
+  }
+
   private raise(stop: SafeguardStop): never {
+    const limit = LIMIT_REACHED[stop.kind];
+    if (this.options.continues && limit !== undefined) {
+      this.decline(stop);
+      throw new ActionRefused(`Not done: ${limit}. Nothing was pressed, and the test goes on without it.`);
+    }
     if (this.options.continues && ACTION_STOPS.has(stop.kind)) {
-      this.declined.push({ kind: stop.kind, detail: stop.detail, step: this.session.steps.length + 1 });
+      this.decline(stop);
       throw new ActionRefused(`Refused by a safeguard: ${stop.words} (${stop.detail}). Nothing was done. This is never worked around; what it would have shown stays untested.`);
     }
     const kept = this.end(stop);
@@ -1797,7 +1818,7 @@ export class SessionGuard {
     this.interference.push({ kind, ...this.where(), ...(this.tool ? { tool: this.tool } : {}) });
     if (this.options.continues) {
       // Kept for the report beside the actions refused for a human check or a payment: what was not done is said.
-      this.declined.push({ kind: "safeguard-interfered", detail: `it refused ${INTERFERENCE[kind]}`, step: this.session.steps.length + 1 });
+      this.decline({ kind: "safeguard-interfered", detail: `it refused ${INTERFERENCE[kind]}` });
       throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
     }
     const stop = this.end(this.stopOf("safeguard-interfered", `it refused ${INTERFERENCE[kind]}`));
@@ -1839,6 +1860,11 @@ export class SessionGuard {
     }
     if (answer && this.judged && !this.options.continues) {
       this.inDialog!.held ??= this.stopOf("safeguard-interfered", `it stopped ${INTERFERENCE[kind]}: ${this.named(sent)}`);
+      return;
+    }
+    if (stop && this.options.continues && LIMIT_REACHED[stop.kind] !== undefined) {
+      if (this.keptBack === undefined) this.decline(stop);
+      this.keptBack ??= stop;
       return;
     }
     if (stop) {
@@ -2323,6 +2349,7 @@ export class SessionGuard {
     this.committed = false;
     this.submitting = false;
     this.passed = [];
+    this.keptBack = undefined;
     this.own = undefined;
     this.ownAddress = undefined;
     // An action in a dialog that asks only for a visitor's preferences: what its answer sends is judged once it is over.
@@ -2357,6 +2384,7 @@ export class SessionGuard {
     const pending = this.pending;
     this.pending = undefined;
     if (pending) this.raise(pending);
+    if (this.keptBack) throw new ActionRefused(`Not sent: ${LIMIT_REACHED[this.keptBack.kind]}. The website was not sent this one, and the test goes on without it.`);
     if (PAGE_ACTIONS.has(tool)) {
       this.unlooked = false;
       await this.lookForChallenge();
