@@ -322,6 +322,46 @@ test("an action sends nothing that holds a stranger's address, and the website's
   }
 });
 
+test("a guest's own form and a control that only opens the site's form are used; a message to somebody, by an address, a name or a number, is not", async () => {
+  const form = (action: string, inside: string) => `<form method="post" action="${action}">${inside}</form>`;
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Shop</h1>
+    ${form("/guest", `<label>Guest email <input type="email" name="guest_email"></label><button>Continue as guest</button>`)}
+    ${form("/bring", `<label>Your email <input type="email" name="mail"></label><label>Guest email <input type="email" name="guest_email"></label><button>Bring one along</button>`)}
+    ${form("/party", `<label>Email of your guest <input type="email" name="email"></label><button>Go ahead</button>`)}
+    <button type="button" onclick="box.hidden = false">Contact agent</button><div id="box" hidden>${form("/enquiries", `<label>Message <textarea name="message">Hello</textarea></label><button>Send enquiry</button>`)}</div>
+    <button type="button" onclick="fetch('/threads', { method: 'POST', body: 'hello' })">Message the seller</button><button type="button" onclick="fetch('/invite')">Invite the seller</button>
+    ${form("/dm", `<label>User name <input name="to" placeholder="Who should get it?"></label><label>Text <textarea name="text">Hello</textarea></label><button>Go</button>`)}
+    ${form("/desk", `<label>To <select name="to"><option>Sales</option></select></label><label>Text <textarea name="text">Hello</textarea></label><button>Write to the desk</button>`)}
+    ${form("/sms", `<label>Mobile number of your friend <input name="phone" type="tel"></label><button>Text the link</button>`)}`));
+  const accounts = madeUpAccounts();
+  const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
+  const sent = () => shop.hits.filter(({ method }) => method === "POST").map(({ path }) => path);
+  const fill = async (name: string, value: string) => assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(name, new RegExp(`textbox "${name}`)) }, value })).error, false, name);
+  try {
+    await fill("Email of your guest", "{{secret:account1.email}}");
+    await fill("User name", "anna");
+    await fill("Mobile number of your friend", "07700 900123");
+    for (const name of ["Bring one along", "Go ahead", "Go", "Text the link"]) assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this form would send to (an address the run did not make|somebody else)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
+    assert.match(wordsOf(await at.click("Invite the seller")), /^Refused by a safeguard: this control would send something to another person/m);
+    await at.click("Message the seller");
+    await at.session.page.waitForTimeout(150);
+    assert.deepEqual(sent(), []);
+    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would send something to another person").length, 1);
+    assert.equal((await at.click("Contact agent")).error, false);
+    assert.equal(await at.session.page.locator("#box").isVisible(), true);
+    assert.equal((await at.click("Send enquiry")).error, false);
+    await at.browser.run("navigate", { url: "/" });
+    assert.equal((await at.click("Write to the desk")).error, false);
+    await at.browser.run("navigate", { url: "/" });
+    await fill("Guest email", "{{secret:account1.email}}");
+    assert.equal((await at.click("Continue as guest")).error, false);
+    assert.deepEqual(sent(), ["/enquiries", "/desk", "/guest"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 // ---- made-up accounts ---------------------------------------------------------------------------------------------
 
 /** A website with members: it signs up, signs in and signs out, and greets whoever is signed in by e-mail address. */

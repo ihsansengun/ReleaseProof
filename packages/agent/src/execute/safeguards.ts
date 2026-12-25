@@ -1424,6 +1424,30 @@ export const TO_OTHERS = /\b(invite|invitations?|refer(\s+a)?\s+friends?|tell\s+
 /** A field for someone else's address. */
 const OTHERS_ADDRESS = /\b(friends?|recipients?|invitees?|colleagues?|referr?als?|share\s+with|send\s+to|to\s+e-?mail|their\s+e-?mail|guests?)\b/i;
 const ADDRESS_FIELD = /\be-?mail\b/i;
+
+// ---- to whom something goes: an agent's own test that may change the website (`SessionGuard.mayChange`) ------------
+
+/** A control that names somebody to write to. Many only open the website's own form for it. */
+const CONTACTS = /\b(contact|message|e-?mail|write\s+to)\s+(the\s+)?(seller|vendor|host|owner|landlord|agent|author|member|user|advertiser|poster|recruiter|employer|candidate)s?\b/gi;
+/** A visitor who has no account is a guest too: the word names somebody else only where the form asks for an address beside the guest's, or says whose guest. */
+const GUEST = /\bguests?\b/i;
+const SOMEBODYS_GUEST = /\bguests\b|\b(your|their|other|additional|extra|each|every|another|invited?)\s+guest\b|\bguest'?s\s+(e-?mail|name|address|phone)\b/i;
+/** A field that says to whom a message goes, by its name or its label. */
+const TO_WHOM = /^(to|send\s*to|recipients?|receivers?|addressee)\b|\b(send|write|message)\s+(it\s+)?to\b|\bwho\s+(should|will|gets?|is\s+it\s+for)\b/i;
+/** A field for what a message says. */
+const MESSAGE_FIELD = /\b(message|text|body|comment|note)\b/i;
+const NUMBER_FIELD = /\b(phone|mobile|cell|telephone)\b/i;
+
+/** Whether the fields of a form that is sent say that it goes to somebody else. `ours`: whether a value is the test's own, or names no person. */
+function goesToSomebody(fields: ControlFacts["fields"], ours: (value: string) => boolean): boolean {
+  const seen = fields.filter(({ type }) => !["hidden", "submit", "button", "image", "reset", "checkbox", "radio"].includes(type)).map((field) => ({ ...field, text: words(field.text) }));
+  const addresses = seen.filter(({ type, text }) => type === "email" || ADDRESS_FIELD.test(text));
+  const namesOthers = (text: string): boolean => OTHERS_ADDRESS.test(text.replace(new RegExp(GUEST, "gi"), " ")) || SOMEBODYS_GUEST.test(text);
+  if (addresses.some(({ text }) => namesOthers(text)) || (addresses.some(({ text }) => GUEST.test(text)) && addresses.some(({ text }) => !GUEST.test(text)))) return true;
+  if (seen.some(({ type, text }) => (type === "tel" || NUMBER_FIELD.test(text)) && namesOthers(text))) return true;
+  const writes = seen.some(({ type, text }) => type === "textarea" || MESSAGE_FIELD.test(text));
+  return writes && seen.some(({ type, text, value }) => type !== "select" && type !== "textarea" && TO_WHOM.test(text) && value.trim() !== "" && !ours(value));
+}
 /** A control that pays. */
 const PAYS = /^\s*(pay(\s+now)?|pay\s+\S+|place\s+(your\s+|my\s+)?order|complete\s+(your\s+|my\s+)?(order|purchase|payment)|confirm\s+(and|&)\s+pay|confirm\s+(order|payment|purchase)|submit\s+(order|payment)|make\s+(a\s+)?payment|buy\s+now|purchase)\b/i;
 /** The same words, for a reading elsewhere (the agent core's reading of a form) by the same words. */
@@ -1498,7 +1522,7 @@ export type RefusedRequest = {
   resourceType: string;
   ownSite: boolean;
   unread: boolean;
-  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "holds an e-mail address this run did not make" | "a limit on writes was reached";
+  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "would send something to another person" | "holds an e-mail address this run did not make" | "a limit on writes was reached";
   /** The window's address as the request was refused, whole: for telling the agent which page that was. In no report. */
   on: string;
 };
@@ -1812,6 +1836,8 @@ export class SessionGuard {
   private submitting = false;
   /** What was read of each control the current action was let through on: a press is held to it (`agent/press.ts`). */
   passed: { readonly element: ElementHandle<Element>; readonly facts: ControlFacts }[] = [];
+  /** Whether the current action pressed a control that names somebody to write to, for the form it may open (`checkControl`): it sends nothing. */
+  private opensOnly = false;
   /** The submission the current action is making, once it has been counted. */
   private current?: { action: number; submission: Submission };
   /** The run's own request, sent by `api_request`: its method and its path as recorded. */
@@ -2414,6 +2440,11 @@ export class SessionGuard {
     if (!allowed) return route.fallback();
     const acted = this.acted.has(request);
     const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
+    if (this.opensOnly && acted) {
+      this.noteRefused(url, method, type, "would send something to another person");
+      this.interfere("sends-to-others", sent, type);
+      return route.abort("blockedbyclient");
+    }
     // Whatever control or script sends it: no action of an agent's sends anything to a person.
     if (this.mayChange && (acted || loads) && addressesIn(url, body).some((one) => !this.mayReceive(one))) {
       this.noteRefused(url, method, type, "holds an e-mail address this run did not make");
@@ -2590,6 +2621,7 @@ export class SessionGuard {
     this.loading = false;
     this.committed = false;
     this.submitting = false;
+    this.opensOnly = false;
     this.passed = [];
     this.keptBack = undefined;
     this.own = undefined;
@@ -2892,13 +2924,19 @@ export class SessionGuard {
     // A plain link only opens a page; what that page would send is judged there. One that leads nowhere of its own opens
     // none: in an agent's functional test it is held to the rules as the button it is.
     const plainLink = facts.href !== null && !facts.submits && !(this.mayChange && facts.leadsNowhere);
-    if ((says.some((name) => TO_OTHERS.test(name)) && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
+    // One that names somebody to write to and sends no form is pressed, for the form it may open: what it sends by itself is
+    // stopped on its way (`send`).
+    const opens = this.mayChange && !facts.submits && !plainLink && says.some((name) => TO_OTHERS.test(name)) && says.every((name) => !TO_OTHERS.test(name.replace(CONTACTS, " ")));
+    this.opensOnly ||= opens;
+    if ((says.some((name) => TO_OTHERS.test(name)) && !plainLink && !opens) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
     if (facts.submits) {
       const toOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));
       const foreign = facts.fields.some((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.mayReceive(address)));
-      if (toOthers || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
+      if ((toOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
+      const ours = (value: string): boolean => this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase());
+      if (this.mayChange && goesToSomebody(facts.fields, ours)) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
     // In a dialog that asks only for a visitor's preferences, the step is refused and nothing is done, and the
