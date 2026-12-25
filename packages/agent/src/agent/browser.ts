@@ -2826,8 +2826,10 @@ export class AgentBrowser {
    */
   private async opened(not: string, how: { to?: readonly [number, number] } = {}, found: readonly ElementHandle<Element>[] = []): Promise<void> {
     for (const { facts } of this.session.guard?.passed ?? []) {
-      // A plain link opens a page, and what its address would do is judged as it is asked for (`ruledOut`).
-      const what = facts.href !== null && !facts.submits ? undefined : doneBy([facts.name, ...facts.also], this.limits.functional?.ruledOut ?? []);
+      // A link opens a page, and what its address would do is judged as it is asked for (`ruledOut`): by its words only one
+      // is held that says it adds to a basket, which many a website does by opening an address of any name.
+      const link = facts.href !== null && !facts.submits && !facts.leadsNowhere;
+      const what = doneBy([facts.name, ...facts.also], (this.limits.functional?.ruledOut ?? []).filter((one) => !link || one === "basket"));
       if (what !== undefined) throw new Failed(`${not}: ${notDoneFor(what)}. Nothing was pressed.`, "refused", DECLINED.ruledOut);
     }
     if (await this.gate.open([...(this.session.guard?.passed ?? []), ...found.map((element) => ({ element }))], how)) return;

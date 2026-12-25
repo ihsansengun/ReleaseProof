@@ -537,6 +537,65 @@ test("a control that says only by its note, by its picture or by the words it sh
   }
 });
 
+/** Links that lead nowhere of their own and act by a script, each as a website may write one; and links that are links. */
+const SCRIPT_LINKS = `<h1>Shop</h1><a href="#" onclick="fetch('/done/1', { method: 'POST' }); return false">Place order</a> <a href="javascript:void(0)" onclick="fetch('/done/2', { method: 'POST' })">Buy now</a>
+  <a href="#ask" onclick="fetch('/done/3', { method: 'POST' }); return false">Invite Anna</a> <a href="" onclick="fetch('/done/4', { method: 'POST' }); return false">Share by e-mail</a> <a href="#/ask" onclick="fetch('/done/5', { method: 'POST' }); return false">Contact the seller</a>
+  <a href="#" onclick="fetch('/basket/lines', { method: 'POST' }); return false">Add to basket</a> <a href="#more" onclick="more.hidden = false">More</a><p id="more" hidden>All there is</p>
+  <a href="/people/ask">Invite a friend</a> <a href="/how">Buy now and pay later</a>`;
+
+test("a link that leads nowhere of its own and acts by a script is a button for the rules on paying and on other people", async () => {
+  const shop = await site((_, response) => page(response, SCRIPT_LINKS));
+  const at = await browserOn(shop.baseUrl);
+  try {
+    for (const [name, why] of [["Place order", /the step would pay, and/], ["Buy now", /the step would pay, and/], ["Invite Anna", /would send something to another person/], ["Share by e-mail", /would send something to another person/], ["Contact the seller", /would send something to another person/]] as const) {
+      const pressed = await at.click(name, "link");
+      assert.equal(pressed.error, true, name);
+      assert.match(wordsOf(pressed), why, name);
+    }
+    assert.deepEqual(shop.writes(), []);
+    // A place on the page, a link to a page, and what nothing rules out are pressed as ever.
+    for (const name of ["More", "Add to basket"]) assert.equal((await at.click(name, "link")).error, false, name);
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/basket/lines"]);
+    for (const [name, path] of [["Invite a friend", "/people/ask"], ["Buy now and pay later", "/how"]] as const) {
+      assert.equal((await at.click(name, "link")).error, false, name);
+      assert.equal(shop.hits.some((hit) => hit.path === path), true, name);
+    }
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("in a read-only test such a link is pressed as before", async () => {
+  const shop = await site((_, response) => page(response, SCRIPT_LINKS));
+  const at = await browserOn(shop.baseUrl, { safeguards: new Safeguards("read_only", undefined, { pacer: new Pacer(1000, 1000) }), settings: { scope: "read_only", writes: "none", testAccounts: "none" } });
+  try {
+    for (const name of ["Place order", "Invite Anna"]) assert.match(wordsOf(await at.click(name, "link")), new RegExp(`^Clicked ref_\\d+ \\(as the page names it: link "${name}"\\)`, "m"), name);
+    assert.deepEqual(shop.writes(), []);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("such a link is held to what the instructions rule out, and under a ban on the basket a link to a page that says it adds to it is as well", async () => {
+  const shop = await site((_, response) => page(response, `${SCRIPT_LINKS} <a href="/take/12">Add to cart</a> <a href="/basket">View basket</a> <a href="/new">Sign up</a> <a href="#" onclick="fetch('/new', { method: 'POST' }); return false">Create an account</a>`));
+  const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["basket", "account"] } } });
+  try {
+    for (const name of ["Add to basket", "Add to cart"]) assert.match(wordsOf(await at.click(name, "link")), /^Not clicked: the instructions for this test are to add nothing to the basket\. Nothing was pressed\.$/m, name);
+    assert.match(wordsOf(await at.click("Create an account", "link")), /^Not clicked: the instructions for this test are to make no account and sign in to none\. Nothing was pressed\.$/m);
+    assert.deepEqual(shop.hits.filter((hit) => hit.method === "POST" || hit.path === "/take/12"), []);
+    // A link to a page about it only shows the page.
+    for (const [name, path] of [["View basket", "/basket"], ["Sign up", "/new"]] as const) {
+      assert.equal((await at.click(name, "link")).error, false, name);
+      assert.equal(shop.hits.some((hit) => hit.path === path), true, name);
+    }
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 // ---- a whole test, with a scripted model --------------------------------------------------------------------------
 
 type Turn = Parameters<NonNullable<Driver["converse"]>>[0];

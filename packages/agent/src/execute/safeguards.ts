@@ -933,6 +933,9 @@ export const READ_CONTROL = `
     if (typeof link.href === "string") return link.href;
     try { return new URL(link.href.baseVal, document.baseURI).href; } catch (e) { return location.href; }
   };
+  // Written as a link, and no address of its own: a place on this very page at most, so what it does a script does. "#/basket" is an address, that of a page the site's own script draws.
+  const written = anchor ? String(anchor.getAttribute("href") ?? anchor.getAttributeNS("http://www.w3.org/1999/xlink", "href") ?? "").trim() : "";
+  const leadsNowhere = !!anchor && (written === "" || /^javascript:/i.test(written) || (written[0] === "#" && (!/^#!?\\/./.test(written) || anchor.hasAttribute("onclick"))));
   const fields = [];
   if (form) {
     const all = Array.from(form.querySelectorAll("input, select, textarea"));
@@ -1051,6 +1054,7 @@ export const READ_CONTROL = `
     name,
     also,
     href: anchor ? leadsTo(anchor) : null,
+    leadsNowhere,
     submits,
     method,
     action,
@@ -1071,6 +1075,8 @@ export type ControlFacts = {
    */
   also: string[];
   href: string | null;
+  /** Whether it is written as a link and has no address of its own ("#", "javascript:", none): it acts by a script, as a button does. */
+  leadsNowhere: boolean;
   submits: boolean;
   method: "get" | "post" | "dialog" | null;
   action: string | null;
@@ -1857,6 +1863,11 @@ export class SessionGuard {
    * (`interfere`). The action itself was done, so it is told of once it is over (`after`), and once however many it sent.
    */
   private keptBack?: SafeguardStop;
+
+  /** Whether this is an agent's own test that may change the website: what it decides by itself is held to more than what was planned and looked over. */
+  private get mayChange(): boolean {
+    return this.options.continues === true && this.run.scope === "functional";
+  }
 
   /** Keeps an action refused in a session that goes on, for its report. */
   private decline(stop: Pick<SafeguardStop, "kind" | "detail">): void {
@@ -2712,8 +2723,9 @@ export class SessionGuard {
     if (named || addressed || overridden) this.refuse("deletes-or-cancels", "this control deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
     // Messages to other people: a control or form that sends to someone else, or a form that holds an address the
     // run did not make.
-    // A plain link only opens a page; what that page would send is judged there.
-    const plainLink = facts.href !== null && !facts.submits;
+    // A plain link only opens a page; what that page would send is judged there. One that leads nowhere of its own opens
+    // none: in an agent's functional test it is held to the rules as the button it is.
+    const plainLink = facts.href !== null && !facts.submits && !(this.mayChange && facts.leadsNowhere);
     if ((says.some((name) => TO_OTHERS.test(name)) && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
