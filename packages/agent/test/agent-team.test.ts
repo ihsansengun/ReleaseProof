@@ -1742,6 +1742,21 @@ describe("a test in several browsers at the same time", () => {
     assert.deepEqual([alone.outcome.checks[0]!.status, alone.outcome.checks[0]!.devices, alone.outcome.checks[0]!.note], ["holds", ["d1"], "Words on c1."]);
   });
 
+  test("an agent with no browser session left is not told to open one", async () => {
+    const both: Line = (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), answered("c2", "holds", { views: [viewIn(turn)] })];
+    // The one it may open goes to the desktop again, and then it answers from there for the phone.
+    const never = await withPhone([() => [freshOn("d1")], both, () => [freshOn("d2")], () => [finish()], () => [finish()]], { maxFresh: 1 });
+    assert.equal(never.told[2]!.split("So it counts as could_not_tell. No fresh session is left to look there with.").length, 3, never.told[2]!);
+    assert.doesNotMatch(never.told[2]!, /Look there|open it with/);
+    assert.match(never.told[3]!, /Not opened: no fresh session is left for your part of this test\./, "as the run itself says when it is tried");
+    assert.deepEqual([never.logo.status, never.menu.status], ["could not tell", "could not tell"]);
+    // It goes to the phone. The desktop is closed by then, and what was seen there can still be named.
+    const before = await withPhone([() => [freshOn("d2")], both, () => [answered("c1", "holds", { views: [1] }), finish()]], { maxFresh: 1 });
+    assert.match(before.told[2]!, /c1 is asked for on d1 \(desktop, 1280×800\), and your answer that it holds names nothing you saw there\. So it counts as could_not_tell\. No fresh session is left\. Where a view you had there shows it, or the browser that is open can, give each its answer again with the views it rests on\./);
+    assert.doesNotMatch(before.told[2]!, /Look there|open it with/);
+    assert.deepEqual([before.logo.status, before.menu.status], ["holds", "holds"]);
+  });
+
   test("a problem seen on another device does not fail a check that is asked for on one alone, and stays recorded", async () => {
     const part = async (script: Line[]) => {
       const { outcome } = await ran(

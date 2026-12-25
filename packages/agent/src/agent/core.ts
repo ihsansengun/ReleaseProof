@@ -1185,7 +1185,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   const unseenOn = (check: Check): Device[] => brief.devices.filter(({ id }) => askedAfter(check, brief.cookies, id).length > 0 && !check.devices?.includes(id));
   /**
    * What the agent is told at once of answers that do not count, for they rest on nothing seen where their items are asked
-   * for: what is to be looked at, for each place together. "" for none.
+   * for: what is to be looked at, for each place together, and how, as far as it still can. "" for none.
    */
   const notCounted = (items: readonly Check[]): string => {
     const byPlace = new Map<string, { ids: Set<string>; half: boolean; place: string }>();
@@ -1203,7 +1203,15 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         : `${one ? "was" : "were"} read as asked for on ${place} alone, and your ${one ? "answer to it names" : "answers to them name"} nothing you saw there`;
       return ` ${[...ids].join(" and ")} ${why}. So ${one ? "it counts" : "they count"} as could_not_tell.`;
     });
-    const how = toEnd ? "" : " Look there (open it with fresh_session and its id as device where it is not open), and give each its answer again with the views it rests on.";
+    // With no session left the way there is closed: what is left is what was seen there, and the browser that is open.
+    const seenThere = items.some((check) => unseenOn(check).some(({ id }) => id === device.id || outcome.devices.some((one) => one.id === id && one.sessions.length > 0)));
+    const how = toEnd
+      ? ""
+      : outcome.sessions <= mostFresh()
+        ? " Look there (open it with fresh_session and its id as device where it is not open), and give each its answer again with the views it rests on."
+        : seenThere
+          ? " No fresh session is left. Where a view you had there shows it, or the browser that is open can, give each its answer again with the views it rests on."
+          : " No fresh session is left to look there with.";
     return `${each.join("")}${how}`;
   };
   const own = async (name: string, input: unknown): Promise<Outcome> => {
