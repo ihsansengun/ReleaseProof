@@ -47,19 +47,6 @@ const scrollsUnder = (one: Element, [across, down]: readonly [number, number]): 
   return false;
 };
 
-/** Where in an element the first of some words are drawn that it says, from its own corner. */
-const wordsAt = (one: Element, words: string[]): { x: number; y: number } | undefined => {
-  const walker = document.createTreeWalker(one, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    if (!words.includes((walker.currentNode.nodeValue ?? "").replace(/\s+/g, " "))) continue;
-    const range = document.createRange();
-    range.selectNodeContents(walker.currentNode);
-    const [drawn, box] = [range.getBoundingClientRect(), one.getBoundingClientRect()];
-    if (drawn.width >= 1) return { x: drawn.left + drawn.width / 2 - box.left, y: drawn.top + drawn.height / 2 - box.top };
-  }
-  return undefined;
-};
-
 /** What lies at a place in the window (`AgentBrowser.at`). `place`: that place in the page it lies in, a frame's own where it lies in one. */
 type Found = { readonly element: ElementHandle<Element>; readonly closed: boolean; readonly slot?: ElementHandle<Element>; readonly place: readonly [number, number] };
 
@@ -151,6 +138,8 @@ class Failed extends Error {
   }
 }
 
+/** What the agent is told of a press that leads elsewhere by now, where it has no address to open by itself. */
+const PRESS_IT_AGAIN = "See what the page did, and press it again only if you mean where it leads now.";
 /** What the report lists a refused step as. Fixed words: nothing of the page, and no address. */
 const DECLINED = {
   otherSite: "A link or an address of another website was not opened: this test stays on the website under test.",
@@ -2730,10 +2719,23 @@ export class AgentBrowser {
     return what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
   }
 
-  /** What the gate stopped of a press, in words for the agent: what the press would have landed on. `spot`: where it was made, for where the gate cannot say. */
+  /** An address that led somewhere when it was looked at, as the agent can give it to `navigate`, where that opens it: on this site, within the instructions, told whole, and one that opens a page and does nothing. */
+  private opensItself(address: string | null): string | undefined {
+    if (address === null || !/^https?:/i.test(address) || addressActs(address) || (this.limits.stay && !this.isStart(address))) return undefined;
+    const to = new URL(address);
+    const path = `${to.pathname}${to.search}${to.hash}`;
+    return to.origin === this.origin && path.length <= 200 && this.shown(address) === path && !actsWhenOpened(path) ? path : undefined;
+  }
+
+  /** What the gate stopped of a press, in words for the agent: what the press would have landed on, or that it leads elsewhere by now. `spot`: where it was made, for where the gate cannot say. */
   private async instead(stopped: Stopped, spot?: { x: number; y: number }): Promise<string> {
     const on = stopped.on ?? (spot && (await this.at(spot.x, spot.y).catch(() => undefined))?.element);
     const named = on ? await this.asNamed(on) : "";
+    if (stopped.led?.submits) return `Where its form goes has changed since you looked${named}. That was not checked, so the press was stopped and sent no form. ${PRESS_IT_AGAIN}`;
+    if (stopped.led) {
+      const before = this.opensItself(stopped.led.to);
+      return `The address it leads to has changed since you looked${named}. The new one was not checked, so the press was stopped and opened no link. ${before ? `To go where it led then, open that address yourself: navigate to ${this.told(before)}.` : PRESS_IT_AGAIN}`;
+    }
     if (stopped.kind === "leads") return `It leads elsewhere now, or sends its form elsewhere${named}. That was not checked, so it was not followed.`;
     return `Something else is there now${named}, which was not checked, so it was not pressed.`;
   }
@@ -2756,19 +2758,18 @@ export class AgentBrowser {
     return changed && done.words === "" ? { verb: "Touched", words: " The page went away as it was touched, or could not be told of the touch: nothing was pressed. See what it did." } : done;
   }
 
-  /** What came of a press once it is over, by what the gate stopped of it. Where the page heard nothing of it, it may be made once more (`again`), or the step has failed. */
-  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean, again?: () => Promise<Struck>): Promise<Struck> {
+  /** What came of a press once it is over, by what the gate stopped of it. Where no page heard anything of it, the step has failed. */
+  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean): Promise<Struck> {
     const stopped = await this.gate.over();
     if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The page heard no click of it, as where what is pressed is switched off, goes away or is covered meanwhile, or is a part that the browser works by itself. See what came of it." };
     if (!stopped) return { verb: "Clicked", words: "" };
-    if (again && stopped.kind === "pointerdown" && stopped.clicks === 0) return again();
     const other = await this.instead(stopped, spot);
-    const see = "See what the page did, and click that by itself if you mean to.";
+    const see = stopped.led ? "" : " See what the page did, and click that by itself if you mean to.";
     const made = stopped.clicks - (stopped.kind === "leads" ? 1 : 0);
     if (count > 1 && (made > 0 || stopped.elsewhere)) return { verb: "Clicked", words: ` The page changed after ${made > 1 ? "two clicks" : "the first click"}. ${other}` };
-    if (stopped.kind === "touch" || (stopped.kind === "pointerdown" && touched)) return { verb: "Touched", words: ` What lay there changed as it was touched, before it was pressed. ${other} ${see}` };
+    if (stopped.kind === "touch" || (stopped.kind === "pointerdown" && touched)) return { verb: "Touched", words: `${stopped.led ? "" : " What lay there changed as it was touched, before it was pressed."} ${other}${see}` };
     if (stopped.kind === "pointerdown") throw new Failed(`Not clicked: what lay there changed as the pointer came to it. ${other} Look again, then click what you mean to.`, "browser");
-    return { verb: "Pressed", words: ` What lay there changed as it was pressed. ${other} ${see}` };
+    return { verb: "Pressed", words: `${stopped.led ? "" : " What lay there changed as it was pressed."} ${other}${see}` };
   }
 
   /**
@@ -2981,18 +2982,9 @@ export class AgentBrowser {
       if (spot && aim) done = await this.strike(spot, aim.slot ?? aim.element, aim.place, count);
       // By reference the browser checks first that the click would reach the element: one covered by another is not clicked, and the model is told what covers it.
       else if (target.type === "ref") {
-        const press = async (position?: { x: number; y: number }, again?: () => Promise<Struck>): Promise<Struck> => {
-          const clicked = await this.locator(target.ref).click({ timeout: 4_000, ...(position ? { position } : {}) }).catch((error: unknown) => ({ error }));
-          const made = await this.struck(count, undefined, false, clicked === undefined, again);
-          if (clicked && made.words === "") throw clicked.error;
-          return made;
-        };
-        // Something else was there as the pointer came: a layer that passes, or a hint in the middle. Nothing was pressed, so it is tried once more, on the words it had.
-        done = await press(undefined, async () => {
-          const words = await element!.evaluate(wordsAt, (this.session.guard?.passed ?? []).flatMap(({ facts }) => facts?.said.own.flat() ?? [])).catch(() => undefined);
-          await this.opened("Not clicked");
-          return press(words);
-        });
+        const clicked = await this.locator(target.ref).click({ timeout: 4_000 }).catch((error: unknown) => ({ error }));
+        done = await this.struck(count, undefined, false, clicked === undefined);
+        if (clicked && done.words === "") throw clicked.error;
       }
     } catch (error) {
       if (error instanceof Failed) throw error;
