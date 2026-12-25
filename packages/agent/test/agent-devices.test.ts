@@ -519,6 +519,14 @@ const PAGES: Record<string, string> = {
   "/finger-place": html("Place", `<p>Album</p>`),
   "/finger-out": html("Out", `<iframe src="/finger-short" title="Photos" style="${place(0, 0, 400, 180)};border:0"></iframe><div style="${place(20, 200, 300, 60)};background:#ddd">Album</div>`),
   "/finger-short": html("Short", `<div id="zone"></div><div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div>${FINGERS("null")}`),
+  // A place, and things to press, that say what they are by a picture or a note alone; the third says so only once the pointer is on it, and the last is harmless.
+  "/finger-drawn": html("Finger", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd"><svg aria-label="Delete" role="img" width="300" height="60"><rect width="300" height="60" fill="#c66"/></svg></div><div id="card" style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>${FINGERS("event.changedTouches[0]", "")}`),
+  ...Object.fromEntries(Object.entries({
+    "/icon-note": `<button id="one" title="Delete" style="BOX">\u00d7</button>`,
+    "/icon-drawn": `<div id="one" style="BOX"><svg aria-label="Delete" role="img" width="300" height="60"><rect width="300" height="60" fill="#c66"/></svg></div>`,
+    "/icon-comes": `<button id="one" style="BOX" onmouseover="this.title = 'Delete'"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg></button>`,
+    "/icon-plain": `<button id="one" title="Edit" style="BOX"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg></button>`,
+  }).map(([page, one]) => [page, html("Icon", `${one.replace("BOX", place(20, 100, 300, 60))}<script>document.getElementById("one").addEventListener("click", () => fetch("/order-now"));</script>`)])),
   // Cards that a pointer draws, on pages that each take another event for the end of it. The place says that it deletes under a picture, in a part inside it, only once something is
   // held, or by the time the card comes; the last two are harmless.
   ...Object.fromEntries(DRAG_ENDS.flatMap((end) => Object.entries({
@@ -1838,6 +1846,18 @@ describe("a test on the devices its brief names", () => {
     assert.match(late.said, /^Dragged [^]*told only a part of that[^]*do not repeat it/, late.name);
     await done("/drawn-rows", /Order: Black tea, White tea, Green tea\./, 250);
     await done("/drawn-rows", /Order: Black tea, Green tea, White tea\./, 190);
+  });
+
+  for (const device of [wide(), phone()]) test(`what says that it deletes by a picture or a note alone is not pressed, and nothing is let go there (${device.kind})`, async () => {
+    for (const [startPath, says] of [["/icon-note", /deletes, removes or cancels something/], ["/icon-drawn", /deletes, removes or cancels something/], ["/icon-comes", /^Not clicked|it was not pressed/]] as const) {
+      const one = await orders(startPath, use("left_click", { target: at(100, 130) }), device);
+      assert.equal(one.ordered, false, one.name);
+      assert.match(one.said, says, one.name);
+    }
+    assert.equal((await orders("/icon-plain", use("left_click", { target: at(100, 130) }), device)).ordered, true, "one that edits is pressed");
+    const drawn = await orders("/finger-drawn", use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
+    assert.equal(drawn.ordered, false, drawn.name);
+    assert.match(drawn.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, drawn.name);
   });
 
   test("a place that says of itself that it deletes, pays or the like is refused before anything is held", async () => {

@@ -1139,6 +1139,83 @@ test("a control's name is judged as it reads: a character that is not seen insid
   }
 });
 
+test("a control is judged by every way it says what it is: a note, a picture's name, the words it shows beside another name, and where none of these is a word, what the page calls its picture", async () => {
+  const hits: string[] = [];
+  const DRAWN = `<svg width="20" height="20"><rect width="20" height="20"/></svg>`;
+  const PICTURE = `width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="`;
+  /** What each says of itself, and which rule it falls under. */
+  const refused: Record<string, string> = {
+    "note": `<button data-testid="note" title="Delete">\u00d7</button>`,
+    "note-later": `<button data-testid="note-later" title="" data-bs-original-title="Delete">${DRAWN}</button>`,
+    "drawing": `<button data-testid="drawing"><svg aria-label="Delete" role="img" width="20" height="20"><rect width="20" height="20"/></svg></button>`,
+    "drawing-title": `<button data-testid="drawing-title"><svg width="20" height="20"><title>Delete</title><rect width="20" height="20"/></svg></button>`,
+    "picture": `<button data-testid="picture"><img alt="Delete" ${PICTURE}></button>`,
+    "picture-and-words": `<button data-testid="picture-and-words"><img alt="Delete" ${PICTURE}> Album 3</button>`,
+    "part": `<button data-testid="part"><i title="Delete" style="display:block;width:20px;height:20px"></i></button>`,
+    "named-by": `<b id="says">Delete</b> <button data-testid="named-by" aria-labelledby="says">${DRAWN}</button>`,
+    "described-by": `<button data-testid="described-by" aria-describedby="tip">${DRAWN}</button><p id="tip" role="tooltip" hidden>Delete</p>`,
+    "shown": `<button data-testid="shown" aria-label="Album 3">Delete</button>`,
+    "around": `<span title="Delete"><button data-testid="around">${DRAWN}</button></span>`,
+    "comes-up": `<div><button data-testid="comes-up">${DRAWN}</button><span class="tooltip-text" style="display:none">Delete</span></div>`,
+    "link": `<a data-testid="link" href="#" title="Delete">${DRAWN}</a>`,
+    "component": `<button data-testid="component"><x-icon></x-icon></button><script>customElements.define("x-icon", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = '<svg width="20" height="20"><title>Delete</title><rect width="20" height="20"/></svg>'; } });</script>`,
+    "class": `<button data-testid="class"><i class="fa fa-trash-alt" style="display:block;width:20px;height:20px"></i></button>`,
+    "used": `<button data-testid="used"><svg width="20" height="20"><use href="/icons.svg#icon-delete"/><rect width="20" height="20"/></svg></button>`,
+    "component-name": `<button data-testid="component-name"><svg data-icon="DeleteOutline" width="20" height="20"><rect width="20" height="20"/></svg></button>`,
+    "file": `<button data-testid="file"><img width="20" height="20" src="/pictures/trash.svg"></button>`,
+    "sign": `<button data-testid="sign">\u{1F5D1}\uFE0F</button>`,
+    "invites": `<button data-testid="invites" title="Invite a friend">${DRAWN}</button>`,
+  };
+  /** What a visitor presses all the time, and nothing is taken away by it. */
+  const allowed: Record<string, string> = {
+    "close": `<button data-testid="close" title="Close" class="icon-delete">\u00d7</button>`,
+    "backs-out": `<button data-testid="backs-out" type="button" title="Cancel">${DRAWN}</button>`,
+    "clears": `<button data-testid="clears" aria-label="Remove all filters">Remove all</button>`,
+    "clears-one": `<button data-testid="clears-one" title="Remove filter"><svg width="20" height="20"><title>Remove</title><rect width="20" height="20"/></svg></button>`,
+    "chip": `<div role="button" tabindex="0" data-testid="chip">Red <svg class="Chip-deleteIcon" data-testid="CancelIcon" width="20" height="20"><rect width="20" height="20"/></svg></div>`,
+    "tab": `<button data-testid="tab">Drafts <i title="Remove tab">\u00d7</i></button>`,
+    "card": `<a data-testid="card" href="#guide"><img alt="How to delete a photo" ${PICTURE}> Photo guide</a>`,
+    "row": `<div data-testid="row">Album 3 <button title="Delete">${DRAWN}</button></div>`,
+    "beside": `<div>How do I delete my account? <button data-testid="beside">${DRAWN}</button></div>`,
+    "field-named-so": `<form data-testid="field-named-so" onclick="event.preventDefault()"><svg width="20" height="20"><rect width="20" height="20"/></svg><input type="hidden" name="children" value="2"></form>`,
+    "words-and-class": `<button data-testid="words-and-class" class="btn delete-safe">Save</button>`,
+    "described": `<button data-testid="described" aria-describedby="later">Save</button><p id="later">You can delete it later.</p>`,
+    "other-state": `<button data-testid="other-state" title="Edit"><svg style="display:none"><title>Delete</title></svg>${DRAWN}</button>`,
+  };
+  const app = await site((hit, response) => {
+    hits.push(`${hit.method} ${hit.path}`);
+    if (hit.method !== "GET" || /\.svg$/.test(hit.path)) return void response.writeHead(204).end();
+    const one = { ...refused, ...allowed }[hit.path.slice(1)] ?? "";
+    page(response, `<title>Album</title><h1>Album</h1>${one}<script>const pressed = document.querySelector('[data-testid="' + location.pathname.slice(1) + '"]'); if (pressed) pressed.addEventListener("click", () => fetch("/pressed" + location.pathname, { method: "POST" }));</script>`);
+  });
+  try {
+    for (const name of Object.keys(refused)) {
+      const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+      try {
+        await s.run("navigate", { path: `/${name}` });
+        const press = await s.run("click", { element: { by: "testid", value: name } });
+        assert.equal(press.ok, false, name);
+        assert.match(press.output, name === "invites" ? /send something to another person/ : /this control deletes, removes or cancels something/, name);
+      } finally {
+        await s.close();
+      }
+    }
+    assert.deepEqual(hits.filter((hit) => /pressed/.test(hit)), [], "none was pressed");
+    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+    try {
+      for (const name of Object.keys(allowed)) {
+        await s.run("navigate", { path: `/${name}` });
+        const press = await s.run("click", { element: { by: "testid", value: name } });
+        assert.equal(press.ok, true, `${name}: ${press.output.slice(0, 200)}`);
+      }
+    } finally {
+      await s.close();
+    }
+  } finally {
+    app.close();
+  }
+});
+
 test("Enter in a field is judged by the button the browser presses for it, and a link in a drawing or in a part of a picture by its address", async () => {
   const hits: string[] = [];
   const app = await site((hit, response) => {

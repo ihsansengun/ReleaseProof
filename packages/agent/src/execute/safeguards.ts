@@ -971,6 +971,68 @@ export const READ_CONTROL = `
     read(root, root);
     return Array.from(lines.values()).flatMap((parts) => [squash(parts.join("")), squash(parts.join(" "))]);
   };
+  const name = squash(
+    pressable
+      ? attr(pressable, "aria-label") || pressable.innerText || attr(pressable, "title") || attr(pressable, "alt")
+      : ownWords && !within
+      ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
+      : attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")
+  );
+  const also = (() => {
+    if (el.matches('textarea, select, option, input:not([type="button"], [type="submit"], [type="reset"], [type="image"])')) return [];
+    let drawing = el;
+    while (drawing.ownerSVGElement) drawing = drawing.ownerSVGElement;
+    const lead = pressable || within || drawing;
+    const worded = (text) => /\\p{L}{2}/u.test(text);
+    const byId = (node, name) => attr(node, name).split(/\\s+/).filter(Boolean).slice(0, 5).map((id) => { const one = node.getRootNode().getElementById?.(id); return one ? one.textContent : ""; }).join(" ");
+    // Not \`children\`: a form with a field of that name answers with the field.
+    const parts = (node) => Array.from(node.childNodes).filter((one) => one.nodeType === 1);
+    const notes = (node) => [
+      ...["aria-label", "title", "alt", "data-tooltip", "data-tooltip-content", "data-tip", "data-title", "data-original-title", "data-bs-original-title", "data-bs-title"].map((name) => attr(node, name)),
+      byId(node, "aria-labelledby"),
+      ...(node.localName === "svg" || node.ownerSVGElement ? parts(node).filter((one) => one.localName === "title").map((one) => one.textContent) : []),
+    ];
+    // From what is pressed up to the control, and what is drawn inside it, without other controls in there.
+    const path = [];
+    for (let node = el; node && path.length < 30; node = holder(node)) { path.push(node); if (node === lead) break; }
+    const inner = [];
+    const walk = (node) => {
+      for (const one of [...(node.shadowRoot ? parts(node.shadowRoot) : []), ...parts(node)]) {
+        if (inner.length >= 200) return;
+        if ((one.matches(controls) && !holds(one, el)) || (one.checkVisibility && !one.checkVisibility())) continue;
+        inner.push(one);
+        walk(one);
+      }
+    };
+    walk(lead);
+    const loose = ownWords && !within && !pressable;
+    const written = (node) => Array.from(node.childNodes).filter((one) => one.nodeType === 3).map((one) => one.nodeValue).join(" ");
+    const shown = squash(lead.tagName === "INPUT" ? lead.value : lead.innerText === undefined ? Array.from(lead.querySelectorAll("text")).map((one) => one.textContent).join(" ") : loose ? written(lead) : lead.innerText);
+    const names = [shown, ...path.flatMap(notes)];
+    const silent = !worded(shown);
+    if (silent) names.push(...inner.flatMap(notes), byId(lead, "aria-describedby"));
+    else if (within && !within.matches('a[href], [role="link"]')) names.push(...inner.filter((one) => one.ownerSVGElement || one.matches('svg, img, [role="img"]')).flatMap(notes));
+    // Around a control that shows no word, as long as nothing else is in there: a note is often put on what holds it.
+    for (let node = holder(lead), left = 3; silent && node && !wholePage(node) && left > 0; node = holder(node), left--) {
+      const notesUp = Array.from(node.querySelectorAll('[role="tooltip"], [class*="tooltip" i]')).filter((one) => !holds(one, lead) && !holds(lead, one));
+      const rest = notesUp.reduce((text, one) => text.replace(squash(one.innerText), " "), squash(node.innerText));
+      if (worded(rest) || node.querySelectorAll(controls).length > (within ? 1 : 0)) break;
+      names.push(...notes(node), ...notesUp.map((one) => one.textContent));
+    }
+    const plain = [...new Set(names.map(squash))].filter(Boolean);
+    if (![name, ...plain].some(worded)) {
+      const apart = (text) => text.replace(/([a-z])([A-Z])/g, "$1 $2");
+      const calls = (node) => [
+        attr(node, "class"),
+        ...["id", "name", "icon", "data-icon", "data-lucide", "data-feather", "data-testid", "data-test", "data-action"].map((name) => apart(attr(node, name))),
+        ...["src", "href", "xlink:href"].filter(() => node.matches("img, input, use, image")).map((name) => attr(node, name)).filter((address) => !/^data:/i.test(address)).map((address) => apart(address.split(/[/#]/).pop())),
+      ];
+      if (/[\\u{1F5D1}\\u{1F6AE}]/u.test(shown) || [...path, ...inner].flatMap(calls).some((text) => /(^|[^a-z])(trash|delete|garbage|dustbin|wastebasket)(?![a-z])/i.test(text))) plain.push("Delete");
+    }
+    // What a longer name of it says in full is not said again: "Remove" on what is called "Remove all filters".
+    const inFull = (one, other) => other.length > one.length && other.toLowerCase().includes(one.toLowerCase());
+    return plain.filter((one) => one !== name && ![name, ...plain].some((other) => inFull(one, other)));
+  })();
   const said = { own: [], around: [] };
   if (ownWords) {
     const thing = within || pressable;
@@ -983,15 +1045,11 @@ export const READ_CONTROL = `
       for (let node = el; node && !wholePage(node) && small(node); node = holder(node)) part = node;
       if (part) said.around = seenOn(part);
     }
+    said.own.push(...also);
   }
   const facts = {
-    name: squash(
-      pressable
-        ? attr(pressable, "aria-label") || pressable.innerText || attr(pressable, "title") || attr(pressable, "alt")
-        : ownWords && !within
-        ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
-        : attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")
-    ),
+    name,
+    also,
     href: anchor ? leadsTo(anchor) : null,
     submits,
     method,
@@ -1006,6 +1064,12 @@ const INSPECT_CONTROL = `${READ_CONTROL}
 `;
 export type ControlFacts = {
   name: string;
+  /**
+   * Every other way it says what it is, for the rules that read a name: the words it shows where another name is given
+   * to it, a note that comes up over it, the names of the pictures on it; and "Delete" where it says nothing in words
+   * and the page calls its picture so. Not what `name` says in full already, and never of a field.
+   */
+  also: string[];
   href: string | null;
   submits: boolean;
   method: "get" | "post" | "dialog" | null;
@@ -2590,7 +2654,8 @@ export class SessionGuard {
     // Deleting, removing, cancelling: this run cannot tell reliably that what would go is something it made itself
     // in this run, so it removes nothing. Closing a dialog and clearing a filter are not removals. ("Cancel" that
     // only closes a dialog is let through; a cancellation it sends all the same is stopped on its way, `send`.)
-    const named = DESTRUCTIVE.test(facts.name) && !CLEARS_A_FILTER.test(facts.name) && !(DISMISS.test(facts.name) && !posts);
+    const says = [facts.name, ...facts.also];
+    const named = says.some((name) => DESTRUCTIVE.test(name) && !CLEARS_A_FILTER.test(name) && !(DISMISS.test(name) && !posts));
     // Where it sends: a form's action is judged as a write is, by its path; a link only opens a page, which is a read
     // unless opening it acts (`actsWhenOpened`).
     const onOrigin = (address: string): URL | undefined => {
@@ -2611,7 +2676,7 @@ export class SessionGuard {
     // run did not make.
     // A plain link only opens a page; what that page would send is judged there.
     const plainLink = facts.href !== null && !facts.submits;
-    if ((TO_OTHERS.test(facts.name) && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
+    if ((says.some((name) => TO_OTHERS.test(name)) && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
     if (facts.submits) {
@@ -2630,7 +2695,7 @@ export class SessionGuard {
       this.refuse("read-only-write", "this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
     }
     // Payment: only where the page shows a payment provider's test mode.
-    const pays = (PAYS.test(facts.name) && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
+    const pays = (says.some((name) => PAYS.test(name)) && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
     if (pays) {
       const mode = await paymentTestMode(this.session.page, located);
       if (!mode.shown) this.raise(this.stopOf("real-payment", `the step would pay, and ${mode.why}`));
