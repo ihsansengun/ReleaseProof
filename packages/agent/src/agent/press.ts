@@ -103,18 +103,21 @@ const gate = (channel: string, bell: string): string => `(() => {
   /**
    * What a finger or a pointer is not to let go on, at the place it was drawn to. The place itself is judged, and not only
    * the element an event names: what lay there on top as the drag began, and is where it was then (\`step.ground\`), is held
-   * to the rules, and so is each thing that lies over that by now. The page of another frame is no place for it, and nor is
-   * one where nothing lies: that is outside this page. A place that cannot be read, or that is not where the drag was to
-   * end, is none either, nor is any where nothing was noted as the drag began.
+   * to the rules, and so is each thing that lies over that by now. The words that stood on what is drawn, and around it,
+   * count for nothing on that itself, nor on what has come there since (\`fits\`): what stood there all along is held to
+   * its words whoever else had them. The page of another frame is no place for it, and nor is one where nothing lies: that
+   * is outside this page. A place that cannot be read, or that is not where the drag was to end, is none either, nor is
+   * any where nothing was noted as the drag began.
    */
   const barred = (place) => {
     try {
       if (!near(place, step.to)) return { on: null, elsewhere: false };
       const there = lying(document, place);
-      const ground = there.findIndex((one) => step.ground.has(one) && near(corner(one), step.ground.get(one)));
+      const stood = (one) => step.ground.has(one) && near(corner(one), step.ground.get(one));
+      const ground = there.findIndex(stood);
       const on = (ground < 0 ? there : there.slice(0, ground + 1)).find((one) => {
         const now = look(one, false);
-        return one.matches(FRAMES) || !(fits(now) || quiet(now));
+        return one.matches(FRAMES) || !(quiet(now) || ((!stood(one) || step.allowed.some((was) => now.holds(was.el, one))) && fits(now)));
       });
       return on || there.length === 0 ? { on: on ?? null, elsewhere: !on || on.matches(FRAMES) } : null;
     } catch (error) {

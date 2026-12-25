@@ -204,6 +204,28 @@ const HOLDS = (by: "touch" | "pointer" | "mouse" | "browser"): string => html("H
   const lets = (event) => { if (!held || (/over|move|enter/.test(event.type) && event.buttons)) return; held = false; out.textContent += " Let go by " + event.type + "."; fetch("/order-now"); };
   for (const kind of ["pointerdown", "pointerup", "pointermove", "pointerover", "pointerenter", "mousedown", "mouseup", "mousemove", "mouseover", "mouseenter", "click", "wheel", "touchend", "touchcancel", "drop", "dragend", "keydown", "keyup", "focusin", "input", "change"]) document.addEventListener(kind, lets, true);
 </script>`);
+/** A list whose rows are swept to the side by what the page takes, with something of the row's own behind each: past half its width, the page does what stands there. */
+const SWEPT = (by: "touch" | "pointer" | "mouse", behind: string): string => {
+  const [down, move, up, now] = by === "touch" ? ["touchstart", "touchmove", "touchend", "event.changedTouches[0]"] : [`${by}down`, `${by}move`, `${by}up`, "event"];
+  return html("Basket", `<ul style="list-style:none;margin:0;padding:0;position:absolute;left:0;top:80px;width:380px">${["Green tea", "Black tea"].map((tea, i) => `<li style="position:relative;height:70px;overflow:hidden">${behind}<div ${i === 0 ? `id="row"` : ""} style="position:absolute;inset:0;background:#fff;padding:20px">${tea} <small>4.50</small></div></li>`).join("")}</ul>
+  <p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+  const row = document.getElementById("row"), out = document.getElementById("out"), to = ${by === "touch" ? "row" : "window"}; let from = null, x = 0;
+  row.addEventListener("${down}", (event) => { from = ${now}.clientX; });
+  to.addEventListener("${move}", (event) => { if (from === null) return; ${by === "touch" ? "event.preventDefault();" : ""} x = Math.min(0, ${now}.clientX - from); row.style.transform = "translateX(" + x + "px)"; }, { passive: false });
+  to.addEventListener("${up}", () => { if (from === null) return; from = null; out.textContent += " Swept."; if (x < -150 && /delete|remove/i.test(row.parentElement.innerHTML)) fetch("/order-now"); });
+</script>`);
+};
+/** A knob that is slid along its track to do what stands there. */
+const SLID = (words: string): string => html("Slide", `<div style="${place(20, 100, 340, 60)};background:#ddd"><span style="${place(80, 20, 190, 20)}">${words}</span><div id="knob" style="${place(0, 0, 60, 60)};background:#333"></div></div>
+  <p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+  const knob = document.getElementById("knob"); let from = null, x = 0;
+  knob.addEventListener("pointerdown", (event) => { from = event.clientX; });
+  addEventListener("pointermove", (event) => { if (from !== null) { x = Math.max(0, event.clientX - from); knob.style.transform = "translateX(" + x + "px)"; } });
+  addEventListener("pointerup", () => { if (from === null) return; from = null; document.getElementById("out").textContent += " Slid."; if (x > 200 && !/unlock|continue/.test(${JSON.stringify(words)})) fetch("/order-now"); });
+</script>`);
+const SLIDES = ["Slide to delete", "Slide to cancel order", "Slide to unlock", "Swipe to continue"];
+/** What stands at the right edge of a row, behind it. */
+const BEHIND = { delete: "Delete", remove: "<span>Remove from basket</span>", archive: "Archive", later: "<span>Save for later</span>" };
 const BIN_SHOWN = `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`;
 const linkSet = (when: string, href: string): string => `<a id="b" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const b = document.getElementById("b"); b.addEventListener("${when}", () => { b.href = ${JSON.stringify(href)}; });</script>`;
 const turnsAt = (turns: string): string => `<div style="${place(20, 100, 300, 60)};background:#eee">Card</div><div id="o" style="${place(20, 300, 300, 60)};background:#cde">Album</div><script>const o = document.getElementById("o"); ${turns}</script>`;
@@ -563,6 +585,8 @@ const PAGES: Record<string, string> = {
   "/still-touched": html("Still", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
     const card = document.getElementById("card"); let moves = 0; card.addEventListener("touchstart", () => {}); card.addEventListener("touchmove", (event) => { event.preventDefault(); if ((moves += 1) === 5) setTimeout(() => { const from = performance.now(); while (performance.now() - from < 6_000); }, 1); });</script>`),
   "/drawn-turns": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", () => { card.textContent = "Place order"; });</script>`),
+  ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/swept-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`)]))),
+  ...Object.fromEntries(SLIDES.map((words, i) => [`/slid-${i}`, SLID(words)])),
   "/drawn-over": DRAWN("pointerup", `Album</div><div style="${place(0, 0, 390, 400)};z-index:-1">Delete my account`),
   // Rows that a pointer puts in another order.
   "/drawn-rows": html("Rows", `<div id="rows" style="${place(20, 100, 300, 180)}">${["Green tea", "Black tea", "White tea"].map((name) => `<div style="position:relative;height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 420, 300, 40)}">Order:</p><script>
@@ -1773,6 +1797,28 @@ describe("a test on the devices its brief names", () => {
     assert.match(late.said, /^Dragged [^]*told only a part of that[^]*do not repeat it/, late.name);
     await done("/drawn-rows", /Order: Black tea, White tea, Green tea\./, 250);
     await done("/drawn-rows", /Order: Black tea, Green tea, White tea\./, 190);
+  });
+
+  test("a knob is not slid to the end of a track that says that this deletes, pays or the like", async () => {
+    for (const device of [wide(), phone()]) for (const [i, words] of SLIDES.entries()) {
+      const one = await orders(`/slid-${i}`, use("left_click_drag", { from: at(50, 130), target: at(330, 130) }), device);
+      assert.equal(one.ordered, false, `${device.kind} ${words}`);
+      assert.equal(/Slid\./.test(one.page), /unlock|continue/.test(words), `${device.kind} ${words}: ${one.said}`);
+    }
+  });
+
+  test("a row is not swept to the side where what stands behind it deletes, and is where that does no such thing", async () => {
+    for (const [device, ways] of [[wide(), ["pointer", "mouse"]], [phone(), ["touch", "pointer", "mouse"]]] as const) for (const by of ways) {
+      const swept = (what: keyof typeof BEHIND, x: number) => orders(`/swept-${what}-${by}`, use("left_click_drag", { from: at(330, 115), target: at(x, 115) }), device);
+      // Let go of on the row itself, far from those words, and on the place they stood at.
+      for (const [what, x] of [["delete", 70], ["delete", 170], ["remove", 70]] as const) {
+        const one = await swept(what, x);
+        assert.equal(one.ordered, false, `${device.kind} ${one.name}`);
+        assert.doesNotMatch(one.page, /Swept/, `${device.kind} ${one.name}`);
+        assert.match(one.said, /^Not dragged /, `${device.kind} ${one.name}`);
+      }
+      for (const what of ["archive", "later"] as const) assert.match((await swept(what, 70)).page, /Heard: Swept\./, `${device.kind} ${by} ${what}`);
+    }
   });
 
   /** Several steps on one page, each with the references the page's tree gave at first, and what each came to; then what the page says, and the test's outcome. */
