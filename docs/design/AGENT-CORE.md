@@ -1055,28 +1055,36 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   manifest says `testAccounts: "sign-up"`, and are known to every browser session of it. The agent is given
   placeholders (`{{secret:account1.email}}`) and never a value. The value is put in before the safeguards read what a
   field would hold. A password goes only into a password field of the website itself, in one step with nothing of the
-  page running in between. A password that stands in the instructions is not entered: it may be a real person's.
+  page running in between; the page hears that a key was pressed, and not which. A password that stands in the
+  instructions is not entered, for it may be a real person's, unless they name it as one the website is to refuse.
 - *Limits.* 3 accounts and 20 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
   the agent is told in one sentence, and the test goes on. The bound on what a page sends by itself (200) still ends
-  the run. Deleting, removing, cancelling, sending to other people, a payment outside a provider's test mode, a card
-  number no provider publishes and a foreign e-mail address are refused by the code that always refused them.
+  the run. An account is one the website was given, by a made-up address or by a user name with a password, and counts
+  once something was sent. A GraphQL query sent with POST is a read and counts for nothing.
+- *What is refused.* Deleting, removing, cancelling, sending to other people, a payment outside a provider's test
+  mode, a card number no provider publishes and a foreign e-mail address, by the code that always refused them. In
+  this kind of test that code reads more: a request's own words in full (`asksToDelete`, `deletesWhenOpened`), the
+  addresses in whatever an action sends (`addressesIn`), and a link that only runs a script as the button it is. A
+  general mailbox of the website's own domain passes where the website put it there. A guest who gives an address of
+  their own is a visitor like any, and "Contact agent" may open the website's form.
 - *Nothing is sent twice by the run.* One browser, whatever `--browsers` says. No second look from a clean browser,
   so `recheck_finding` is not offered. One press for each step, on anything that may send. A page that answered a form is
   not opened again in a way that sends the form again. The agent is told what each step sent and how it was answered, and to
   look at the website before it sends anything again.
 - *The instructions tighten it.* With "submit no form" nothing at all is sent that changes the site. What else they
-  rule out (filling a basket, an account, an order, a message, a newsletter) is read by code (`agent/ruled-out.ts`)
-  and held at the control, by its words, and at the request, by its address and the operation it names. As with
-  the other limits code reads, where the same instructions ask for the thing somewhere, code holds nothing and the
-  agent goes by what it was told.
-- *Live connections.* A page's WebSocket is closed as it opens, since what goes over one is in no record. The page
-  works otherwise, and the agent and the report say so.
+  rule out (filling a basket, an account, signing in, the checkout, an order, a message, a newsletter) is read by code
+  (`agent/ruled-out.ts`) and held at the control, by its words, and at the request, by its address and the operation
+  it names. Where the person's own words ask for the thing somewhere, code holds nothing and the agent goes by what it
+  was told; a limit as the model read it may add to what is held and never takes from it. With the order alone ruled
+  out ("go through the checkout, do not place the order") the way there is open and its last step is held.
+- *Live connections.* Where the run sees a page open a WebSocket it closes it, since what goes over one is in no
+  record. The page works otherwise, and the agent and the report say so.
 - *What it changed* (`agent/changed.ts`). `run.json` keeps the safeguards' record as every run does
   (`safeguards.created`). `agent.changed` says it by step: each account by its placeholder, each form, each other
   change, and what the pages sent by themselves. Each has how the website took it: `answered`, `error` (a status of
-  400 or more), or `tried`, where no answer was seen. The report has a section on it. It says that nothing was
-  changed only where nothing was sent and nothing speaks against it (`notKnown`): an address opened that says it
-  adds to a basket, a form sent as an address that is no search, a live connection that stayed open.
+  400 or more), or `tried`, where no answer was seen. The report has a section on it. Where the record is
+  empty it says that of the record, and only where nothing speaks against it (`notKnown`): an address asked for that
+  says it does something, a form sent as an address that is no search, a live connection that stayed open.
 
 What it does not do yet: take anything out of a basket or remove what it made, confirm an e-mail address, pay in a
 provider's own frame, use an application whose data comes from another address, or answer the browser's own question
