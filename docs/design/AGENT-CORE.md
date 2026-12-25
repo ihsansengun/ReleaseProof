@@ -279,30 +279,51 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
 
    Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
    there now and that it was not pressed. The run does not press again by itself. Each of two or three clicks is judged
-   by itself, and so are a drag, a box that is ticked, and the keys that press what has the focus. A page that heard the
-   button go down is told that it came up, also where the rest was stopped: a layer it laid over what is pressed goes
-   away by it. It is not told where the button, or a key, comes up on another control or on something that the rules
-   speak of: nobody checked that one. Where the page heard no click of a press, for it took away what was pressed, the
-   agent is told that as well. The browser follows a link, or sends a form, only once the page has heard of the click.
-   So where it leads is looked at after each thing the page changes meanwhile, and once more as the browser says where
-   it is going.
+   by itself, and so are a drag, a box that is ticked, and the keys that press what has the focus. The button or the key
+   coming up is a part of the press like any other: where it comes up on something else, the page does not hear of it.
+   Where the browser made no click of a press, for the page took away what was pressed, the agent is told that as well.
+   The browser follows a link, or sends a form, only once the page has heard of the click. So where it leads is looked
+   at after each thing the page changes meanwhile, and once more as the browser says where it is going.
 
    This costs a turn on some ordinary pages, and a few presses for good. A button of its own that a row or a card shows
    while the pointer is on it is no part of what the row says, and changes nothing. Plain words do. A card that comes to
    say "Buy now" is stopped at the first press. The agent then looks again, and a second press is judged on what the
    card says by then. A row that comes to say "Delete", or a button with the hint "Edit, share or delete" in it, is
    stopped at the first press, and the safeguards refuse each one after it. A control that a layer covers for a moment
-   as the pointer comes is stopped once.
+   as the pointer comes is stopped once. Where a page lays a layer over what is pressed while the button is down, and
+   waits for it to come up there, the press is stopped and the layer may stay: the page behaves as if the button were
+   still down, until it hears of another press or is loaded again.
 
    A link that a site gives another address as it is pressed ("/out?url=/teas") is stopped as well, each time it is
-   given another one. The agent is told the address the link had, where it can open that by itself. A form that is given
-   another address is stopped the first time, and a second press sends it where it goes by then. Where a list grows by a
-   link that is given its next address before the page takes the press for itself, it does not grow for the agent.
+   given another one. The agent is told the address the link had, to open it by itself, where that is a plain path of
+   the site ("/teas/green") and nothing in it names something that acts. One that asks for something ("/teas?page=2"),
+   or that names an order or a basket, is not told: the agent hears that a second press goes where the link leads by
+   then. A form that is given another address is stopped the first time, and a second press sends it where it goes by
+   then. Where a list grows by a link that is given its next address before the page takes the press for itself, it does
+   not grow for the agent.
 
-   A drag is judged where it begins as a press is, and where it is to end by what that place says of itself, not by the area
-   around it or by what else lies there. A place that says it deletes, pays or the like is refused before anything is held.
-   Where it comes to say so while something is drawn to it, that is taken back to where it began and let go there, and the
-   agent is told: the page is never left holding it.
+   A drag is judged where it begins as a press is. Where it ends it is held to the words there: those on the place, and
+   those on the small part of the page around it, whichever card or part they stand on. Where any of them deletes, pays
+   or the like, the page does not hear that it was let go. Nor does it where a drag ends in the page of another frame,
+   outside the page it began in, or at a place that cannot be read. It is the place itself that is judged: what lay
+   there as the drag began, and what has come to lie over it since. A pointer and a finger are held to the same, on a
+   desktop and on a phone, whichever event the page takes for the end: that the pointer, the button or the finger comes
+   up, that something is dropped, that a drag the browser makes itself is over, or that a pointer is no longer kept for
+   an element. Once one of them was refused, the page hears none of the rest. A place that says so of itself is refused
+   before anything is held, and before the page is told of a finger. Nothing is taken back to where it began: that would
+   press what lies there.
+
+   This costs most on boards and in lists that are put in order by hand. Where the cards speak of none of that, they are
+   dragged as usual. Where one card of a short column says "Pay invoice 12", "Invite Anna to the demo" or "Remove the
+   old banner", no card is let go of anywhere in that column, and one line that says "Cancel the gym" does the same to a
+   short list. That can be common on a real board, and an ordinary drag is then not made. Nothing is dragged into a
+   frame, nor inside one that is drawn larger or smaller than its page. On a phone the same holds of a finger that only
+   moves the page: one that ends on a button that says "Place order", or on a frame, is not made, and the agent can
+   scroll instead. A page may be left holding the card, until it is loaded again, for it hears of no end at all: not of
+   a touch that was broken off either, as many a page does then what it does at the end of one. The agent is told each
+   time that the drag was not done, or that the page heard only a part of it, not to repeat it, and to report what
+   depends on it as something that could not be checked. The report lists it among the actions that were declined, so
+   that nobody reads it as a fault of the site.
 
    The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
    frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. The run speaks to the gate from
@@ -311,19 +332,20 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    itself is no press of the run: it is held by the request rules, as all a page sends is.
 
    A phone is the same browser in a window of a phone's size, which tells the website it has a touch screen and nothing
-   hovers. It is pressed and scrolled as with a mouse. A finger's own press is not used: the browser moves it to what can
-   be pressed close by, and looks for what to press only once the finger has lifted, which may be something nobody looked
-   at. What a page listens to a finger for is told to it all the same: the element that was checked, and no other, is sent
-   the events of a touch before it is pressed, and of a finger drawn over it for a drag, for as long as it still reads as
-   what was checked; if it comes to be something else, it is told that the touch was broken off. Where the page takes those for
-   itself, no press or scroll follows, as on a phone. A drag it leaves alone scrolls what a finger there would scroll. A
-   scroll tells of no finger, for what a touch there would set off was not checked. What this does not show: a page that
-   asks whether an event is the browser's own, and one that throws away what is pressed the moment the pointer goes down,
-   which a finger can press and a mouse cannot. The browser names a phone to the website, with its own name, version and the run's suffix as
-   ever. It is not a real phone and not another browser, and the report says so. Two things of a phone are left out,
-   so that a place in a picture is that place in the page, for a click, for the frame around a finding, and for the
-   cover over a field that holds a secret: its two or three picture dots to a pixel, and its way of drawing a page
-   small when the page does not say how wide a phone should draw it. `inspect` says so of such a page.
+   hovers. It is pressed and scrolled as with a mouse. A finger's own press is not used: the browser moves it to what
+   can be pressed close by, and looks for what to press only once the finger has lifted, which may be something nobody
+   looked at. What a page listens to a finger for is told to it all the same: the element that was checked, and no
+   other, is sent the events of a touch before it is pressed, and of a finger drawn over it for a drag, for as long as
+   it still reads as what was checked; if it comes to be something else, it is told that the touch was broken off, or,
+   in a drag, nothing more. Where the page takes those for itself, no press or scroll follows, as on a phone. A drag it
+   leaves alone scrolls what a finger there would scroll. A scroll tells of no finger, for what a touch there would set
+   off was not checked. What this does not show: a page that asks whether an event is the browser's own, and one that
+   throws away what is pressed the moment the pointer goes down, which a finger can press and a mouse cannot. The
+   browser names a phone to the website, with its own name, version and the run's suffix as ever. It is not a real phone
+   and not another browser, and the report says so. Two things of a phone are left out, so that a place in a picture is
+   that place in the page, for a click, for the frame around a finding, and for the cover over a field that holds a
+   secret: its two or three picture dots to a pixel, and its way of drawing a page small when the page does not say how
+   wide a phone should draw it. `inspect` says so of such a page.
 
    *How a cookie notice is answered.* With nothing said, the agent answers with what shares least. Where the
    instructions name an answer (accept, refuse, or choose in the settings), theirs comes first, in the cases they

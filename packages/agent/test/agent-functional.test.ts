@@ -523,6 +523,20 @@ test("what they rule out is not done by a control, by a script, by an address or
   }
 });
 
+test("a control that says only by its note, by its picture or by the words it shows what it does is held to what the instructions rule out", async () => {
+  const add = (id: number) => `onclick="fetch('/items/${id}', { method: 'POST' })"`;
+  const shop = await site((_, response) => page(response, `<h1>Shop</h1><button aria-label="First" ${add(1)}>Add to basket</button><button aria-label="Second" title="Add to basket" ${add(2)}>+</button><button aria-label="Third" ${add(3)}><img alt="Add to basket" width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></button><button aria-label="Fourth" ${add(4)}>Wish for it</button>`));
+  const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["basket"] } } });
+  try {
+    for (const name of ["First", "Second", "Third"]) assert.match(wordsOf(await at.click(name)), /^Not clicked: the instructions for this test are to add nothing to the basket\. Nothing was pressed\.$/m, name);
+    assert.equal((await at.click("Fourth")).error, false);
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/items/4"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 // ---- a whole test, with a scripted model --------------------------------------------------------------------------
 
 type Turn = Parameters<NonNullable<Driver["converse"]>>[0];

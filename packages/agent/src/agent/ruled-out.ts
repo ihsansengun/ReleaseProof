@@ -80,8 +80,8 @@ const ON_A_SITE: Readonly<Record<RuledOut, { control: RegExp; sent: RegExp; word
   newsletter: { control: /\bsubscribe\b|\bnewsletter\b|\bmailing list\b/i, sent: /\b(?:subscri\w+|newsletters?|mailing)\b/i, words: "subscribe to nothing" },
 };
 
-/** Which of what the instructions rule out a control does, by its words. */
-export const doneBy = (control: string, out: readonly RuledOut[]): RuledOut | undefined => out.find((one) => ON_A_SITE[one].control.test(control));
+/** Which of what the instructions rule out a control does, by any of the ways it says what it is. */
+export const doneBy = (says: readonly string[], out: readonly RuledOut[]): RuledOut | undefined => out.find((one) => says.some((words) => ON_A_SITE[one].control.test(words)));
 
 /** An address, or the name of an operation, as words: "/addToBasket" as "/add To Basket". */
 const spaced = (text: string): string => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-./[\]=?&+:]+/g, " ");

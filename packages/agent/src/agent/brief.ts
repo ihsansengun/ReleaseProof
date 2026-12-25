@@ -58,7 +58,7 @@ const { summary, checks, devices, cookies, ...others } = BriefDraft.shape;
  * What is read where a test may be shared out among several browsers (`team.ts`): beside all of the above, on which
  * devices and after which answers to a cookie notice each thing is asked for alone. Only the instructions as a whole say
  * that (a heading, a column of a table), so it is read here and not worked out later from the words of one check. The
- * lists that are pointed into come first: they are written by the time something points into them.
+ * lists that are pointed into come first: they are written by the time something refers to them.
  */
 const SharedBriefDraft = z.object({
   summary,

@@ -19,7 +19,7 @@ import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_P
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
-import { OWN_WORLD, PressGate, type Stopped } from "./press.ts";
+import { ACTS, OWN_WORLD, PressGate, type Stopped } from "./press.ts";
 
 /**
  * The slot in which a component shows words of its own at a place in its page, or null. Of such words the browser tells
@@ -54,7 +54,7 @@ const scrollsUnder = (one: Element, [across, down]: readonly [number, number]): 
 type Found = { readonly element: ElementHandle<Element>; readonly closed: boolean; readonly slot?: ElementHandle<Element>; readonly place: readonly [number, number] };
 
 /** What came of a press: what is said to have been done, and what more is to be said of it. */
-type Struck = { readonly verb: "Clicked" | "Pressed" | "Touched"; readonly words: string };
+type Struck = { readonly verb: "Clicked" | "Pressed" | "Touched" | "Dragged" | "Not dragged"; readonly words: string };
 
 /** The most one scroll moves the page, as a share of the window: the rest stays in view, so that nothing is passed over between two scrolls. */
 const MOST_OF_WINDOW = 0.9;
@@ -143,6 +143,8 @@ class Failed extends Error {
 
 /** What the agent is told of a press that leads elsewhere by now, where it has no address to open by itself. */
 const PRESS_IT_AGAIN = "Press it again only if you mean where that goes now.";
+/** What the agent is told of a drag that was not made: a report is not to say of the site what this run did not do. */
+const NOT_DRAGGED = "This drag was not done: do not repeat it, and report what depends on it as something this run could not check.";
 /** What the report lists a refused step as. Fixed words: nothing of the page, and no address. */
 const DECLINED = {
   otherSite: "A link or an address of another website was not opened: this test stays on the website under test.",
@@ -156,11 +158,11 @@ const DECLINED = {
   write: "A step was not carried out: it would have sent a write, and this test only reads.",
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
   window: "The page opened another window. Nothing was loaded in it, and it was closed: this test stays in one window.",
-  drop: "Something was not dragged to where it was to go: that place says that it deletes, cancels, pays or sends something to someone, and this run does none of that.",
   ruledOut: "Something was not done or sent: the instructions for this test rule it out.",
   again: "A form was not sent once more: opening the page that answered it again would have sent it a second time.",
   twice: "A control was not pressed: one step presses what may send something once at most.",
   password: "Something was not entered into a field: a password goes only into a password field, and only a made-up one is ever entered.",
+  drop: "Something was not dragged to where it was to go: that place, or what lies around it, speaks of deleting, cancelling, paying or sending something to someone, or could not be checked.",
   paste: "A paste from the clipboard was not carried out: what it would have put into the page could not be checked first.",
 } as const;
 
@@ -384,6 +386,18 @@ const addressActs = (address: string): boolean => {
     return true;
   }
   return DESTRUCTIVE_PATH.test(path) || CLEARS.test(path) || namesActionIn(decoded(path));
+};
+
+/** A path of letters, digits and "/ . _ -" alone, no longer than is told whole. */
+const PLAIN_PATH = /^\/(?!\/)[\w./-]{0,199}$/;
+/**
+ * The address a link had, as it can be told to the agent to be opened by itself: a plain path of the site under test that
+ * names nothing that acts. One that asks for something ("?page=2"), or that has anything in it written another way, is
+ * not told: whether it acts cannot be seen by its look.
+ */
+export const opensPlainly = (address: string | null, site: string): string | undefined => {
+  const path = address?.startsWith(`${site}/`) ? address.slice(site.length) : "";
+  return PLAIN_PATH.test(path) && !ACTS.test(path) && !addressActs(`${site}${path}`) ? path : undefined;
 };
 
 /**
@@ -2190,7 +2204,7 @@ export class AgentBrowser {
         const { from, target } = input as z.infer<typeof inputs.left_click_drag>;
         const found = await this.at(from.x, from.y);
         if (!found) throw new Failed(`Nothing is at (${from.x}, ${from.y}).`, "not-found");
-        const { element, slot } = found;
+        const { element, slot, place } = found;
         for (const one of slot ? [element, slot] : [element]) {
           await this.mayLeave(one);
           await this.maySend(one, false);
@@ -2198,9 +2212,9 @@ export class AgentBrowser {
         await guard?.before("click", { element, ...(slot ? { landsOn: slot } : {}) });
         this.hold(element);
         this.session.acting = "click";
-        await this.opened("Not dragged", { drawn: true });
-        const other = await this.draw(from, target, found);
-        return this.acted("click", `Dragged from (${from.x}, ${from.y}) to (${target.x}, ${target.y}).${other}`, await this.describe(element));
+        await this.opened("Not dragged", { to: [place[0] + target.x - from.x, place[1] + target.y - from.y] });
+        const drawn = await this.draw(from, target, found);
+        return this.acted("click", `${drawn.verb} from (${from.x}, ${from.y}) to (${target.x}, ${target.y}).${drawn.words}`, await this.describe(element));
       }
       case "scroll": {
         const { target, scroll_direction: direction, scroll_amount } = input as z.infer<typeof inputs.scroll>;
@@ -2810,10 +2824,10 @@ export class AgentBrowser {
    * without having been read by them, as it is now. Where the gate does not answer, nothing would hold the press to
    * what was checked, and there is none.
    */
-  private async opened(not: string, how: { drawn?: boolean } = {}, found: readonly ElementHandle<Element>[] = []): Promise<void> {
+  private async opened(not: string, how: { to?: readonly [number, number] } = {}, found: readonly ElementHandle<Element>[] = []): Promise<void> {
     for (const { facts } of this.session.guard?.passed ?? []) {
       // A plain link opens a page, and what its address would do is judged as it is asked for (`ruledOut`).
-      const what = facts.href !== null && !facts.submits ? undefined : doneBy(facts.name, this.limits.functional?.ruledOut ?? []);
+      const what = facts.href !== null && !facts.submits ? undefined : doneBy([facts.name, ...facts.also], this.limits.functional?.ruledOut ?? []);
       if (what !== undefined) throw new Failed(`${not}: ${notDoneFor(what)}. Nothing was pressed.`, "refused", DECLINED.ruledOut);
     }
     if (await this.gate.open([...(this.session.guard?.passed ?? []), ...found.map((element) => ({ element }))], how)) return;
@@ -2821,7 +2835,7 @@ export class AgentBrowser {
     throw new Failed(`${not}: what was checked could not be held to until it was pressed (the page may be changing). Look again, then retry.`, "browser");
   }
 
-  /** What is at a place in the window, where what is drawn may not be let go of on it by what it says of itself (`press.ts`). What cannot be told now is judged as it is let go. */
+  /** What is at a place in the window, where what it says of itself is against something being drawn to it (`press.ts`). What cannot be told now is judged as it is let go. */
   private async against({ x, y }: { x: number; y: number }): Promise<ElementHandle<Element> | undefined> {
     const found = await this.at(x, y).catch(() => undefined);
     const on = found?.slot ?? found?.element;
@@ -2834,24 +2848,13 @@ export class AgentBrowser {
     return what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
   }
 
-  /**
-   * Where a link led when it was let through, as the agent can give it to `navigate` to open that: a page of this site, told
-   * whole, and one that does nothing. What leads off the site, off a page the test is to stay on, or to an address that
-   * acts when it is opened was refused before it was pressed.
-   */
-  private opensItself(address: string | null): string | undefined {
-    if (address === null || addressActs(address)) return undefined;
-    const path = this.shown(address);
-    return path.startsWith("/") && path.length <= 200 && new URL(path, this.origin).href === address ? path : undefined;
-  }
-
   /** What the gate stopped of a press, in words for the agent: what the press would have landed on, or that it leads elsewhere by now. `spot`: where it was made, for where the gate cannot say. */
   private async instead(stopped: Stopped, spot?: { x: number; y: number }): Promise<string> {
     const on = stopped.on ?? (spot && (await this.at(spot.x, spot.y).catch(() => undefined))?.element);
     const named = on ? await this.asNamed(on) : "";
     if (stopped.led?.submits) return `Where or how its form is sent has changed since you looked${named}. That was not checked, so the press was stopped and sent no form. ${PRESS_IT_AGAIN}`;
     if (stopped.led) {
-      const before = this.opensItself(stopped.led.to);
+      const before = opensPlainly(stopped.led.to, this.origin);
       return `The address it leads to has changed since you looked${named}. The new one was not checked, so the press was stopped and opened no link. ${before ? `To go where it led then, open that address yourself: navigate to ${this.told(before)}.` : PRESS_IT_AGAIN}`;
     }
     if (stopped.kind === "leads") return `It leads elsewhere now, or sends its form elsewhere${named}. That was not checked, so it was not followed.`;
@@ -2894,21 +2897,31 @@ export class AgentBrowser {
    * Draws the pointer from one place in the window to another. On a phone what was checked where it begins, and nothing
    * else, is told of a finger drawn so. Where the page takes that for itself, that is all, as the browser has it. Where it
    * does not, what a finger there would scroll is scrolled as far. Where the place it is to end at says of itself that it
-   * deletes, pays or the like, nothing is drawn there; and where it has come to say so by then, what is drawn is taken
-   * back to where it began and let go there: the page is never left holding it. Answers with what is to be said of it,
-   * if anything.
+   * deletes, pays or the like, nothing is drawn there, by a finger or a pointer. Where that place, or what lies around it,
+   * says so as it is let go, or the place is in the page of another frame, the page is not told that it was: it may be
+   * left holding it.
    */
-  private async draw(from: { x: number; y: number }, to: { x: number; y: number }, { element, slot, place }: Found): Promise<string> {
+  private async draw(from: { x: number; y: number }, to: { x: number; y: number }, { element, slot, place }: Found): Promise<Struck> {
     const [across, down] = [to.x - from.x, to.y - from.y];
     let taken = false;
     let changed = false;
+    /** Whether the page was told that a finger was put down. */
+    let touched = false;
+    const mayEnd = async (told: string): Promise<void> => {
+      const against = await this.against(to);
+      if (!against) return;
+      await this.gate.over();
+      throw new Failed(`Not dragged: the place it was to be let go at${await this.asNamed(against)} says that it deletes, cancels, pays or sends something to someone, and this run does none of that.${told} ${NOT_DRAGGED}`, "refused", DECLINED.drop);
+    };
     if (this.session.phone) {
+      await mayEnd("");
       const on = slot ?? element;
       for (let step = 0; step <= 11 && !changed; step++) {
         const [kind, part] = step === 0 ? ["touchstart", 0] as const : step <= 10 ? ["touchmove", step / 10] as const : ["touchend", 1] as const;
-        const heard = await this.gate.finger(on, kind, [place[0] + across * part, place[1] + down * part]);
+        const heard = await this.gate.finger(on, kind, [place[0] + across * part, place[1] + down * part], true);
         taken ||= heard === "taken";
         changed = heard === "changed";
+        touched ||= !changed;
       }
       if (!taken && !changed && (await on.evaluate(scrollsUnder, [across, down] as const).catch(() => false))) {
         await this.page.mouse.move(from.x, from.y);
@@ -2916,37 +2929,37 @@ export class AgentBrowser {
         taken = true;
       }
     }
-    let back: ElementHandle<Element> | undefined;
+    const finger = this.session.phone ? " The page was told of a finger drawn there." : "";
+    const holding = " It may still be holding it: if so, reload the page before you press anything else.";
     if (!taken && !changed) {
-      const against = await this.against(to);
-      if (against) {
-        await this.gate.over();
-        const done = this.session.phone ? "The page was told of a finger drawn there, and nothing was pressed." : "Nothing was done.";
-        throw new Failed(`Not dragged: the place it would be let go at${await this.asNamed(against)} says that it deletes, cancels, pays or sends something to someone, and this run does none of that. ${done} If you meant the list it lies in, let go at an empty part of that.`, "refused", DECLINED.drop);
-      }
+      await mayEnd(finger);
       await this.page.mouse.move(from.x, from.y);
       await this.page.mouse.down();
       await this.page.mouse.move(to.x, to.y, { steps: 10 });
-      back = await this.against(to);
-      if (back) await this.page.mouse.move(from.x, from.y, { steps: 10 });
       await this.page.mouse.up();
     }
-    let stopped = await this.gate.over();
-    if (!back && (stopped?.kind === "pointerup" || stopped?.kind === "mouseup")) {
-      // It came to say so as it was let go there, and the page has not heard that it was: it is told so where the drag began.
-      back = stopped.on ?? (await this.at(to.x, to.y).catch(() => undefined))?.element;
-      await this.opened("Not let go", { drawn: true });
-      await this.page.mouse.move(from.x, from.y, { steps: 10 });
-      await this.page.mouse.up();
-      stopped = await this.gate.over();
+    const stopped = await this.gate.over();
+    if (!stopped && changed) return { verb: touched ? "Dragged" : "Not dragged", words: " The page went away meanwhile, or could not be told of all of it. See what it did." };
+    if (!stopped) return { verb: "Dragged", words: "" };
+    if (["touchend", "pointerup", "mouseup", "drop", "dragend"].includes(stopped.kind)) {
+      const on = stopped.on ?? (await this.at(to.x, to.y).catch(() => undefined))?.element;
+      const named = on ? await this.asNamed(on) : "";
+      const why = stopped.elsewhere ? "it lies in another page than the drag began in, and this run lets nothing go there" : "that place, or what lies around it, speaks of deleting, cancelling, paying or sending something to someone, or could not be checked";
+      // The page has heard the first part of a release, and may have done by that what it does.
+      const begun = stopped.kind === "mouseup";
+      this.stopped(
+        begun
+          ? `What lies there changed as it was let go${named}, and the page was told only a part of that: ${why}. See what the page did: do not repeat it, and report what depends on it as something this run could not check.`
+          : `The page was not told that it was let go there${named}: ${why}.${finger}${holding} ${NOT_DRAGGED}`,
+        DECLINED.drop,
+      );
+      return { verb: begun ? "Dragged" : "Not dragged", words: "" };
     }
-    if (back) this.list(DECLINED.drop);
-    const turned = back ? ` By then something else was at the place it was drawn to${await this.asNamed(back)}, which was not checked.` : "";
-    if (!stopped) return back ? `${turned} So it was drawn back to where it began, and let go there.` : "";
-    if (["pointerup", "mouseup", "drop"].includes(stopped.kind)) return `${turned} The page was not told that it was let go${back ? ", there or where it began" : ""}. ${await this.instead(stopped, back ? from : to)}`;
     const words = await this.instead(stopped, from);
     if (stopped.kind === "pointerdown" && !this.session.phone) throw new Failed(`Not dragged: what lay where the drag begins changed before the pointer went down. ${words} Look again, then retry.`, "browser");
-    return ` What lay where the drag begins changed as it was ${stopped.kind === "touch" || stopped.kind === "pointerdown" ? "touched" : "pressed"}. ${words}`;
+    // By a click the page has heard all of the drag already.
+    if (stopped.clicks > 0 || stopped.kind === "click") return { verb: "Dragged", words: ` What lay where the drag begins changed as it was pressed. ${words}` };
+    return { verb: "Not dragged", words: ` What lay where the drag begins changed as it was ${stopped.kind === "touch" || stopped.kind === "pointerdown" ? "touched" : "pressed"}. ${words}${touched && stopped.kind === "touch" ? holding : ""} ${NOT_DRAGGED}` };
   }
 
   /**
