@@ -12,8 +12,8 @@ import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
 import type { Brief, CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
-import { AT_ODDS, calledFor, carryOut, cookiesUntriedWords, MAX_TURNS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, scrubbed, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
-import { deviceWords, type Device } from "./device.ts";
+import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MAX_TURNS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, scrubbed, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
+import { DEVICE_KINDS, deviceWords, type Device, type DeviceKind } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
 
 /** One part of a test: what one browser with its own agent carries out. `weight`: how much work it is, beside the others. */
@@ -49,23 +49,46 @@ function dealt(loads: readonly number[], most: readonly number[], browsers: numb
   return counts;
 }
 
-const OF_A_DESKTOP = /\b(?:desktops?|laptops?|computers?)\b/i;
-const OF_A_PHONE = /\b(?:phones?|mobiles?|smartphones?|iphones?|android|handsets?)\b/i;
+/** Words that may name a kind of device, whatever they are said of: a shop has a category Phones as well. */
+const MAY_NAME: Record<DeviceKind, RegExp> = { desktop: /\b(?:desktops?|laptops?|computers?)\b/i, phone: /\b(?:phones?|mobiles?|smartphones?|iphones?|android|handsets?)\b/i };
+const A_TABLET = /\b(?:tablets?|ipads?)\b/i;
 /** Words after which naming a device may mean every other one. */
 const NOT_SO = /\b(?:not?|never|except|unless|without|but|other|only|cannot)\b|n['’]t\b/i;
+/**
+ * Something said of a device: "on mobile", "on a phone", "on desktop devices", with nothing after it that could make it
+ * the name of something on the page ("on the phone page"), and not as what is clicked on.
+ */
+const ON_A_DEVICE = /(?<!\b(?:click|tap|press|hover|select|focus)(?:s|ing)?\s+)\bon\s+(?:(?:an?|the|your|any|every)\s+)?(?:desktop|laptop|computer|phone|mobile|smartphone|iphone|android|handset)(?:\s+(?:phone|devices?|screens?|browsers?|windows?|view|viewport|size|width|version|layout))?(?=\s*(?:$|[,;:.!?)]|(?:with|using|by|via|through|the|an?|its?|this|that|these|each|every|all|there|when|while|after|before|if|is|are|too|also|as)\b))/i;
+
+/** The one kind of device some words name, if they name one kind alone and clearly say something of it. Undefined in any doubt. `within`: the words of them it has to be said in. */
+function deviceSaid(words: string, within: string = words): { kind: DeviceKind; at: number } | undefined {
+  const kinds = DEVICE_KINDS.filter((kind) => MAY_NAME[kind].test(words));
+  const at = within.search(ON_A_DEVICE);
+  return kinds.length === 1 && !A_TABLET.test(words) && at >= 0 ? { kind: kinds[0]!, at } : undefined;
+}
 
 /**
- * The answers to a cookie notice asked for on a device, each with all that is said of it. An answer whose words name one
- * kind of device, and nothing that could turn them round, is not given on the other kind: "accept on desktop, refuse on
- * mobile" is two cases and not four. Any doubt, and it is given on both: a case too many costs a browser, and one too
- * few would be a gap.
+ * The one kind of device an answer to a cookie notice is asked for on: only where its own words clearly say so, in what
+ * they say of the answer itself ("accept all on desktop", "on mobile, refuse"). "Accept the cookies, then open the
+ * Phones category" is said of every device, and so is anything that could be read in two ways.
+ */
+function askedOn({ words }: CookieAnswer): DeviceKind | undefined {
+  if (NOT_SO.test(words)) return undefined;
+  const [first, ...others] = words.split(/[,;:.]|\b(?:then|and)\b/i);
+  // Past the first comma only where that is all that is said there: "accept all, on the phone".
+  const said = [first!, ...others.filter((one) => one.trim().replace(ON_A_DEVICE, "") === "")].find((one) => deviceSaid(words, one));
+  return said === undefined ? undefined : deviceSaid(words, said)!.kind;
+}
+
+/**
+ * The answers to a cookie notice asked for on a device, each with all that is said of it. An answer asked for on one kind
+ * of device is not given on the other kind: "accept on desktop, refuse on mobile" is two cases and not four. Any doubt,
+ * and it is given on both: a case too many costs a browser, and one too few would be a gap. Which were read so is said in
+ * the outcome (`cookiesSaid`).
  */
 function answersOn(brief: Brief, device: Device): CookieAnswer[][] {
   const kinds = new Set(brief.devices.map((one) => one.kind));
-  const asked = (brief.cookies ?? []).filter(({ words }) => {
-    const [desktop, phone] = [OF_A_DESKTOP.test(words), OF_A_PHONE.test(words)];
-    return kinds.size < 2 || desktop === phone || NOT_SO.test(words) || desktop === (device.kind === "desktop");
-  });
+  const asked = (brief.cookies ?? []).filter((one) => kinds.size < 2 || (askedOn(one) ?? device.kind) === device.kind);
   const each = new Map<string, CookieAnswer[]>();
   for (const one of asked) each.set(one.answer, [...(each.get(one.answer) ?? []), one]);
   return each.size === 0 ? [[]] : [...each.values()];
@@ -275,12 +298,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       steps[numbers[part]![at]! - 1] = { ...step, input, summary: step.tool.endsWith("_finding") ? retold(part, step.summary) : step.summary, browser: part + 1 };
     }
 
-  const untried = cookiesUntriedWords(brief, devices)
-    ? []
-    : parts.flatMap(({ lane, outcome }, part) => {
-        const words = outcome.turns > 0 ? cookiesUntriedWords(lane.brief, outcome.devices) : undefined;
-        return words ? [`${capital(names[part]!)}: ${words.short}. ${words.why}`] : [];
-      });
+  const untried = cookiesSaid(brief, parts);
   const environments = outcomes.flatMap(({ environment }) => environment ?? []);
   const environment = Object.fromEntries(Object.entries(environments[0] ?? {}).filter(([key, value]) => environments.every((one) => one[key as keyof typeof one] === value)));
   const stopped = whyStopped(parts, names);
@@ -323,6 +341,45 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     briefMs: first.briefMs,
     startPath: first.startPath,
   };
+}
+
+const ANSWERING: Record<CookieAnswer["answer"], string> = { accept: "Accepting the cookie notice", reject: "Refusing the cookie notice", manage: "Choosing in the settings of the cookie notice" };
+
+/**
+ * What there is to say of the answers to a cookie notice, a sentence or two each: which were read as asked for on one kind
+ * of device alone, and which are not known to have been tried. A notice is answered once from a clean start in each
+ * browser session, so this goes by the parts, their devices and their answers: two sessions of one part are no sign that
+ * another part's answer was tried. A device that no part looked at anything on is not spoken of here: that is said by itself.
+ */
+function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
+  const named = [...new Set(brief.cookies?.map((one) => one.answer))];
+  const several = brief.devices.length > 1;
+  const wantedOn = (device: Device): CookieAnswer["answer"][] => answersOn(brief, device).flatMap(([one]) => one?.answer ?? []);
+  const asRead = named.flatMap((answer) => {
+    const [on, off] = [true, false].map((given) => brief.devices.filter((device) => wantedOn(device).includes(answer) === given));
+    return off!.length === 0 || on!.length === 0 ? [] : [`${ANSWERING[answer]} was read as asked for on a ${on![0]!.kind} alone, so no browser was set aside for it on ${off!.map(deviceWords).join(" or ")}.`];
+  });
+  const gaps = brief.devices.flatMap((device) => {
+    const where = several ? `on ${deviceWords(device)}, ` : "";
+    const wanted = wantedOn(device);
+    const had = parts.flatMap(({ lane, outcome }) => {
+      const answers = wanted.filter((answer) => lane.brief.cookies?.some((one) => one.answer === answer));
+      const sessions = outcome.devices.find((one) => one.id === device.id)?.sessions.length;
+      return sessions === undefined || answers.length === 0 ? [] : [{ answers, sessions }];
+    });
+    if (had.every(({ sessions }) => sessions === 0)) return [];
+    const tried = new Set(had.flatMap(({ answers, sessions }) => (sessions >= answers.length ? answers : [])));
+    const missed = new Set<string>();
+    for (const { answers, sessions } of had) {
+      const left = answers.filter((answer) => !tried.has(answer)).map((answer) => `to ${COOKIE_WORDS[answer]}`);
+      if (left.length === 0) continue;
+      if (sessions === 0) for (const one of left) missed.add(`${where}not ${one}`);
+      else missed.add(`${where}${sessions} browser session${sessions === 1 ? "" : "s"} ${left.join(" and ")}`);
+    }
+    return [...missed];
+  });
+  if (gaps.length === 0) return asRead;
+  return [...asRead, `The instructions name ${named.length} ways to answer a cookie notice (${named.map((answer) => COOKIE_WORDS[answer]).join("; ")}). Not each is known to have been tried from a clean start: ${gaps.join("; ")}.`];
 }
 
 /**

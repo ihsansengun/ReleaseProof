@@ -118,7 +118,7 @@ export type AgentOutcome = {
   sessions: number;
   /** How many browsers the test was shared out among, each with an agent of its own at the same time (`team.ts`). Absent where there was one. */
   browsers?: number;
-  /** What a part of such a test did not try as the instructions say, where the whole does not show it. Absent where there is nothing of the kind. */
+  /** What such a test did not try as the instructions may mean it, as code knows it of its parts, a sentence or two each. Absent where there is nothing of the kind. */
   untried?: string[];
   /**
    * What the test was to look at the website on, as the instructions name it, the first first (`Brief.devices`), each with

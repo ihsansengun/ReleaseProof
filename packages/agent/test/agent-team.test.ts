@@ -67,6 +67,40 @@ describe("sharing a test out", () => {
   ];
   for (const { name, brief, most, lanes } of cases) test(name, () => assert.deepEqual(shown(lanesOf(brief, most)), lanes));
 
+  test("an answer is read as belonging to one kind of device only where its words clearly say so, and else it is given on both", () => {
+    const given = (words: string): string => {
+      const lanes = lanesOf(briefOf(1, 0, { on: [wide, phone], cookies: [said("accept", words), said("reject")] }), 8);
+      return lanes.filter((lane) => lane.brief.cookies?.some((one) => one.answer === "accept")).map((lane) => lane.brief.devices[0]!.id).join(" ");
+    };
+    const table: [string, string][] = [
+      ["on desktop", "d1"],
+      ["Accept all cookies on desktop", "d1"],
+      ["accept them on a laptop, with Accept all", "d1"],
+      ["accept on desktop using Accept all", "d1"],
+      ["on mobile", "d2"],
+      ["On mobile, accept all", "d2"],
+      ["accept all on a phone", "d2"],
+      ["on mobile devices: accept", "d2"],
+      ["accept all, on the phone", "d2"],
+      ["accept on mobile, then open the mobile menu", "d2"],
+      // A word such as Phones is what is looked at here, and no device.
+      ["Accept the cookies, then open the Phones category", "d1 d2"],
+      ["accept the notice, then open the mobile menu", "d1 d2"],
+      ["accept the cookies and check the menu on mobile", "d1 d2"],
+      ["accept the cookies, then click on Phone", "d1 d2"],
+      ["click on Phone", "d1 d2"],
+      ["accept the notice on the phone page", "d1 d2"],
+      ["accept, with 20% off on phones", "d1 d2"],
+      ["accept on desktop, then open the Phones category", "d1 d2"],
+      // Said of both, turned round, or of a third kind.
+      ["accept on desktop and phone", "d1 d2"],
+      ["accept, but not on mobile", "d1 d2"],
+      ["accept on a phone or a tablet", "d1 d2"],
+      ["", "d1 d2"],
+    ];
+    assert.deepEqual(table.map(([words]) => [words, given(words)]), table);
+  });
+
   test("one browser is the whole test, as it was read", () => {
     const brief = briefOf(30, 2, { on: [wide, phone], cookies: both, checksLeftOut: 3 });
     assert.equal(lanesOf(brief, 1)[0]!.brief, brief);
@@ -343,15 +377,44 @@ describe("putting the parts together", () => {
     assert.equal(stopped("One.", "Two."), `One. This was the part of the test on ${DESKTOP_WORDS}. The part on ${PHONE_WORDS} ended early as well: Two.`);
   });
 
-  test("a cookie answer that a part left untried is said, also where the browsers of the others hide it in the count", () => {
-    const brief = briefOf(3, 0, { cookies: [said("accept"), said("reject"), said("manage")] });
-    const parts = lanesOf(brief, 2);
-    assert.deepEqual(shown(parts), ["d1 | accept+reject | c1 c2 c3", "d1 | manage | c1 c2 c3"]);
-    const with3 = (sessions: number[]) => ({ sessions: sessions.length, devices: [{ ...brief.devices[0]!, sessions }] });
-    const outcome = mergeOutcomes(brief, [{ lane: parts[0]!, outcome: outcomeOf(parts[0]!, with3([1])) }, { lane: parts[1]!, outcome: outcomeOf(parts[1]!, with3([1, 2])) }]);
-    assert.deepEqual(outcome.devices[0]!.sessions, [1, 2, 3]);
-    assert.equal(outcome.untried?.length, 1);
-    assert.match(outcome.untried![0]!, /2 ways to answer a cookie notice \(accept it; refuse it\)/);
+  /** What is said of the cookie answers of a test whose parts looked at their devices in so many browser sessions each. */
+  const cookiesSaid = (brief: Brief, most: number, looked: Record<string, number>[]): { untried: string[]; reason: string } => {
+    const parts = lanesOf(brief, most).map((lane, index) => {
+      let session = 0;
+      const devices = lane.brief.devices.map((one) => ({ ...one, sessions: Array.from({ length: looked[index]![one.id] ?? 0 }, () => (session += 1)) }));
+      return { lane, outcome: outcomeOf(lane, { devices, sessions: Math.max(1, session), answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.", { devices: devices.filter((each) => each.sessions.length > 0).map((each) => each.id) })) }) };
+    });
+    const outcome = mergeOutcomes(brief, parts);
+    return { untried: outcome.untried ?? [], reason: reported(outcome).report.results[0]!.reason };
+  };
+  const both = [said("accept"), said("reject")];
+
+  test("a cookie answer for one device each, done as asked, is not said to be untried: how it was read is said", () => {
+    const { untried, reason } = cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept on desktop"), said("reject", "refuse on mobile")] }), 2, [{ d1: 1 }, { d2: 1 }]);
+    assert.doesNotMatch(reason, /not every one was tried|ways to answer/);
+    assert.deepEqual(untried, [
+      "Accepting the cookie notice was read as asked for on a desktop alone, so no browser was set aside for it on phone, 412×839.",
+      "Refusing the cookie notice was read as asked for on a phone alone, so no browser was set aside for it on desktop, 1280×800.",
+    ]);
+    for (const words of untried) assert.equal(reason.includes(words), true, words);
+  });
+
+  test("every answer tried on every device leaves nothing to say of them", () => {
+    assert.deepEqual(cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: both }), 4, [{ d1: 1 }, { d1: 1 }, { d2: 1 }, { d2: 1 }]).untried, []);
+    // Also where one browser had both, one after the other.
+    assert.deepEqual(cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: both }), 3, [{ d1: 1 }, { d1: 1 }, { d2: 2 }]).untried, []);
+    assert.deepEqual(cookiesSaid(briefOf(6, 0, { cookies: [said("accept")] }), 2, [{ d1: 1 }, {}]).untried, [], "tried by one of the two that had it");
+  });
+
+  test("a cookie answer that was not tried is named with its device, also where the browsers of the others hide it in the count", () => {
+    // The part that was to refuse on the desktop never saw the website, and the one that accepted there looked twice.
+    const hidden = cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: both }), 4, [{ d1: 2 }, {}, { d2: 1 }, { d2: 1 }]);
+    assert.deepEqual(hidden.untried, ["The instructions name 2 ways to answer a cookie notice (accept it; refuse it). Not each is known to have been tried from a clean start: on desktop, 1280×800, not to refuse it."]);
+    assert.equal(hidden.reason.includes(hidden.untried[0]!), true);
+    // One browser that had several answers, and too few sessions for them: which of them was tried code cannot tell.
+    const few = cookiesSaid(briefOf(3, 0, { cookies: [...both, said("manage")] }), 2, [{ d1: 1 }, { d1: 2 }]);
+    assert.deepEqual(few.untried, ["The instructions name 3 ways to answer a cookie notice (accept it; refuse it; open its settings and choose there). Not each is known to have been tried from a clean start: 1 browser session to accept it and to refuse it."]);
+    assert.doesNotMatch(few.reason, /The website was looked at in/, "the sessions of all together are not counted against the answers");
   });
 });
 

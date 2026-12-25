@@ -41,7 +41,7 @@ export type AgentSection = {
   sessions: number;
   /** How many browsers the test was shared out among at the same time (`AgentOutcome.browsers`). Absent where there was one. */
   browsers?: number;
-  /** What a part of such a test did not try as the instructions say, where the whole does not show it (`AgentOutcome.untried`). Absent where there is nothing of the kind. */
+  /** What such a test did not try as the instructions may mean it, as code knows it of its parts (`AgentOutcome.untried`). Absent where there is nothing of the kind. */
   untried?: string[];
   /** The instructions ask for each check to begin in a browser of its own, and not each is known to have had one (`AgentOutcome.sharedSessions`). Absent otherwise. */
   sharedSessions?: true;
@@ -100,14 +100,14 @@ function notOnEachWords(of: Pick<AgentSection, "checks" | "devices">): string | 
   return partly.length === 0 ? undefined : `Not every check is said to have been looked at on every device: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "is" : "are"} not.`;
 }
 
-/** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. */
-function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devices: AgentSection["devices"]; turns: number }): string | undefined {
-  const untried = of.turns > 0 ? cookiesUntriedWords(of.brief, of.devices) : undefined;
+/** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. Of one that several browsers shared that is in `untried`: how many sessions they opened together says nothing of it. */
+function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devices: AgentSection["devices"]; turns: number; browsers?: number }): string | undefined {
+  const untried = of.turns > 0 && of.browsers === undefined ? cookiesUntriedWords(of.brief, of.devices) : undefined;
   return untried && `${untried.short[0]!.toUpperCase()}${untried.short.slice(1)}. ${untried.why}`;
 }
 
 /** What the instructions name that the test did not do as they say, in words, a sentence or two each. */
-function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "sharedSessions" | "untried">): string[] {
+function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "browsers" | "sharedSessions" | "untried">): string[] {
   // Of a test on one device it is said by why the test stopped.
   const unseen = outcome.turns > 0 && outcome.devices.length > 1 ? outcome.devices.filter((device) => device.sessions.length === 0) : [];
   const { short, why } = neverLookedAtWords(unseen);
