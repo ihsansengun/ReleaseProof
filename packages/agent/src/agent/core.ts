@@ -515,12 +515,12 @@ type LookedAt = readonly (Pick<Device, "id" | "kind" | "width" | "height"> & { r
 /**
  * Said where the instructions name more ways to answer a cookie notice than there were browsers to give them in, on each
  * device: a notice is answered once from a clean start in each. Undefined where they do not. A device that nothing was
- * looked at on is not spoken of here: that is said by itself.
+ * looked at on is not spoken of here: that is said by itself. `wanted`: how many ways each device is to have.
  */
-export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices: LookedAt): { short: string; why: string } | undefined {
+export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices: LookedAt, wanted = (id: string): number => answersOn(cookies, id).length): { short: string; why: string } | undefined {
   const answers = [...new Set(cookies?.map((one) => one.answer))];
   const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : devices;
-  if (looked.every(({ id, sessions }) => sessions.length >= answersOn(cookies, id).length)) return undefined;
+  if (looked.every(({ id, sessions }) => sessions.length >= wanted(id))) return undefined;
   const each = looked.map((one) => `in ${one.sessions.length} browser session${one.sessions.length === 1 ? "" : "s"}${devices.length > 1 ? ` on ${deviceWords(one)}` : ""}`);
   return {
     short: `the instructions name ${answers.length} ways to answer a cookie notice (${answers.map((answer) => COOKIE_WORDS[answer]).join("; ")})`,
@@ -532,6 +532,18 @@ export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices
 export function notOnEach(checks: readonly Pick<Check, "id" | "status" | "devices" | "otherwiseOn" | "askedOnly">[], devices: LookedAt, cookies: Brief["cookies"]): Pick<Check, "id" | "devices">[] {
   const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : [];
   return checks.filter((check) => check.status !== "not checked" && looked.some(({ id }) => askedAfter(check, cookies, id).length > 0 && !check.devices?.includes(id) && !check.otherwiseOn?.includes(id)));
+}
+
+/**
+ * Where in a test, or in one part of it, an item is asked for, where that is not everywhere in it: said beside the item in
+ * the first message. "" where it is, and so always in a test with one browser.
+ */
+function onlyWhere(item: Pick<Check, "askedOnly">, { devices, cookies }: Brief): string {
+  const on = devices.filter(({ id }) => askedAfter(item, cookies, id).length > 0);
+  const answers = [...new Set(on.flatMap(({ id }) => answersOn(cookies, id)))];
+  const after = answers.filter((answer) => item.askedOnly?.cookies?.includes(answer) ?? true);
+  const places = [on.length < devices.length ? `on ${on.map((one) => one.id).join(" and ")}` : "", after.length < answers.length ? `where the cookie notice is answered so: ${after.map((answer) => COOKIE_WORDS[answer]).join("; ")}` : ""].filter(Boolean);
+  return places.length === 0 ? "" : ` (asked for only ${places.join(", and only ")})`;
 }
 
 /** The devices of a test, for its first message: what the window is, and what others there are to look at. */
@@ -1337,12 +1349,12 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const parsed = FinishInput.safeParse(input);
       if (!parsed.success) return { parts: [said("Invalid input for finish: a summary is needed.")], error: true, failure: "form" };
       const left = checks.filter((check) => check.status === "not checked");
-      // A device the instructions name and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
-      const unlooked = outcome.devices.filter((one) => one.sessions.length === 0);
+      // A device the instructions name, and ask for anything on, and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
+      const unlooked = outcome.devices.filter((one) => one.sessions.length === 0 && casesOn(brief, one.id).length > 0);
       const justOpened = !toEnd && browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
       const noneLeft = toEnd || outcome.sessions > mostFresh();
       const unseenOn = noneLeft ? [] : unlooked.filter((one) => one !== justOpened);
-      const answersLeft = noneLeft ? undefined : cookiesUntriedWords(brief, outcome.devices);
+      const answersLeft = noneLeft ? undefined : cookiesUntriedWords(brief, outcome.devices, (id) => casesOn(brief, id).filter((answer) => answer !== undefined).length);
       const partly = noneLeft ? [] : notOnEach(checks, outcome.devices, brief.cookies);
       const unseenWords = [
         justOpened ? `${namedDevice(justOpened)} has only just opened, and you have not seen the website on it yet. Look at it, and bring the answers up to date.` : "",
@@ -1476,7 +1488,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
             "",
             ...(share ? [share.words, ""] : []),
             "Read into a checklist (use these ids with update_checklist):",
-            ...checks.map((check) => `- ${check.id} [${check.kind}] ${check.text}`),
+            ...checks.map((check) => `- ${check.id} [${check.kind}] ${check.text}${onlyWhere(check, brief)}`),
             "",
             "Limits set in the instructions:",
             `- Stay on the page under test: ${brief.stayOnStartPage ? "yes. Code refuses or undoes any step that leaves it. Links may be looked at, not followed." : "not required; the whole site under test may be visited."}`,
@@ -1486,7 +1498,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             "",
             ...windowWords(brief, mostFresh()),
-            ...(brief.cookies ? ["", "How the instructions say to answer a cookie notice:", ...brief.cookies.map(({ answer, words }) => `- ${COOKIE_WORDS[answer]}${words === "" ? "" : `: ${words}`}`)] : []),
+            ...(brief.cookies ? ["", "How the instructions say to answer a cookie notice:", ...brief.cookies.map(({ answer, words, devices }) => `- ${COOKIE_WORDS[answer]}${words === "" ? "" : `: ${words}`}${onlyWhere({ askedOnly: { ...(devices ? { devices } : {}) } }, brief)}`)] : []),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",
             // What the opening said of its page is told only where that is still the page in the window: it has no view of its own.

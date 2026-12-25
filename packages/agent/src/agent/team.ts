@@ -450,7 +450,7 @@ export function laneWords(lanes: readonly Lane[], part: number): string {
     "The others carry out the rest:",
     ...others,
     "Do not do their part, and do not write that it was not done: what they record is put together with what you record. A problem you come upon that belongs to an item of theirs is still yours to record, with that item's id. Say what you saw, never what another part may show. Every limit in the instructions holds for you as well.",
-    "Each item listed below was read as asked for where you are, so each is yours to look at. One that you cannot look at is could_not_tell, whatever its words say, with the reason in its note.",
+    "Each item listed below is yours to look at. The instructions were read as asking for it where you are or, with \"asked for only\" beside it, in those of your places alone. One that you cannot look at is could_not_tell, whatever its words say, with the reason in its note.",
     "What the test may cost and how long it may take is shared by all of you, and can run out while you are at work. So give an item its answer with update_checklist as soon as you have it, in the same reply as your next step. When you are told to end, end.",
     "Findings are numbered across all parts, so your numbers may have gaps. Fresh sessions are few, and shared: open one only for what your part calls for, or to look again at a finding of yours.",
   ].join("\n");
