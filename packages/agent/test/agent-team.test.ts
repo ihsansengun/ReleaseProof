@@ -557,7 +557,7 @@ describe("putting the parts together", () => {
     // Two answers on the phone, and one browser session: it was seen there, after one of them or after none.
     const one = put(onPhone, [[1], [1]]);
     assert.deepEqual(one.shares, ["d1 | accept | c1 c2", "d2 | accept+reject | c1 c2"]);
-    assert.equal(one.checks[0]!.note, "On desktop, 1280×800, told to accept cookies: holds. Fine. On phone, 412×839: holds. Not each is known to have been tried there: to accept cookies and to refuse cookies. Fine.");
+    assert.equal(one.checks[0]!.note, "On desktop, 1280×800, told to accept cookies: holds. Fine. On phone, 412×839: holds. Accepting cookies and refusing cookies are not both known to have been tried there. Fine.");
     assert.deepEqual([one.checks[0]!.status, one.checks[0]!.devices], ["holds", ["d1", "d2"]], "a notice does not always come up");
     // With a session for each, it is said after which.
     assert.equal(put(onPhone, [[1], [2]]).checks[0]!.note, "On desktop, 1280×800, told to accept cookies: holds. Fine. On phone, 412×839, told to accept cookies and to refuse cookies in turn: holds. Fine.");
@@ -566,20 +566,26 @@ describe("putting the parts together", () => {
 
     // A check for one of the two answers: which the one session was for is not known. One that this part alone has says so as well.
     const refused = put(narrowed(onPhone, { c2: { devices: ["d2"], cookies: ["reject"] } }), [[1], [1]]);
-    assert.equal(refused.checks[1]!.note, "On phone, 412×839: holds. Not known to have been tried there: to refuse cookies. Fine.");
+    assert.equal(refused.checks[1]!.note, "On phone, 412×839: holds. Refusing cookies is not known to have been tried there. Fine.");
     assert.equal(put(narrowed(onPhone, { c2: { devices: ["d2"], cookies: ["reject"] } }), [[1], [2]]).checks[1]!.note, "Fine.");
+    for (const [answer, words] of [["accept", "Accepting cookies"], ["manage", "Choosing in the notice's settings"]] as const) {
+      const alone = narrowed(briefOf(2, 0, { on: [wide, phone], cookies: [said("accept"), { ...said("manage"), devices: ["d2"] }] }), { c2: { devices: ["d2"], cookies: [answer] } });
+      assert.equal(put(alone, [[1], [1]]).checks[1]!.note, `On phone, 412×839: holds. ${words} is not known to have been tried there. Fine.`);
+    }
+    const all = briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), { ...said("reject"), devices: ["d2"] }, { ...said("manage"), devices: ["d2"] }] });
+    assert.equal(put(all, [[1], [2]]).checks[0]!.note, "On desktop, 1280×800, told to accept cookies: holds. Fine. On phone, 412×839: holds. Accepting cookies, refusing cookies and choosing in the notice's settings are not all known to have been tried there. Fine.");
 
     // On one device the label has nothing else to go by than how often it was looked at.
     const three = briefOf(1, 0, { cookies: [said("accept"), said("reject"), said("manage")] });
-    assert.equal(put(three, [[1], [1]]).checks[0]!.note, "In 1 browser session: holds. Not each is known to have been tried: to accept cookies and to refuse cookies. Fine. Told to choose in the notice's settings: holds. Fine.");
+    assert.equal(put(three, [[1], [1]]).checks[0]!.note, "In 1 browser session: holds. Accepting cookies and refusing cookies are not both known to have been tried. Fine. Told to choose in the notice's settings: holds. Fine.");
     assert.equal(put(three, [[2], [1]]).checks[0]!.note, "Told to accept cookies and to refuse cookies in turn: holds. Fine. Told to choose in the notice's settings: holds. Fine.");
-    assert.match(put(three, [[0], [1]], "could not tell").checks[0]!.note, /^Told to accept cookies and to refuse cookies in turn: could not tell\. Not each is known to have been tried: /);
+    assert.match(put(three, [[0], [1]], "could not tell").checks[0]!.note, /^Told to accept cookies and to refuse cookies in turn: could not tell\. Accepting cookies and refusing cookies are not both known to have been tried\. /);
 
     // Of two devices of one part, that one is named which had too few.
     const four = briefOf(1, 0, { on: [wide, phone, tablet, small], cookies: [said("accept"), { ...said("reject"), devices: ["d2"] }] });
     const two = put(four, [[1, 1], [1, 1]]);
     assert.deepEqual(two.shares, ["d1+d2 | accept+reject | c1", "d3+d4 | accept | c1"]);
-    assert.equal(two.checks[0]!.note, "On desktop, 1280×800 and phone, 412×839: holds. Not each is known to have been tried on phone, 412×839: to accept cookies and to refuse cookies. Fine. On desktop, 800×1000 and phone, 360×700, told to accept cookies: holds. Fine.");
+    assert.equal(two.checks[0]!.note, "On desktop, 1280×800 and phone, 412×839: holds. Accepting cookies and refusing cookies are not both known to have been tried on phone, 412×839. Fine. On desktop, 800×1000 and phone, 360×700, told to accept cookies: holds. Fine.");
   });
 
   test("what several parts say of a check is said of the devices and the answers it was asked for on and after, and of no other of theirs", () => {
@@ -674,16 +680,16 @@ describe("putting the parts together", () => {
     const whole = (one: Check, other = check("c1", "holds", "Opens.", on("d3"))): Check => mergeOutcomes(three, [{ lane: several!, outcome: outcomeOf(several!, { answers: [one] }) }, { lane: alone!, outcome: outcomeOf(alone!, { answers: [other] }) }]).checks[0]!;
 
     const half = whole(check("c1", "could not tell", `Opens. ${notSeenOn([onPhone!])}`, on("d1")));
-    assert.deepEqual([half.status, half.devices, half.note], ["could not tell", ["d1", "d3"], `On desktop, 1280×800: holds. Not said to be seen on phone, 412×839. Opens. On desktop, 800×1000: holds. Opens. ${notSeenOn([onPhone!])}`]);
+    assert.deepEqual([half.status, half.devices, half.note], ["could not tell", ["d1", "d3"], `On desktop, 1280×800: holds. It is not said to be seen on phone, 412×839. Opens. On desktop, 800×1000: holds. Opens. ${notSeenOn([onPhone!])}`]);
     // Beside a problem on another device it is no reason for the whole any more.
     const failed = whole(check("c1", "could not tell", `Opens. ${notSeenOn([onPhone!])}`, on("d1")), check("c1", "does not hold", "Stays shut.", on("d3")));
-    assert.deepEqual([failed.status, failed.devices, failed.otherwiseOn, failed.note], ["does not hold", ["d3"], ["d1"], "On desktop, 800×1000: does not hold. Stays shut. On desktop, 1280×800: holds. Not said to be seen on phone, 412×839. Opens."]);
+    assert.deepEqual([failed.status, failed.devices, failed.otherwiseOn, failed.note], ["does not hold", ["d3"], ["d1"], "On desktop, 800×1000: does not hold. Stays shut. On desktop, 1280×800: holds. It is not said to be seen on phone, 412×839. Opens."]);
     // With nothing named at all it is said of none of them that it holds there.
     const none = whole(check("c1", "could not tell", `Opens. ${notSeenOn(three.devices.slice(0, 2))}`), check("c1", "could not tell", "No menu came up.", on("d3")));
     assert.deepEqual([none.status, none.note], ["could not tell", "On desktop, 1280×800 and phone, 412×839: could not tell. Opens. (Its answer that it holds named nothing seen on desktop, 1280×800 and phone, 412×839.) On desktop, 800×1000: could not tell. No menu came up."]);
     // One device is enough for a problem, and it is said of that one.
     const shut = whole(check("c1", "does not hold", "Stays shut.", on("d2")));
-    assert.deepEqual([shut.status, shut.devices, shut.otherwiseOn, shut.note], ["does not hold", ["d2"], ["d3"], "On phone, 412×839: does not hold. Not said to be seen on desktop, 1280×800. Stays shut. On desktop, 800×1000: holds. Opens."]);
+    assert.deepEqual([shut.status, shut.devices, shut.otherwiseOn, shut.note], ["does not hold", ["d2"], ["d3"], "On phone, 412×839: does not hold. It is not said to be seen on desktop, 1280×800. Stays shut. On desktop, 800×1000: holds. Opens."]);
     // What two parts did not see is named together, in the order the instructions name it.
     const four = briefOf(1, 0, { on: [wide, phone, tablet, small] });
     const both = mergeOutcomes(four, lanesOf(four, 2).map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: [check("c1", "could not tell", `Opens. ${notSeenOn([lane.brief.devices[1]!])}`, on(lane.brief.devices[0]!.id))] }) }))).checks[0]!;
@@ -1807,7 +1813,7 @@ describe("a test in several browsers at the same time", () => {
     const own = notSeenOn([half.outcome.brief.devices[1]!]);
     assert.equal(own, "[Set by the run, not by the agent: this is asked for on phone, 412×839, and the agent's answer that it holds names nothing it saw there, so it is left as could not tell.]");
     assert.deepEqual([half.logo.status, half.logo.devices, half.menu.status], ["could not tell", ["d1", "d3"], "holds"]);
-    assert.equal(half.logo.note, `On desktop, 1280×800: holds. Not said to be seen on phone, 412×839. Words on c1. On desktop, 800×1000: holds. Words on c1. ${own}`);
+    assert.equal(half.logo.note, `On desktop, 1280×800: holds. It is not said to be seen on phone, 412×839. Words on c1. On desktop, 800×1000: holds. Words on c1. ${own}`);
     assert.match(half.row("c1"), /\| Couldn't confirm \|.*Seen on: desktop, 1280×800; desktop, 800×1000\./);
     assert.match(half.told[1]!, /Recorded\. c1 is asked for on d2 \(phone, 412×839\), and your answer that it holds names nothing you saw there\. So it counts as could_not_tell\. Look there \(open it with fresh_session and its id as device where it is not open\), and give each its answer again with the views it rests on\./);
     assert.doesNotMatch(half.told[3]!, /names nothing you saw/, "said once, as the answer is given");
@@ -1834,7 +1840,7 @@ describe("a test in several browsers at the same time", () => {
     // A problem on one device is a problem, and an agent that could not tell is not corrected.
     const shut = await withPhone([() => [freshOn("d2")], (turn) => [answered("c1", "does_not_hold", { views: [viewIn(turn)] }), answered("c2", "could_not_tell", { views: [1] })], () => [finish()], () => [finish()]]);
     assert.deepEqual([shut.logo.status, shut.logo.devices, shut.menu.note], ["does not hold", ["d2"], "Words on c2."]);
-    assert.equal(shut.logo.note, "On phone, 412×839: does not hold. Not said to be seen on desktop, 1280×800. Words on c1. On desktop, 800×1000: holds. Words on c1.");
+    assert.equal(shut.logo.note, "On phone, 412×839: does not hold. It is not said to be seen on desktop, 1280×800. Words on c1. On desktop, 800×1000: holds. Words on c1.");
     assert.doesNotMatch(shut.told[2]!, /names nothing you saw/);
 
     // A problem recorded against it afterwards is what stands in its way.
@@ -1948,7 +1954,7 @@ describe("a test in several browsers at the same time", () => {
     // Asked for everywhere, with no view named: it is said of the phone, and nobody is asked what it was seen on.
     const logo = await withPhone([() => [freshOn("d2")], problem("c1"), failed("c1"), seenNow("c2"), () => [finish()], () => [finish()]]);
     assert.deepEqual([logo.logo.status, logo.logo.devices, logo.logo.otherwiseOn], ["does not hold", ["d2"], ["d3"]]);
-    assert.match(logo.logo.note, /^On phone, 412×839: does not hold\. Not said to be seen on desktop, 1280×800\. Words on c1\./);
+    assert.match(logo.logo.note, /^On phone, 412×839: does not hold\. It is not said to be seen on desktop, 1280×800\. Words on c1\./);
     assert.doesNotMatch(logo.told[3]!, /no view was named/);
 
     // Recorded after every answer, and tied to one, it counts for that one as well.

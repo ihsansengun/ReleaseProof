@@ -145,6 +145,8 @@ export function ofTheWhole(brief: Brief, lane: Lane, outcome: AgentOutcome): Age
 
 /** What a part is told to do with a cookie notice, for each answer. No code checks how one was answered, so nothing below says more than that a part was told to. */
 const TOLD_TO: Record<CookieAnswer["answer"], string> = { accept: "to accept cookies", reject: "to refuse cookies", manage: "to choose in the notice's settings" };
+/** The same answers, each as a thing that is tried. */
+const TRYING: Record<CookieAnswer["answer"], string> = { accept: "accepting cookies", reject: "refusing cookies", manage: "choosing in the notice's settings" };
 const capital = (words: string): string => `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`;
 const sentence = (words: string): string => (/[.!?]["')\]]*$/.test(words) ? words : `${words}.`);
 const clip = (words: string, most: number): string => (words.length > most ? `${words.slice(0, Math.max(0, most))}…` : words);
@@ -280,10 +282,10 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   };
   /** What is said of a check on the devices of a part that is not known to have tried each answer to a cookie notice there (`unsure`). "" for none. */
   const untriedWords = (check: Brief["checks"][number], { brief: { cookies, devices } }: Lane, unsure: readonly Device[]): string => {
-    const after = [...new Set(unsure.flatMap(({ id }) => askedAfter(check, cookies, id)))].flatMap((answer) => (answer === undefined ? [] : [TOLD_TO[answer]]));
+    const after = [...new Set(unsure.flatMap(({ id }) => askedAfter(check, cookies, id)))].flatMap((answer) => (answer === undefined ? [] : [TRYING[answer]]));
     if (after.length === 0) return "";
     const where = unsure.length < devices.length ? ` on ${unsure.map(deviceWords).join(" and ")}` : several ? " there" : "";
-    return ` ${after.length === 1 ? "Not" : "Not each is"} known to have been tried${where}: ${listed(after)}.`;
+    return ` ${capital(listed(after))} ${after.length === 1 ? "is not" : `are not ${after.length === 2 ? "both" : "all"}`} known to have been tried${where}.`;
   };
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
   const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)").replace(FOUND_THERE, "(Its answer named no view of a device that this is asked for on: only a finding recorded for it was seen there.)").replace(NOT_SEEN, "(Its answer that it holds named nothing seen on $1.)");
@@ -337,7 +339,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       .map(({ part, answer, stopped, on, unsure, unseen, some, half }, index) => {
         // An answer that it holds, of some of its devices alone, is one all the same on those it was seen on.
         const how = some && half ? "holds" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
-        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` No browser ${several ? "there " : ""}was told ${left[index]} for this.`}${untriedWords(check, on, unsure)}${some ? ` Not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
+        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` No browser ${several ? "there " : ""}was told ${left[index]} for this.`}${untriedWords(check, on, unsure)}${some ? ` It is not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
       })
       .sort((one, other) => Number(other.first) - Number(one.first));
     const room = fairly(pieces.map(({ words }) => words.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
