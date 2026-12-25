@@ -2168,7 +2168,7 @@ export class AgentBrowser {
         const { from, target } = input as z.infer<typeof inputs.left_click_drag>;
         const found = await this.at(from.x, from.y);
         if (!found) throw new Failed(`Nothing is at (${from.x}, ${from.y}).`, "not-found");
-        const { element, slot } = found;
+        const { element, slot, place } = found;
         for (const one of slot ? [element, slot] : [element]) {
           await this.mayLeave(one);
           await this.maySend(one, false);
@@ -2176,7 +2176,7 @@ export class AgentBrowser {
         await guard?.before("click", { element, ...(slot ? { landsOn: slot } : {}) });
         this.hold(element);
         this.session.acting = "click";
-        await this.opened("Not dragged", { drawn: true });
+        await this.opened("Not dragged", { to: [place[0] + target.x - from.x, place[1] + target.y - from.y] });
         const drawn = await this.draw(from, target, found);
         return this.acted("click", `${drawn.verb} from (${from.x}, ${from.y}) to (${target.x}, ${target.y}).${drawn.words}`, await this.describe(element));
       }
@@ -2714,7 +2714,7 @@ export class AgentBrowser {
    * without having been read by them, as it is now. Where the gate does not answer, nothing would hold the press to
    * what was checked, and there is none.
    */
-  private async opened(not: string, how: { drawn?: boolean } = {}, found: readonly ElementHandle<Element>[] = []): Promise<void> {
+  private async opened(not: string, how: { to?: readonly [number, number] } = {}, found: readonly ElementHandle<Element>[] = []): Promise<void> {
     if (await this.gate.open([...(this.session.guard?.passed ?? []), ...found.map((element) => ({ element }))], how)) return;
     await this.gate.over();
     throw new Failed(`${not}: what was checked could not be held to until it was pressed (the page may be changing). Look again, then retry.`, "browser");
@@ -2803,7 +2803,7 @@ export class AgentBrowser {
       const on = slot ?? element;
       for (let step = 0; step <= 11 && !changed; step++) {
         const [kind, part] = step === 0 ? ["touchstart", 0] as const : step <= 10 ? ["touchmove", step / 10] as const : ["touchend", 1] as const;
-        const heard = await this.gate.finger(on, kind, [place[0] + across * part, place[1] + down * part], [place[0] + across, place[1] + down]);
+        const heard = await this.gate.finger(on, kind, [place[0] + across * part, place[1] + down * part], true);
         taken ||= heard === "taken";
         changed = heard === "changed";
         touched ||= !changed;
@@ -2826,7 +2826,7 @@ export class AgentBrowser {
     const stopped = await this.gate.over();
     if (!stopped && changed) return { verb: touched ? "Dragged" : "Not dragged", words: " The page went away meanwhile, or could not be told of all of it. See what it did." };
     if (!stopped) return { verb: "Dragged", words: "" };
-    if (["touchend", "pointerup", "mouseup", "drop"].includes(stopped.kind)) {
+    if (["touchend", "pointerup", "mouseup", "drop", "dragend"].includes(stopped.kind)) {
       const on = stopped.on ?? (await this.at(to.x, to.y).catch(() => undefined))?.element;
       const named = on ? await this.asNamed(on) : "";
       const why = stopped.elsewhere ? "it lies in another page than the drag began in, and this run lets nothing go there" : "that place, or what lies around it, speaks of deleting, cancelling, paying or sending something to someone, or could not be checked";
@@ -2835,7 +2835,7 @@ export class AgentBrowser {
       this.stopped(
         begun
           ? `What lies there changed as it was let go${named}, and the page was told only a part of that: ${why}. See what the page did: do not repeat it, and report what depends on it as something this run could not check.`
-          : `The page was not told that it was let go there${named}: ${why}.${finger}${stopped.kind === "drop" ? "" : holding} ${NOT_DRAGGED}`,
+          : `The page was not told that it was let go there${named}: ${why}.${finger}${holding} ${NOT_DRAGGED}`,
         DECLINED.drop,
       );
       return { verb: begun ? "Dragged" : "Not dragged", words: "" };

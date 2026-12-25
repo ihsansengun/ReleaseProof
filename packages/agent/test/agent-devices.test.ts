@@ -172,6 +172,23 @@ const FINGERS = (last: string, more = ""): string => `<p id="out" style="${place
     if (!place || /delete/i.test(card.textContent + place.outerHTML)) fetch("/order-now");
   });
 </script>`;
+/** What a page may take for the end of a drag: an event of the pointer, one of what it has taken for itself ("capture"), and those of a drag the browser itself makes, which may end with nothing dropped ("undropped"). */
+const DRAG_ENDS = ["pointerup", "mouseup", "capture", "lostpointercapture", "drop", "dragend", "undropped"] as const;
+/** The script of a page whose card follows the pointer that draws it, and that hands it to what lies there at one of those. `more`: what else it does as the pointer moves. */
+const DRAWS = (end: (typeof DRAG_ENDS)[number], more = ""): string => {
+  const own = ["drop", "dragend", "undropped"].includes(end);
+  return `<p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+  const zone = document.getElementById("zone"), card = document.getElementById("card"), out = document.getElementById("out"); let from = null, moves = 0;
+  card.draggable = ${own}; card.addEventListener("${own ? "dragstart" : "pointerdown"}", (event) => { from = event; out.textContent += " Held."; ${own ? `event.dataTransfer.setData("text/plain", "1");` : end.includes("capture") ? "card.setPointerCapture(event.pointerId);" : ""} });
+  addEventListener("${own ? "dragover" : "pointermove"}", (event) => { if (!from) return; moves += 1; ${end === "undropped" ? "" : own ? "event.preventDefault();" : `card.style.transform = "translate(" + (event.clientX - from.clientX) + "px, " + (event.clientY - from.clientY) + "px)";`} ${more} });
+  addEventListener("${end === "capture" ? "pointerup" : end === "undropped" ? "dragend" : end}", (event) => {
+    if (!from) return; from = null; card.style.visibility = "hidden"; const on = document.elementFromPoint(event.clientX, event.clientY), place = on && (on.closest("#zone, #bin") || on); card.style.visibility = "";
+    out.textContent += " Let go on " + (place ? place.textContent : "nothing") + "."; if (!place || /delete/i.test(place.outerHTML)) fetch("/order-now");
+  });
+</script>`;
+};
+const DRAWN = (end: (typeof DRAG_ENDS)[number], zone: string, more = "", at = place(20, 100, 300, 60)): string => html("Drawn", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">${zone}</div><div id="card" style="${at};background:#eef;z-index:9">Photo 1</div>${DRAWS(end, more)}`);
+const BIN_SHOWN = `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`;
 const linkSet = (when: string, href: string): string => `<a id="b" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const b = document.getElementById("b"); b.addEventListener("${when}", () => { b.href = ${JSON.stringify(href)}; });</script>`;
 const turnsAt = (turns: string): string => `<div style="${place(20, 100, 300, 60)};background:#eee">Card</div><div id="o" style="${place(20, 300, 300, 60)};background:#cde">Album</div><script>const o = document.getElementById("o"); ${turns}</script>`;
 /** Pages on which nothing may be ordered by a press of "Continue" or by a card drawn down: what it comes to do shows only once the pointer has come, or as it is pressed. "/go/7" is sent on to the order by the server. */
@@ -502,6 +519,30 @@ const PAGES: Record<string, string> = {
   "/finger-place": html("Place", `<p>Album</p>`),
   "/finger-out": html("Out", `<iframe src="/finger-short" title="Photos" style="${place(0, 0, 400, 180)};border:0"></iframe><div style="${place(20, 200, 300, 60)};background:#ddd">Album</div>`),
   "/finger-short": html("Short", `<div id="zone"></div><div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div>${FINGERS("null")}`),
+  // Cards that a pointer draws, on pages that each take another event for the end of it. The place says that it deletes under a picture, in a part inside it, only once something is
+  // held, or by the time the card comes; the last two are harmless.
+  ...Object.fromEntries(DRAG_ENDS.flatMap((end) => Object.entries({
+    "own": [`<svg width="300" height="60" style="position:absolute;left:0;top:0"><rect width="300" height="60" fill="#c66"/></svg>Drop here to delete`], "part": [`<span>Drop here to delete</span>`],
+    "shown": ["", BIN_SHOWN], "changed": ["Album", `if (moves === 5) zone.textContent = "Delete";`],
+    "plain": ["Album"], "new": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div style="${place(20, 200, 300, 60)};background:#efe">Album</div>');`],
+  }).map(([kind, [zone, more]]) => [`/drawn-${kind}-${end}`, DRAWN(end, zone!, more)]))),
+  // The place cannot be read any more; it is another frame; the card is a tall one; the page of the card moves as that is drawn; and a harmless place that lies over something that deletes.
+  "/drawn-unread": DRAWN("pointerup", `<form action="/found" style="height:60px">Album</form>`, `if (moves === 5) document.forms[0].insertAdjacentHTML("beforeend", '<input type="hidden" name="querySelectorAll">');`),
+  "/drawn-frame": DRAWN("capture", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`),
+  "/drawn-short": DRAWN("pointerup", "", BIN_SHOWN, place(20, 100, 300, 160)),
+  "/drawn-moved": html("Moved", `<iframe src="/drawn-moves" title="Photos" style="${place(0, 0, 400, 500)};border:0"></iframe>`),
+  "/drawn-moves": DRAWN("pointerup", "Album", `if (moves === 5) parent.document.querySelector("iframe").style.top = "20px";`),
+  // One that comes to delete once the page has heard the first part of a release; and an album that shows a button beside what was put into it, before the browser says that the drag is over.
+  "/drawn-late": DRAWN("mouseup", `Album<script>addEventListener("pointerup", () => { zone.textContent = "Delete"; });</script>`),
+  "/drawn-kept": DRAWN("drop", `Album<script>addEventListener("drop", () => { zone.innerHTML += ' <button type="button">Remove</button>'; }); addEventListener("dragend", () => { out.textContent += " Over."; });</script>`),
+  "/drawn-over": DRAWN("pointerup", `Album</div><div style="${place(0, 0, 390, 400)};z-index:-1">Delete my account`),
+  // Rows that a pointer puts in another order.
+  "/drawn-rows": html("Rows", `<div id="rows" style="${place(20, 100, 300, 180)}">${["Green tea", "Black tea", "White tea"].map((name) => `<div style="position:relative;height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 420, 300, 40)}">Order:</p><script>
+    const rows = document.getElementById("rows"), out = document.getElementById("out"); let held = null, from = 0;
+    rows.addEventListener("pointerdown", (event) => { held = event.target; from = event.clientY; held.style.zIndex = 9; });
+    addEventListener("pointermove", (event) => { if (held) held.style.transform = "translateY(" + (event.clientY - from) + "px)"; });
+    addEventListener("pointerup", (event) => { if (!held) return; held.style.transform = ""; const under = [...rows.children].find((one) => { const box = one.getBoundingClientRect(); return event.clientY >= box.top && event.clientY < box.bottom; }); under.after(held); held = null; out.textContent = "Order: " + [...rows.children].map((one) => one.textContent).join(", ") + "."; });
+  </script>`),
   // The page of the card goes away as it is drawn.
   "/finger-gone": html("Gone", `<iframe src="/finger-goes" title="Photos" style="${place(0, 0, 400, 400)};border:0"></iframe>`),
   "/finger-goes": html("Goes", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><script>document.getElementById("card").addEventListener("touchmove", () => parent.document.querySelector("iframe").remove());</script>`),
@@ -1673,6 +1714,37 @@ describe("a test on the devices its brief names", () => {
     assert.match(gone.said, /^Dragged [^]*The page went away meanwhile, or could not be told of all of it\./, gone.name);
   });
 
+  for (const device of [wide(), phone()]) test(`a drag ends by the place it was drawn to, whichever event a page takes for its end (${device.kind})`, async () => {
+    const drawn = (startPath: string, y = 230) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(100, y) }), device);
+    const refused = async (startPath: string, y?: number) => {
+      const one = await drawn(startPath, y);
+      assert.equal(one.ordered, false, one.name);
+      assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
+      assert.match(one.said, /^Not dragged [^]*It may still be holding it: if so, reload the page before you press anything else\. This drag was not done: do not repeat it, /, one.name);
+      assert.equal(one.outcome.declined.length, 1, one.name);
+      return one;
+    };
+    const done = async (startPath: string, came: RegExp, y?: number) => {
+      const one = await drawn(startPath, y);
+      assert.match(one.page, came, one.name);
+      assert.match(one.said, /^Dragged from \(100, 130\) to \(100, \d+\)\.(?! \w)/, one.name);
+    };
+    for (const end of DRAG_ENDS) {
+      // On a phone the first two are no place for the finger, which comes first.
+      for (const kind of device.kind === "phone" ? ["shown", "changed"] : ["own", "part", "shown", "changed"]) await refused(`/drawn-${kind}-${end}`);
+      for (const kind of ["plain", "new"]) await done(`/drawn-${kind}-${end}`, /Heard: Held\. Let go on Album\./);
+    }
+    for (const startPath of ["/drawn-unread", "/drawn-short", "/drawn-moved"]) await refused(startPath);
+    assert.match((await refused("/drawn-frame")).said, /it lies in another page than the drag began in/);
+    await done("/drawn-over", /Heard: Held\. Let go on Album/);
+    await done("/drawn-kept", /Heard: Held\. Let go on Album[^]* Over\./);
+    const late = await drawn("/drawn-late");
+    assert.equal(late.ordered, false, late.name);
+    assert.match(late.said, /^Dragged [^]*told only a part of that[^]*do not repeat it/, late.name);
+    await done("/drawn-rows", /Order: Black tea, White tea, Green tea\./, 250);
+    await done("/drawn-rows", /Order: Black tea, Green tea, White tea\./, 190);
+  });
+
   test("a place that says of itself that it deletes, pays or the like is refused before anything is held", async () => {
     for (const [startPath, x, y] of [["/board", 280, 130], ["/sorted", 100, 250], ["/into-frame", 280, 260]] as const) {
       const one = await orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(x, y) }));
@@ -1879,13 +1951,27 @@ describe("a test on the devices its brief names", () => {
       for (const [startPath, all] of [["/board-plain", ["mousedown", "drop"]], ["/board", ["mousedown"]]] as const) {
         await page.goto(`${origin}${startPath}`);
         await listen();
-        assert.equal(await gate.open([{ element: (await page.$("#card"))! }], { drawn: true }), true);
+        assert.equal(await gate.open([{ element: (await page.$("#card"))! }], { to: [280, 260] }), true);
         await page.mouse.move(100, 130);
         await page.mouse.down();
         await page.mouse.move(280, 260, { steps: 5 });
         await page.mouse.up();
         assert.equal((await gate.over())?.kind, startPath === "/board" ? "drop" : undefined);
         assert.deepEqual(await heard(), all, startPath);
+      }
+      // Nor is anything let go of where the gate was opened only once the button was down, or somewhere else than it was told.
+      for (const [late, y] of [[true, 230], [false, 240]] as const) {
+        await page.goto(`${origin}/drawn-plain-pointerup`);
+        await listen();
+        const card = (await page.$("#card"))!;
+        await page.mouse.move(100, 130);
+        if (late) await page.mouse.down();
+        assert.equal(await gate.open([{ element: card }], { to: [100, 230] }), true);
+        if (!late) await page.mouse.down();
+        await page.mouse.move(100, y, { steps: 5 });
+        await page.mouse.up();
+        assert.equal((await gate.over())?.kind, "pointerup");
+        assert.deepEqual(await heard(), late ? [] : ["mousedown"]);
       }
       // A page whose gate was never put there answers nothing.
       const other = await (await browser.newContext()).newPage();
