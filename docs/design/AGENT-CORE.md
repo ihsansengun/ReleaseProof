@@ -262,24 +262,25 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    reading, and nothing of the page runs in between. What still reads as what was let through goes on:
 
    - it is the same control, or one that reads the same, as in a list drawn anew, or the part of the page around it;
-   - it does the same: it sends its form the same way to the same address, or leads to the same page. Sites set an address
-     as something is pressed, to count visits ("/out?url=/teas") or to send what is written to a preview. So the very same
-     link or form may be given another address on its site, where the safeguards' rules on addresses refuse neither the
-     whole of it nor what is new in it, and nothing new in it orders, pays or acts;
+   - it does the same: it sends its form the same way to the same address, or leads to the same page. A link may take a
+     note along as it is pressed ("?from=menu"), as sites do to count visits, if nothing in the note orders, pays or acts;
    - it says nothing a rule of the safeguards speaks of that it did not say before. A button that goes from "Show more" to
-     "Loading" is still pressed. One that comes to say "Place order" is not. What the very same control shows only while the
-     pointer is on it (a hint, the tools of a row, the button of a card) is let be as the pointer arrives, if all it said
-     before is still there word for word and the pointer is not on the new words themselves. A click by reference that is
-     stopped as the pointer arrives has pressed nothing, and is tried once more, on the words the control had.
+     "Loading" is still pressed. One that comes to say "Place order" is not, wherever on it that stands.
 
    Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
-   there now and that it was not pressed. Each of two or three clicks is judged by itself, and so are a drag, a box that is
-   ticked, and the keys that press what has the focus. A page that heard the button go down is told that it came up, also
-   where the rest was stopped: a layer it laid over what is pressed goes away by it. It is not told where the button, or a
-   key, comes up on another control or on something that the rules speak of: nobody checked that one. Where the page heard
-   no click of a press, for it took away what was pressed, the agent is told that as well. The browser follows a link, or
-   sends a form, only once the page has heard of the click. So where it leads is looked at after each thing the page
-   changes meanwhile, and once more as the browser says where it is going.
+   there now and that it was not pressed. The run does not press again by itself. Each of two or three clicks is judged
+   by itself, and so are a drag, a box that is ticked, and the keys that press what has the focus. A page that heard the
+   button go down is told that it came up, also where the rest was stopped: a layer it laid over what is pressed goes
+   away by it. It is not told where the button, or a key, comes up on another control or on something that the rules
+   speak of: nobody checked that one. Where the page heard no click of a press, for it took away what was pressed, the
+   agent is told that as well. The browser follows a link, or sends a form, only once the page has heard of the click.
+   So where it leads is looked at after each thing the page changes meanwhile, and once more as the browser says where
+   it is going.
+
+   This costs a turn on some ordinary pages. A row or a card that shows "Delete" or "Buy now" while the pointer is on it is
+   stopped at the first press, and so is a control that a layer covers for a moment as the pointer comes. The agent then
+   looks again, and a second press is judged on what it says by then. A link that a site gives another address as it is
+   pressed ("/out?url=/teas") is stopped as well. The agent is told the address it had, where it can open that by itself.
 
    A drag is judged where it begins as a press is, and where it is to end by what that place says of itself, not by the area
    around it or by what else lies there. A place that says it deletes, pays or the like is refused before anything is held.
