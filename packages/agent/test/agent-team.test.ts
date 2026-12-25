@@ -14,7 +14,7 @@ import { MEMBERS } from "../src/agent/browser.ts";
 import { AT_ODDS, EVIDENCE_DIR, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { freshOf, lanesOf, mergeOutcomes, turnsOf, type Lane } from "../src/agent/team.ts";
+import { freshOf, lanesOf, mergeOutcomes, type Lane } from "../src/agent/team.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
 import { LiveLog } from "../src/live.ts";
@@ -131,7 +131,7 @@ describe("sharing a test out", () => {
               const cells = lanes.flatMap(({ brief: one }) => one.devices.flatMap((device) => one.checks.flatMap((check) => (check.kind === "report" ? [`${device.id} ${check.id}`] : (one.cookies ?? [undefined]).map((answer) => `${device.id} ${answer?.answer} ${check.id}`)))));
               const wanted = brief.devices.flatMap((device) => brief.checks.flatMap((check) => (check.kind === "report" ? [`${device.id} ${check.id}`] : (cookies ?? [undefined]).map((answer) => `${device.id} ${answer?.answer} ${check.id}`))));
               assert.deepEqual([...cells].sort(), [...wanted].sort(), about);
-              for (const lane of lanes) assert.equal(lane.brief.checks.length > 0 && lane.brief.devices.length > 0 && lane.weight > 0, true, about);
+              for (const lane of lanes) assert.equal(lane.brief.checks.length > 0 && lane.brief.devices.length > 0, true, about);
               seen += 1;
             }
     assert.equal(seen, 3 * 4 * 7 * 2 * 8);
@@ -159,14 +159,6 @@ const DESKTOP_WORDS = "desktop, 1280×800";
 const PHONE_WORDS = "phone, 412×839";
 
 describe("what each part may take", () => {
-  test("turns: a third of a whole test's for each, and the rest by how much work each is", () => {
-    assert.deepEqual(turnsOf([6], 60), [60], "one part has what a test always had");
-    assert.deepEqual(turnsOf([6, 6], 60), [40, 40]);
-    assert.deepEqual(turnsOf([6, 6, 6, 6], 60), [30, 30, 30, 30]);
-    assert.deepEqual(turnsOf([9, 3], 60), [50, 30]);
-    assert.deepEqual(turnsOf([1, 1, 1], 2), [1, 1, 1], "never none");
-  });
-
   test("fresh sessions: what each part's own devices, answers and checks call for first, then some for all, and with the browsers they begin in never more than a test may open", () => {
     const lanes = (brief: Brief, most: number) => lanesOf(brief, most);
     // Nothing calls for more than the browser each begins in: two are left for all of them to look again.
@@ -545,7 +537,7 @@ describe("the report of a test that several browsers shared", () => {
   });
 
   test("of a test with one browser it says nothing of all this", () => {
-    const { report, text } = reported(outcomeOf({ brief: briefOf(2), weight: 1 }));
+    const { report, text } = reported(outcomeOf({ brief: briefOf(2) }));
     for (const key of ["browsers", "untried"]) assert.equal(key in report.agent, false, key);
     assert.match(text, /One browser session, kept open for the whole test\./);
     assert.doesNotMatch(text, /at the same time/);
@@ -934,14 +926,15 @@ describe("a test in several browsers at the same time", () => {
     }
   });
 
-  test("a part has its share of the turns, and what a part that is done did not take", async () => {
-    const two: Partial<BriefDraft> = { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] };
+  test("each part has as many turns as a test with one browser, whatever the others take", async () => {
     const looks = (count: number): Line[] => Array.from({ length: count }, () => () => [use("read_page")]);
-    // Six turns for a whole test: two for each part to itself, and four shared by their work. The desktop takes one of its four.
-    const { outcome, driver } = await ran(two, { [ON_DESKTOP]: [() => [answered("c1"), finish()]], [ON_PHONE]: looks(20) }, { browsers: 2, maxTurns: 6 });
-    assert.deepEqual([driver.of(ON_DESKTOP).length, driver.of(ON_PHONE).length], [1, 6]);
-    assert.match(outcome.stopped!, /^This part of the test reached its limit of 6 turns before its agent finished\. This was the part of the test on phone, 412×839\./);
-    assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell"]);
+    const short = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(9), "for c4, c5, c6": [...looks(6), () => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, maxTurns: 7 });
+    assert.deepEqual([short.driver.of("for c1, c2, c3").length, short.driver.of("for c4, c5, c6").length], [7, 7]);
+    assert.match(short.outcome.stopped!, /^This part of the test reached its limit of 7 turns before its agent finished\. This was the part of the test for c1, c2, c3\. The other part finished\.$/);
+    assert.deepEqual(short.outcome.checks.map((one) => one.status), ["not checked", "not checked", "not checked", "holds", "holds", "holds"]);
+    // With no limit given, what a test always had: a part that needs 44 turns has them.
+    const long = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": [() => [answered("c1"), answered("c2"), answered("c3"), finish()]], "for c4, c5, c6": [...looks(43), () => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, live: false });
+    assert.deepEqual([long.outcome.stopped, long.driver.of("for c4, c5, c6").length], [undefined, 44]);
   });
 
   test("an item that a part leaves to the others although its words name nothing of theirs is not told, and the agent hears so at once", async () => {

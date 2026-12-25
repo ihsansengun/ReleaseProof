@@ -3,7 +3,8 @@
 // test with one browser has.
 //
 // The parts work under the run's one set of limits: one budget, one set of safeguards with one pace toward the website,
-// and one memory of the secrets that any of them reads. What a part may do is what any test may do, no more. A part that
+// and one memory of the secrets that any of them reads. What they share is the money, the tokens and the time. Each part's
+// conversation may be as long as any test's. What a part may do is what any test may do, no more. A part that
 // ends early ends no other. And no answer becomes surer by being put together: a check holds only where every part that
 // was asked it saw it hold, and what one device showed is never said of another.
 import { BudgetExceeded } from "../budget.ts";
@@ -12,12 +13,12 @@ import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
 import { COOKIE_ANSWERS, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
-import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MAX_TURNS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, scrubbed, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
+import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, scrubbed, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { DEVICE_KINDS, deviceWords, type Device, type DeviceKind } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
 
-/** One part of a test: what one browser with its own agent carries out. `weight`: how much work it is, beside the others. */
-export type Lane = { brief: Brief; weight: number };
+/** One part of a test: what one browser with its own agent carries out. */
+export type Lane = { brief: Brief };
 
 /** The most browsers one test may use at the same time. */
 export const MOST_BROWSERS = 8;
@@ -151,15 +152,14 @@ export function lanesOf(brief: Brief, most: number): Lane[] {
     if (checks.length < 2) delete part.cleanEach;
     delete part.checksLeftOut;
     delete part.devicesLeftOut;
-    const looks = checks.filter((check) => check.kind === "report").length;
-    return { brief: part, weight: devices.length * (Math.max(1, new Set(cookies.map((one) => one.answer)).size) * (checks.length - looks) + looks * REPORT_WEIGHT) };
+    return { brief: part };
   };
   const onEach = brief.devices.map((device) => {
     const answers = answersOn(brief, device);
     // With nothing to confirm after each answer, the look for problems is the whole of it, whatever the answers.
     return { device, answers: verify.length === 0 ? [answers.flat()] : answers };
   });
-  const whole: Lane[] = [{ brief, weight: laneOf(brief.devices, brief.cookies ?? [], brief.checks).weight }];
+  const whole: Lane[] = [{ brief }];
   if (most <= 1 || brief.checks.length === 0) return whole;
 
   let lanes: Lane[];
@@ -518,18 +518,6 @@ class PartLog extends LiveLog {
 }
 
 /**
- * How many turns each part may take before any has ended. A part has to do for itself what every test does whatever it
- * checks (open the page, close its notices, look the page over, finish): a third of the turns of a whole test covers
- * that, and the rest is dealt out by how much work each part is. So a test with one part would have the turns it always
- * had, and more parts have more turns together, since they do more of the same twice. What the test may cost and how
- * long it may take do not grow with that: those are the limits that hold.
- */
-export function turnsOf(weights: readonly number[], most: number): number[] {
-  const all = weights.reduce((sum, weight) => sum + weight, 0);
-  return weights.map((weight) => Math.max(1, Math.floor(most / 3 + ((most * 2) / 3) * (weight / all))));
-}
-
-/**
  * How many fresh sessions each part has to itself, and how many are left for any of them to look again: together with the
  * browsers the parts begin in never more than a test may open. What the parts' own devices, answers and checks call for
  * comes first, dealt out in turn where there are not enough.
@@ -560,8 +548,6 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
   const held = new Held((values) => {
     for (const learned of toldOfSecrets) learned(values);
   });
-  const mostTurns = options.maxTurns ?? MAX_TURNS;
-  const turns = turnsOf(lanes.map((lane) => lane.weight), mostTurns);
   const fresh = freshOf(lanes, options.maxFresh);
   const parts = lanes.map(() => ({ ended: false, freshOpened: 0, numbers: [] as number[], outcome: undefined as AgentOutcome | undefined, error: undefined as unknown, failed: false }));
   let findings = 0;
@@ -578,12 +564,6 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
     if ((event.kind !== "stage" && event.kind !== "scenario") || event.state !== "started" || begunInLog[event.kind]) return undefined;
     begunInLog[event.kind] = true;
     return event;
-  };
-  /** What parts that have ended did not take of their turns is shared by those still going: it never takes from anyone, and the turns of all together stay what they were. */
-  const turnsFor = (part: number): number => {
-    const unused = parts.reduce((sum, one, index) => sum + (one.ended ? turns[index]! - (one.outcome?.turns ?? 0) : 0), 0);
-    const going = parts.filter((one) => !one.ended).length;
-    return Math.min(mostTurns, turns[part]! + Math.floor(Math.max(0, unused) / Math.max(1, going)));
   };
   const freshFor = (part: number): number => {
     const taken = parts.reduce((sum, one, index) => sum + Math.max(0, one.freshOpened - fresh.own[index]!), 0);
@@ -611,7 +591,6 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         asksAnother: (text) => asksAnother(text, lane, lanes),
         isItem: (id) => begun.brief.checks.some((check) => check.id === id),
         nextFinding: () => (findings += 1),
-        mostTurns: () => turnsFor(part),
         mostFresh: () => freshFor(part),
         opensFresh: () => void (own.freshOpened += 1),
         stepped: (step) => void numbered(part, step),

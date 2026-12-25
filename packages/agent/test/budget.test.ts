@@ -69,6 +69,28 @@ test("a call that does not fit only because others are open waits for them, in t
   assert.equal(budget.refuses(0.9), undefined);
 });
 
+test("when room is for one call at a time, each conversation has its turn, however quick another is to ask", async () => {
+  const budget = new Budget(ROOMY);
+  const served: string[] = [];
+  /** How many calls of others came before one that waited. */
+  const passed: number[] = [];
+  const converse = async (name: string, calls: number, pause: number): Promise<void> => {
+    for (let call = 0; call < calls; call += 1) {
+      for (let wait = 0; wait < pause; wait += 1) await new Promise((resolve) => setImmediate(resolve));
+      const asked = served.length;
+      const done = await budget.reserve(0.6);
+      passed.push(served.length - asked);
+      served.push(name);
+      await new Promise((resolve) => setImmediate(resolve));
+      budget.record(bill(0.005));
+      done();
+    }
+  };
+  await Promise.all([converse("quick", 20, 0), converse("slow", 6, 7), converse("slower", 4, 15)]);
+  assert.equal(served.length, 30);
+  assert.equal(Math.max(...passed) <= 2, true, `nobody waits for more than one call of each other: ${passed.join(" ")}`);
+});
+
 test("a call that would not fit with nothing else open is refused at once, and one that waited is refused when the others cost too much", async () => {
   const budget = new Budget(ROOMY);
   const first = await budget.reserve(0.6);

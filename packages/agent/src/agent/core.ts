@@ -208,7 +208,6 @@ export type Share = {
   isItem: (id: string) => boolean;
   /** The parts count their findings together, so that no two of them, and no two pictures, have the same number. */
   nextFinding: () => number;
-  mostTurns: () => number;
   /** The most fresh sessions this part may open as things stand, those it has opened included. */
   mostFresh: () => number;
   /** Told when a fresh session is about to be opened. */
@@ -219,7 +218,7 @@ export type Share = {
   began: (outcome: AgentOutcome) => void;
 };
 
-export const MAX_TURNS = 60;
+const MAX_TURNS = 60;
 /**
  * Finish waits for a look over the rest of the site within reach only while this many turns are left, and no more
  * than half of the run's money and time is spent: a look the run's limits would cut short is not asked for.
@@ -902,10 +901,10 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   let warnedFew = false;
   /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), the agent's stopping without a call, a reply cut off, or a model that could not be asked. */
   let stoppedByRun = false;
-  /** The most turns this conversation may take: of a test that several share, its part. */
-  const mostTurns = (): number => share?.mostTurns() ?? options.maxTurns ?? MAX_TURNS;
+  /** The most turns this conversation may take. */
+  const mostTurns = options.maxTurns ?? MAX_TURNS;
   /** Whether there is room left for a look over the rest of the site: turns, and half of the money and of the time. */
-  const roomToLookOver = (): boolean => mostTurns() - outcome.turns >= (share ? Math.min(REACH_TURNS_LEFT, Math.ceil(mostTurns() / 3)) : REACH_TURNS_LEFT) && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
+  const roomToLookOver = (): boolean => mostTurns - outcome.turns >= REACH_TURNS_LEFT && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
   let pictures = 0;
   let toldRefused = 0;
   let toldSiteRefused = 0;
@@ -1384,7 +1383,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
         reachHeld += 1;
         heldSummary = modelsWords(parsed.data.summary.trim());
-        return { parts: [said(reachWords(brief, unseen, mostTurns() - outcome.turns, reachHeld > 1, (words) => browser.takenOut(words)))], error: true, held: "noted" };
+        return { parts: [said(reachWords(brief, unseen, mostTurns - outcome.turns, reachHeld > 1, (words) => browser.takenOut(words)))], error: true, held: "noted" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
@@ -1523,8 +1522,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const sizeOf = (parts: readonly Part[]): number => parts.reduce((sum, part) => sum + (part.type === "text" ? tokensOf(part.text) : pictureTokens(device)), 0);
       let quiet = 0;
       while (!finished && outcome.stopped === undefined) {
-        if (outcome.turns >= mostTurns()) {
-          outcome.stopped = `${share ? "This part of the test" : "The test"} reached its limit of ${mostTurns()} turns before ${share ? "its" : "the"} agent finished.`;
+        if (outcome.turns >= mostTurns) {
+          outcome.stopped = `${share ? "This part of the test" : "The test"} reached its limit of ${mostTurns} turns before ${share ? "its" : "the"} agent finished.`;
           stoppedByRun = true;
           break;
         }
@@ -1652,7 +1651,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         if (saidNoNow) extra.push(said(saidNoNow));
         if (away) extra.push(said(`[${away}]`));
         for (const note of browser.takeNotes()) extra.push(said(`[${note}]`));
-        const turnsLeft = mostTurns() - outcome.turns;
+        const turnsLeft = mostTurns - outcome.turns;
         if (heldSummary !== undefined && !finished && !warnedFew && turnsLeft <= FEW_TURNS_LEFT) {
           warnedFew = true;
           extra.push(said(`[${turnsLeft} ${turnsLeft === 1 ? "turn is" : "turns are"} left in this test. Call finish soon, with your summary brought up to date: the test ends at its limit whether or not you have.]`));
