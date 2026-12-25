@@ -141,7 +141,7 @@ Rules:
 // same instructions ask for the opposite somewhere ("then open the pricing page", "then submit it").
 
 /** Who an instruction is addressed to, where it names anyone. */
-const TESTER = String.raw`(?:you|we|the (?:test|tester|agent|run|robot|bot|crawler)|tests?|testers?)`;
+export const TESTER = String.raw`(?:you|we|the (?:test|tester|agent|run|robot|bot|crawler)|tests?|testers?)`;
 /** Words an instruction may begin with before it says anything. */
 const LEAD = String.raw`^(?:(?:and|but|also|so|please|kindly|important|note|n\.b\.) )*`;
 /**

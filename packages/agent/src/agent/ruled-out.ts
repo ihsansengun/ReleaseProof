@@ -3,88 +3,256 @@
 // rule of its own. A functional test may send, so here code reads the instruction and holds it.
 //
 // As with the other limits code reads (`brief.ts`), it can only tighten a test, a plain instruction arms it, and where the
-// same instructions ask for the thing somewhere, code arms nothing: what the agent is told then decides.
-import { clausesOf, END, NARROWS, RULES_OUT, STARTS } from "./brief.ts";
+// same instructions ask for the thing somewhere, code arms nothing: what the agent is told then decides. Looking at a
+// thing is not asking for it to be done ("confirm the order summary shows the mug").
+import { clausesOf, END, NARROWS, RULES_OUT, STARTS, TESTER } from "./brief.ts";
 
-export const RULED_OUT = ["basket", "account", "purchase", "message", "newsletter"] as const;
+export const RULED_OUT = ["basket", "account", "sign-in", "checkout", "purchase", "message", "newsletter"] as const;
 export type RuledOut = (typeof RULED_OUT)[number];
+type Patterns = Readonly<Record<RuledOut, readonly string[]>>;
+const compiled = (patterns: Patterns): Record<RuledOut, RegExp[]> => Object.fromEntries(RULED_OUT.map((one) => [one, patterns[one].map((pattern) => new RegExp(`^${pattern}`))])) as Record<RuledOut, RegExp[]>;
 
 /** Up to a few words between a verb and what it is done to ("add any of the books to the"). */
 const SOME = String.raw`(?:[a-z0-9'-]+ ){0,5}`;
 /** After "sign up", a list of addresses and not an account. */
 const NO_LIST = String.raw`(?! (?:for|to) (?:[a-z'-]+ ){0,3}(?:newsletters?|mailing|updates|offers|e-?mails?)\b)`;
-/** What follows narrows it to some of them: "a real purchase", "with a real card". */
-const NOT_REAL = String.raw`(?! (?:[a-z'-]+ )?(?:real|live|actual|second|other|more)\b)`;
+/** What is ruled out is some of them only: "a real purchase", "a second account", "sold out books". */
+const NOT_REAL = String.raw`(?! (?:[a-z'-]+ )?(?:real|live|actual|second|other|more|another|further|additional|extra|sold[- ]out|out[- ]of[- ]stock)\b)`;
+/** What follows leaves the rest of them allowed: "anything else", "a purchase above 100", "log in as an administrator", "to real people". */
+const PARTLY = String.raw`${NARROWS}(?! (?:(?:[a-z'-]+ ){0,4}(?:else|more than)|other|over|above|below|under|outside|than|worth|costing|as (?!(?:this|it|we|they|there|that)\b)[a-z]+|for more|for real|(?:to|for|of|from|by|using) (?:(?:any|the|your|our|my) )?(?:real|live|actual|other|others|existing|personal|private|admin\w*|staff|back ?office|customers?|strangers?|people|\/[a-z]*)|on (?:the|your|our|this) (?!(?:(?:live|real|production|test|staging) )?(?:site|website|web|shop|store|page|app|system|platform)\b)[a-z]+)(?=$|\W))`;
+/** A form by what it is for: "use the contact form", "fill in the registration form". */
+const form = (kind: string): string => String.raw`(?:us|touch|fill|complet|submit|send)(?:e|ing|ting)?(?: in| out| off)? ${SOME}(?:${kind}) forms?\b${PARTLY}`;
+/** To go on to somewhere, as a verb or as its "-ing" form. */
+const GO = String.raw`(?:proceed|go|continu|mov|advanc)(?:e|ing)?(?: on| any)?`;
+const TO_WRITE = "messages?|enquir(?:y|ies)|inquir(?:y|ies)|e-?mails?";
 
-/** What each is called in an instruction, as a verb or as its "-ing" form, at the beginning of what is ruled out or asked for. */
-const ASKED: Readonly<Record<RuledOut, readonly string[]>> = {
-  basket: [String.raw`(?:add|put|plac|drop)(?:e|t?ing|ping)?${NOT_REAL} ${SOME}(?:to|in|into|inside) ${SOME}(?:basket|cart|bag|trolley)\b${NARROWS}`, String.raw`(?:fill|us)(?:e|ing)? (?:the |a |any |your )?(?:shopping )?(?:basket|cart|trolley)\b${NARROWS}`],
-  account: [
-    String.raw`(?:creat|mak|open|regist|set)(?:e|ing|er|ering|ting)?(?: up)?${NOT_REAL} ${SOME}accounts?\b${NARROWS}`,
-    String.raw`(?:register|registering|(?:sign|log)(?:ing|ging)?[- ]?(?:up|in|on))\b${NO_LIST}${NARROWS}`,
-  ],
+/** What each is called where it is ruled out, as a verb or as its "-ing" form, at the beginning of what follows "do not". */
+const BANNED = compiled({
+  basket: [String.raw`(?:add|put|plac|drop)(?:e|t?ing|ping)?${NOT_REAL} ${SOME}(?:to|in|into|inside) ${SOME}(?:basket|cart|bag|trolley)\b${PARTLY}`, String.raw`(?:fill|us|chang|touch|alter)(?:e|ing)? (?:the |a |any |your )?(?:shopping )?(?:basket|cart|trolley)\b${PARTLY}`],
+  account: [String.raw`(?:creat|mak|open|regist|set)(?:e|ing|er|ering|ting)?(?: up)?${NOT_REAL} ${SOME}accounts?\b${PARTLY}`, String.raw`(?:register|registering|sign(?:ing)?[- ]?up)\b${NO_LIST}${PARTLY}`, form("registration|sign-?up|account")],
+  "sign-in": [String.raw`(?:(?:sign|log)(?:ging|ing)?[- ]?(?:in|on)|login)\b${PARTLY}`, form("log-?in|sign-?in")],
+  checkout: [String.raw`check(?:ing)?[- ]?out(?:${END}| at all\b)`, String.raw`(?:go|proceed|continu|mov|navigat|start|open|begin|enter|visit|us)(?:e|ing|ning)?(?: on)?(?: to| into| through| with)? (?:the |any |your )?check-?out\b${PARTLY}`, String.raw`${GO} (?:past|beyond|further than) (?:the |your )?(?:basket|cart)\b${PARTLY}`],
   purchase: [
-    String.raw`(?:plac|submit|complet|finish|confirm|mak|send)(?:e|ing|ting)?${NOT_REAL} ${SOME}(?:orders?|purchases?|payments?|bookings?|checkout)\b${NARROWS}`,
-    String.raw`(?:buy|order|pay|purchas|book)(?:e|ing)?(?:${END}| (?:anything|something|any|a|an|the|it|them|for)\b${NOT_REAL}${NARROWS})`,
-    String.raw`check(?:ing)?[- ]?out(?:${END}| at all\b)`,
+    String.raw`(?:plac|submit|complet|finish|finali[sz]|confirm|mak|send|execut|process|go(?:ing)? (?:through|ahead) with)(?:e|ing|ting)?${NOT_REAL} ${SOME}(?:orders?|purchases?|payments?|bookings?|reservations?|check-?out)\b${PARTLY}`,
+    String.raw`(?:buy|purchas)(?:e|ing)?\b${NOT_REAL}(?: ${SOME}[a-z0-9'-]+(?<! (?:else|other)))??${PARTLY}(?=$| )`,
+    String.raw`(?:order|pay|book)(?:ing)?(?:${END}| (?:anything|something|any|a|an|the|it|them|for|items?|products?|goods)\b${NOT_REAL}${PARTLY})`,
+    String.raw`${GO} (?:to|past|beyond|further than) ${SOME}(?:payment|pay|review|summary|last|final)(?: (?:page|step|stage|screen))?\b${PARTLY}`,
+    String.raw`${GO} (?:past|beyond) (?:the )?check-?out\b${PARTLY}`,
+    form("payment|order|booking"),
   ],
   message: [
-    String.raw`send(?:ing)?${NOT_REAL} ${SOME}(?:messages?|enquir(?:y|ies)|inquir(?:y|ies)|e-?mails?)\b${NARROWS}`,
-    String.raw`(?:contact|messag|e-?mail)(?:e|ing)? (?:anyone|anybody|us|them|support|sales|the ${SOME}(?:team|support|company|shop|owner|staff))\b${NARROWS}`,
-    String.raw`(?:post|leav|writ|publish)(?:e|ing)? ${SOME}(?:reviews?|comments?|feedback)\b${NARROWS}`,
+    String.raw`(?:send|submit)(?:ing|ting)?${NOT_REAL} ${SOME}(?:${TO_WRITE})\b${PARTLY}`,
+    String.raw`send(?:ing)?(?: off)? (?:anything|it|them)\b${PARTLY}`,
+    String.raw`(?:contact|messag|e-?mail|writ)(?:e|ing)?(?: to)? (?:anyone|anybody|us|them|support|sales|people|the ${SOME}(?:team|support|company|shop|owner|staff))\b${PARTLY}`,
+    String.raw`(?:post|leav|writ|publish)(?:e|ing)? ${SOME}(?:reviews?|comments?|feedback)\b${PARTLY}`,
+    form("contact|enquiry|inquiry|feedback|support|message|comment|review"),
   ],
-  newsletter: [String.raw`subscrib(?:e|ing)\b${NARROWS}`, String.raw`(?:sign(?:ing)?[- ]?up|register(?:ing)?|join(?:ing)?) ${SOME}(?:newsletters?|mailing list|updates|offers)\b${NARROWS}`],
-};
-/** The same, said without "do not": "no purchases", "no new accounts". */
-const SAID_NO: Readonly<Record<RuledOut, RegExp>> = {
-  basket: /^(?:no|nothing) (?:adding |added |put )?(?:to|in|into) (?:the |any |your )?(?:basket|cart|bag)\b/,
-  account: /^no (?:new |test )?(?:accounts?|sign-?ups?|registrations?|log-?ins?|sign-?ins?)\b/,
-  purchase: /^no (?:new |test )?(?:orders?|purchases?|payments?|bookings?|buying|ordering|checkouts?)\b/,
-  message: /^no (?:messages?|enquir(?:y|ies)|inquir(?:y|ies)|e-?mails?|reviews?|comments?)\b/,
-  newsletter: /^no (?:newsletters?|subscriptions?|subscribing)\b/,
-};
-const patterns = Object.fromEntries(RULED_OUT.map((one) => [one, ASKED[one].map((pattern) => new RegExp(`^${pattern}`))])) as Record<RuledOut, RegExp[]>;
-const WITHOUT = /\b(?:without(?: ever| actually)?|(?:stop|stops|stopping) (?:just )?(?:before|short of)) (.+)$/;
+  newsletter: [String.raw`subscrib(?:e|ing)\b${NOT_REAL}${PARTLY}`, String.raw`(?:sign(?:ing)?[- ]?up|register(?:ing)?|join(?:ing)?) ${SOME}(?:newsletters?|mailing list|updates|offers)\b${PARTLY}`, form("newsletter|subscription")],
+});
 
-/** What some instructions rule out, read by code. `more`: limits already read out of the same instructions, each in its own words. */
+/** What each is called as a thing, where it is left out or skipped: "everything except the payment", "skip the registration". */
+const THINGS = compiled({
+  basket: [String.raw`(?:the |any )?(?:shopping )?(?:basket|cart)${END}`],
+  account: [String.raw`(?:the |any )?(?:registrations?|(?:account )?sign-?ups?|account creation)(?: form| step| page)?${END}`],
+  "sign-in": [String.raw`(?:the |any )?(?:log-?ins?|sign-?ins?)(?: form| step| page)?${END}`],
+  checkout: [String.raw`(?:the |any )?check-?out(?: page| step| process)?${END}`],
+  purchase: [String.raw`(?:the |any )?(?:final |actual |last )?(?:payments?|orders?|purchases?|bookings?)(?: itself| step| page| form)?${END}`],
+  message: [String.raw`(?:the |any )?(?:(?:contact|enquiry|feedback) form|messages?|reviews?|comments?)${END}`],
+  newsletter: [String.raw`(?:the |any )?(?:newsletters?|mailing list)(?: sign-?up| form| subscription)?${END}`],
+});
+
+/** Not where it is said of what comes of something: "no account should be created", "no orders are shown". */
+const SAID = String.raw`(?! (?:should|must|may|shall|can|will|is|are|was|were|gets?)\b)${PARTLY}`;
+/** The same, said without "do not": "no purchases", "no new accounts". */
+const SAID_NO = compiled({
+  basket: [String.raw`(?:no|nothing) (?:adding |added |put )?(?:to|in|into) (?:the |any |your )?(?:basket|cart|bag)\b${SAID}`],
+  account: [String.raw`no (?:new |test )?(?:accounts?|sign-?ups?|registrations?|signing up|registering)\b${SAID}`],
+  "sign-in": [String.raw`no (?:log-?ins?|sign-?ins?|logging in|signing in)\b${SAID}`],
+  checkout: [String.raw`no (?:check-?outs?|checking out)\b${SAID}`],
+  purchase: [String.raw`no (?:new |test )?(?:orders?|purchases?|payments?|bookings?|buying|ordering|paying)\b${SAID}`],
+  message: [String.raw`no (?:${TO_WRITE}|reviews?|comments?)\b${SAID}`],
+  newsletter: [String.raw`no (?:newsletters?|subscriptions?|subscribing)\b${SAID}`],
+});
+
+/** What is named after a thing where a sentence speaks of what the page shows of it, and asks for nothing to be done: "order summary", "sign up is in the header". */
+const SHOWN = String.raw`(?=$| )(?! (?:(?!(?:on|at|in|from|with|via|through|by|using|for|to|and)\b)[a-z'-]+ ){0,3}?(?:buttons?|links?|labels?|icons?|pages?|summary|totals?|details|numbers?|history|status|confirmations?|headings?|fields?|forms?|menus?|sections?|steps?|process|is|are|was|should|must|shows?|appears?|opens?|works?|leads?|loads?|reads?|says?|stays?|has|have|can)\b)`;
+/** How many of something, or which: what is asked for to be bought, and no list to be put in order. */
+const WHICH = String.raw`(?:an?|the|one|two|three|four|five|six|some|any|several|both|each|every|it|them|this|that|these|those|another|my|your|\d+)`;
+/** Words between a verb and what it is done to that name no part of it ("the first step of"). */
+const WHOLE = String.raw`(?:(?!(?:steps?|pages?|forms?|parts?|sure|certain|buttons?|links?|sections?|fields?|stages?|changes|of)\b)[a-z0-9'-]+ ){0,5}`;
+/** What each is called where it is asked for, plainly enough that code does not hold it. */
+const ASKED = compiled({
+  basket: [String.raw`(?:add|put|place|drop) (?!(?:to|in|into) )${WHOLE}(?:to|in|into|inside) ${WHOLE}(?:basket|cart|bag|trolley)\b${SHOWN}`, String.raw`fill (?:the |a |your )?(?:shopping )?(?:basket|cart|trolley)\b${SHOWN}`],
+  account: [String.raw`(?:create|make|register|set up) ${WHOLE}accounts?\b${SHOWN}`, String.raw`open (?:an?|one|two|three|\d+) ${WHOLE}accounts?\b${SHOWN}`, String.raw`(?:register|sign[- ]?up)\b${NO_LIST}${SHOWN}`],
+  "sign-in": [String.raw`(?:(?:sign|log)[- ]?(?:in|on)|login)\b${SHOWN}`],
+  checkout: [String.raw`(?:go|proceed|continue|navigate|move|walk|test|check|try|start|complete|do|open|visit|use)(?: on)?(?: to| through| into)? ${WHOLE}check-?out\b`, String.raw`check[- ]?out (?:with|as|using)\b`],
+  purchase: [
+    String.raw`(?!(?:place|submit|complete|send) order$)(?:place|submit|complete|finish|finali[sz]e|make|send) ${WHOLE}(?:orders?|purchases?|payments?|bookings?|reservations?|check-?out)\b(?! (?:up to|until|without)\b)${SHOWN}`,
+    String.raw`(?:buy|purchase) (?!now$)[a-z0-9'-]+${SHOWN}`,
+    String.raw`(?:order|book) ${WHICH}\b(?!.* (?:by|alphabetically|ascending|descending)\b)${SHOWN}`,
+    String.raw`pay (?:with|by|for|using|via|it|the)\b${SHOWN}`,
+  ],
+  message: [
+    String.raw`(?:send|submit|write|post|leave|publish) ${WHOLE}(?:${TO_WRITE}|reviews?|comments?|feedback|(?:contact|enquiry|inquiry|feedback|support) form)\b${SHOWN}`,
+    String.raw`(?:contact|message|e-?mail) (?:us|support|sales|the ${WHOLE}(?:team|support|company|shop|owner|staff))\b(?!$)${SHOWN}`,
+  ],
+  newsletter: [String.raw`subscribe (?:to|with|using|for)\b${SHOWN}`, String.raw`(?:sign[- ]?up|register|join) ${WHOLE}(?:newsletters?|mailing list|updates|offers)\b${SHOWN}`],
+});
+/** To buy something is asked for, and the last step of it may still be ruled out: "buy a mug, but do not pay". */
+const BUYS = /^(?:buy|purchase|order|book) /;
+const LAST_STEP_OF_IT = /^(?:pay(?:ing)?\b|(?:plac|submit|complet|finish|finali[sz]|confirm|mak)(?:e|ing|ting)? )/;
+/** No more than the name of what is done, as a button has it: no request where the same is ruled out. */
+const BARE = /^(?:(?:sign|log)[- ]?(?:up|in|on)|login|register)$/;
+
+const WITHOUT = /\b(?:without(?: ever| actually)?|(?:stop|stops|stopping) (?:just )?(?:before|short of)) (.+)$/;
+/** What is left out of the rest: "everything except placing the order", "skip the payment". */
+const LEFT_OUT = /\b(?:except(?: for)?|apart from|aside from|other than|excluding|with the exception of|save for) (.+)$|^(?:skip|leave out|omit) (.+)$/;
+/** Where to stop: at a page or a step past which only the order is left. */
+const REACHED = String.raw`\b(?:(?:stop|end|halt)(?:ping|ing)?(?: the test)? (?:at|on|once you reach|when you reach|as soon as you reach|after reaching)|(?:as far as|no further than|up to))`;
+const STOPS: readonly (readonly [RegExp, RuledOut])[] = [
+  [new RegExp(String.raw`${REACHED} (?:the )?(?:(?:order|very|checkout|basket) )?(?:payment|pay|review|summary|final|last|checkout|confirmation|order)(?: (?:page|step|stage|screen|form))?${END}`), "purchase"],
+  [new RegExp(String.raw`${REACHED} (?:the )?(?:shopping )?(?:basket|cart)(?: page)?${END}`), "checkout"],
+];
+/** "Leave the basket empty". */
+const LEFT_ALONE = /^(?:leave|keep) (?:the |your |our )?(?:shopping )?(?:basket|cart|trolley) (?:empty|alone|as it is|unchanged|untouched)\b/;
+/** A control pressed by its name: "press Place order", "click on the Buy now button". */
+const PRESSES = /^(?:press|click|tap|hit|us|select|choos)(?:e|ing|ping|ting)?(?: on)? (?:the |any |an? )?(.+?)( links?| menu)?(?: buttons?| controls?)?$/;
+/** Said of nothing, or of none of them: "add nothing to the basket", "place no order", "sign in to none". */
+const OF_NOTHING = /^((?:[a-z-]+)(?: (?:up|in|on|out|off))?(?: (?:to|for))?) (?:absolutely )?(nothing|nobody|no one|none|no)(?= |$)/;
+/** Said of the thing and not of who does it: "no items should be added to the basket", "orders must not be placed". Only as a sentence of its own: after a step it says what is to come of it. */
+const DONE_TO_NONE = /^(?:no|nothing)\b(?: [a-z'-]+){0,3}? (?:(?:should|must|may|shall|can|(?:is|are) to)(?: ever)? be )?([a-z]+)( up)?((?: (?:to|in|into) .+)?)$/;
+const NOT_DONE_TO = /^(?!(?:the|this|that|it) )(?:an? |any )?([a-z-]+(?: [a-z-]+){0,2}) (?:must|should|may|shall)(?: not|n't| never) be ([a-z]+)((?: (?:to|in|into) .+)?)$/;
+const DONE: Readonly<Record<string, string>> = {
+  added: "add", put: "put", placed: "place", created: "create", made: "make", opened: "open", registered: "register", submitted: "submit", completed: "complete", bought: "buy", ordered: "order", purchased: "purchase", booked: "book",
+  paid: "pay for", sent: "send", posted: "post", left: "leave", written: "write", contacted: "contact", finalised: "finalise", finalized: "finalize", confirmed: "confirm",
+};
+/** Who is told, and that it comes next, before what is to be done: "then", "you should", "try to". */
+const LEADS = new RegExp(String.raw`^(?:(?:then|now|next|first|also|again|afterwards|let's|please|${TESTER} (?:should|must|can|may|will|need to|needs to|has to|have to|is to|are to)|(?:try|attempt|want|remember|continue|go on) to) )+`);
+
+/** What a person writes in more than one way, as `clausesOf` takes it: the name of a control to press without its quotation marks, "everything but" as "except", and the commas of a list of what is ruled out as "or". */
+const plain = (text: string): string =>
+  text
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/(\b(?:press|click|tap|hit|use|select|choose)(?:ing)?(?: on)?(?: the| any)? )["'\u201c\u201e\u00ab]([^"'\u201c\u201d\u00bb\n]{1,60})["'\u201d\u00bb]/gi, (_, before: string, name: string) => `${before}${name.replace(/[^\p{L}\p{N} -]+/gu, " ")}`)
+    .replace(/\b(everything|anything|all of it|every step|each step|the rest) but\b(?! (?:do|don't)\b)/gi, "$1 except")
+    .replace(/\b(?:do not|don't|dont|never|avoid|must not|should not|neither)\b[^.!?;:\n]*?(?:,? (?:or|nor)) /gi, (list) => (/\b(?:but|then|just|instead|only|however)\b/i.test(list) ? list : list.replace(/,(?: (?:or|nor))? /gi, " or ")));
+
+/** What a part of an instruction rules out by what it is done to: nothing, or none of them. `opens`: a sentence begins with it. */
+function ofNothing(part: string, opens: boolean): string | undefined {
+  const direct = OF_NOTHING.exec(part);
+  if (direct) return `${direct[1]!} ${direct[2] === "no" ? "any" : direct[2] === "nobody" || direct[2] === "no one" ? "anyone" : "anything"}${part.slice(direct[0].length)}`;
+  const none = opens ? DONE_TO_NONE.exec(part) : null;
+  if (none && DONE[none[1]!]) return `${DONE[none[1]!]!}${none[2] ?? ""} ${/^no ([a-z' -]+?)(?: (?:should|must|may|shall|can|is|are|[a-z]+$)| [a-z]+ (?:to|in|into)\b)/.exec(part)?.[1] ?? "anything"}${none[3] ?? ""}`;
+  const thing = opens ? NOT_DONE_TO.exec(part) : null;
+  return thing && DONE[thing[2]!] ? `${DONE[thing[2]!]!} ${thing[1]!}${thing[3] ?? ""}` : undefined;
+}
+
+/**
+ * What some instructions rule out, read by code. `more`: limits a model read out of the same instructions, each in its own
+ * words: they may add to it, and what a model reads as asked for takes nothing from it.
+ */
 export function ruledOutIn(instructions: string, more: readonly string[] = []): RuledOut[] {
+  const said = readOf(instructions);
+  const out = new Set([...said.out, ...more.flatMap((limit) => [...readOf(limit).out])]);
+  // Who is not to sign in is to make no account either, unless the instructions speak of signing up.
+  if (out.has("sign-in") && !said.speaksOfSigningUp) out.add("account");
+  if (out.has("checkout")) out.add("purchase");
+  return RULED_OUT.filter((one) => out.has(one) && !said.asked.has(one));
+}
+
+/** Who tells it: "we do not want you to place an order". */
+const NOT_WANTED = /^(?:neither|not(?: to)?|(?:we|i) (?:do not|don't|never) want (?:(?:you|it|this|the (?:test|agent|tester)) )?to) /;
+
+function readOf(text: string): { out: Set<RuledOut>; asked: Set<RuledOut>; speaksOfSigningUp: boolean } {
   const out = new Set<RuledOut>();
   const asked = new Set<RuledOut>();
-  const named = (words: string): RuledOut[] => RULED_OUT.filter((one) => patterns[one].some((pattern) => pattern.test(words)));
-  for (const { words } of clausesOf([instructions, ...more].join("\n"))) {
-    /** What "do not" began holds for what is joined to it: over "or" always, over "and" once it has named one of these. */
-    let over = false;
+  const bare: string[] = [];
+  const banned: string[] = [];
+  let speaksOfSigningUp = false;
+  let buys = false;
+  /** Whether what is ruled out is only the last step of buying: to pay, or to place the order. */
+  let atLast = false;
+  const matching = (patterns: Record<RuledOut, RegExp[]>, words: string): RuledOut[] => RULED_OUT.filter((one) => patterns[one].some((pattern) => pattern.test(words)));
+  /** What pressing a control of that name does. Not where only pressing it again, or before something else, is meant. */
+  const pressing = (words: string): RuledOut[] => {
+    const name = PRESSES.exec(words)?.[1];
+    if (name === undefined || /\b(?:twice|again|more than|until|before|yet|unless|without|if|when)\b/.test(words)) return [];
+    return RULED_OUT.filter((one) => ON_A_SITE[one].control.test(name) || (one === "purchase" && /^order$/.test(name)));
+  };
+  const bans = (words: string): RuledOut[] => {
+    banned.push(words);
+    atLast ||= LAST_STEP_OF_IT.test(words) || matching(THINGS, words).includes("purchase");
+    return [...matching(BANNED, words), ...pressing(words)];
+  };
+  /** Whether the sentence began by ruling something out: what stands in it after a comma is then no request. */
+  let ruling = false;
+  let before = "";
+  for (const { words, opens } of clausesOf(plain(text))) {
+    if (opens) ruling = false;
+    /** What "do not" began holds for what is joined to it: over "or" always, over "and" once it has named one of these. "Without" holds over "or" alone. */
+    let over: "or" | "and" | undefined;
     let found = false;
     const parts = words.split(/ (and|or|nor) /);
     for (let index = 0; index < parts.length; index += 2) {
-      const part = parts[index]!.replace(STARTS, "");
-      const own = RULES_OUT.exec(part);
-      const rest: string | undefined = own ? part.slice(own[0].length).trim() : over && (parts[index - 1] !== "and" || found) ? part.replace(/^to /, "") : undefined;
-      if (own) over = true;
+      const part = parts[index]!.replace(STARTS, "").replace(LEADS, "");
+      const joined = parts[index - 1];
+      const own = NOT_WANTED.exec(part) ?? RULES_OUT.exec(part);
+      const goesOn = over !== undefined && (joined !== "and" || (over === "and" && found));
+      const rest: string | undefined = own ? part.slice(own[0].length).trim() : goesOn ? part.replace(/^to /, "") : undefined;
       const without = WITHOUT.exec(part)?.[1];
-      const ruled: RuledOut[] = [...(rest === undefined ? [] : named(rest)), ...(without === undefined ? [] : named(without)), ...RULED_OUT.filter((one) => SAID_NO[one].test(part))];
+      const leftOut = own || goesOn ? undefined : LEFT_OUT.exec(part)?.slice(1).find((one) => one !== undefined);
+      if (own) over = "and";
+      else if (without !== undefined || leftOut !== undefined) over ??= "or";
+      ruling ||= own !== null;
+      // "Order and pay for nothing": what is joined to something done to nothing is done to nothing as well.
+      const none = own ? undefined : (ofNothing(part, opens && index === 0) ?? (/^[a-z-]+$/.test(part) && parts[index + 1] === "and" && ofNothing(parts[index + 2] ?? "", false) !== undefined ? part : undefined));
+      const stops = own || goesOn ? [] : STOPS.filter(([where]) => where.test(part)).map(([, what]) => what);
+      atLast ||= stops.length > 0;
+      const ruled: RuledOut[] = [
+        ...[rest, without, leftOut, none].flatMap((ofIt) => (ofIt === undefined ? [] : bans(ofIt))),
+        // As a thing: what is left out, and what "do not proceed to" speaks of.
+        ...[without, leftOut, goesOn && over === "or" ? rest : undefined, own && /(?:proceed|go on) to $/.test(own[0]) ? rest : undefined].flatMap((ofIt) => (ofIt === undefined ? [] : matching(THINGS, ofIt))),
+        ...matching(SAID_NO, index > 0 && /^no /.test(parts[0]!) ? `no ${part}` : part),
+        ...stops,
+        ...(/^stop(?: there| here)?$/.test(part) && /\b(?:check-?out|payment)\b/.test(before) ? (["purchase"] as const) : []),
+        ...(LEFT_ALONE.test(part) ? (["basket"] as const) : []),
+      ];
       ruled.forEach((one) => out.add(one));
       found ||= ruled.length > 0;
-      if (rest === undefined && !over) named(part).forEach((one) => asked.add(one));
+      before = part;
+      if (rest !== undefined || none !== undefined) continue;
+      speaksOfSigningUp ||= ruled.length === 0 && /\b(?:registrations?|register(?:ing)?|sign(?:ing)?[- ]?ups?|creat(?:e|ing) (?:an? |your )?(?:new )?account)\b/.test(part);
+      if (ruling) continue;
+      if (BARE.test(part)) bare.push(part);
+      else {
+        const wanted = [...matching(ASKED, leftOut === undefined ? part : part.replace(LEFT_OUT, "")), ...(/^(?:press|click|tap|hit)\b/.test(part) && !PRESSES.exec(part)?.[2] ? pressing(part) : [])];
+        if (BUYS.test(part) && wanted.includes("purchase")) buys = true;
+        wanted.filter((one) => one !== "purchase" || !BUYS.test(part)).forEach((one) => asked.add(one));
+      }
     }
   }
-  return RULED_OUT.filter((one) => out.has(one) && !asked.has(one));
+  for (const one of bare) if (!banned.some((words) => words.startsWith(one))) matching(ASKED, one).forEach((kind) => asked.add(kind));
+  // Something is to be bought: with that, only its last step can still be ruled out.
+  if (buys && !atLast) asked.add("purchase");
+  return { out, asked, speaksOfSigningUp };
 }
 
 /** What each is on a website: the words of a control that does it, and those of an address or an operation it is sent to. */
 const ON_A_SITE: Readonly<Record<RuledOut, { control: RegExp; sent: RegExp; words: string }>> = {
-  basket: { control: /\b(?:add|put)\b.{0,80}\b(?:to|in|into)\b.{0,30}\b(?:basket|cart|bag|trolley)\b|^\W*(?:quick )?add\W*$/i, sent: /\b(?:basket|cart|carts|trolley|bag|line items?)\b/i, words: "add nothing to the basket" },
-  account: { control: /\b(?:sign|log)[- ]?(?:up|in|on)\b|\bregister\b|\bcreate (?:an? |my |your )?(?:new )?account\b/i, sent: /\b(?:sign ?up|sign ?in|log ?in|regist\w+|accounts?|users?|members?|sessions?)\b/i, words: "make no account and sign in to none" },
-  purchase: { control: /\b(?:place|submit|complete|confirm|send|finish)\b.{0,30}\b(?:order|purchase|payment|booking)\b|\b(?:buy|pay|purchase|order now|book now|reserve)\b|\bcheck ?out\b/i, sent: /\b(?:orders?|checkouts?|purchases?|payments?|pay|buy|bookings?|reservations?)\b/i, words: "order and pay for nothing" },
-  message: { control: /\b(?:send|submit|post|publish)\b.{0,40}\b(?:message|enquiry|inquiry|e-?mail|review|comment|feedback|request)\b|\bcontact\b|^\W*send\W*$/i, sent: /\b(?:contact|messages?|enquir\w+|inquir\w+|feedback|reviews?|comments?|tickets?)\b/i, words: "write to nobody" },
+  basket: { control: /\b(?:add|put)\b.{0,80}\b(?:to|in|into)\b.{0,30}\b(?:basket|cart|bag|trolley)\b|^\W*(?:quick )?add\W*$/i, sent: /^(?!.*\bcheck ?out\b).*\b(?:basket|cart|carts|trolley|bag|line items?)\b/i, words: "add nothing to the basket" },
+  account: { control: /\bsign[- ]?up\b|\bregister\b|\b(?:create|open) (?:an? |my |your )?(?:new )?account\b/i, sent: /\b(?:sign ?up|regist\w+|(?:create|new|add) (?:accounts?|users?|members?))\b|\b(?:accounts?|users?|members?)(?: (?:create\w*|new|add))?$/i, words: "make no account" },
+  "sign-in": { control: /\b(?:sign|log)[- ]?(?:in|on)\b|^\W*login\W*$/i, sent: /\b(?:sign ?in|log ?in|log ?on)\b|(?<!\b(?:check ?out|payment) )\bsessions?$/i, words: "sign in to no account" },
+  checkout: { control: /\bcheck[- ]?out\b/i, sent: /\bcheck ?outs?\b/i, words: "not go to the checkout" },
+  purchase: { control: /\b(?:place|submit|complete|confirm|send|finish|finali[sz]e)\b.{0,30}\b(?:order|purchase|payment|booking|reservation)\b|\b(?:buy|purchase|order now|book now|reserve)\b|\bpay\b(?! (?:on|upon|at) )/i, sent: /\b(?:orders?|purchases?|payments?|pay|buy|bookings?|reservations?)\b/i, words: "order and pay for nothing" },
+  message: { control: /\b(?:send|submit|post|publish)\b.{0,40}\b(?:message|enquiry|inquiry|e-?mail|review|comment|feedback|request)\b|\bcontact\b|^\W*send\W*$/i, sent: /^(?!.*\b(?:check ?out|order)\b).*\b(?:contact|messages?|enquir\w+|inquir\w+|feedback|reviews?|comments?|tickets?)\b/i, words: "write to nobody" },
   newsletter: { control: /\bsubscribe\b|\bnewsletter\b|\bmailing list\b/i, sent: /\b(?:subscri\w+|newsletters?|mailing)\b/i, words: "subscribe to nothing" },
 };
 
 /** Which of what the instructions rule out a control does, by any of the ways it says what it is. */
 export const doneBy = (says: readonly string[], out: readonly RuledOut[]): RuledOut | undefined => out.find((one) => says.some((words) => ON_A_SITE[one].control.test(words)));
 
-/** An address, or the name of an operation, as words: "/addToBasket" as "/add To Basket". */
-const spaced = (text: string): string => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-./[\]=?&+:]+/g, " ");
+/** An address, or the name of an operation, as words: "/addToBasket" as "add To Basket". */
+const spaced = (text: string): string => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-./[\]=?&+:]+/g, " ").trim();
 /** What an answer to a page's own script is asked for by, beside its address: a named operation, or a field that says what to do. */
 const OPERATION = /(?:"(?:operationName|_?action|intent|op|method)"\s*:\s*"([^"]{1,80})"|\b(?:mutation)\s+([A-Za-z_]\w{0,80})|(?:^|&)(?:_?action|intent|op|do)=([^&]{1,80}))/g;
 
@@ -94,18 +262,17 @@ const OPERATION = /(?:"(?:operationName|_?action|intent|op|method)"\s*:\s*"([^"]
  */
 export function sentFor(method: string, address: string, body: string, out: readonly RuledOut[]): RuledOut | undefined {
   if (out.length === 0) return undefined;
-  let where: string;
+  let where: string[];
   try {
     const url = new URL(address);
-    where = decodeURIComponent(`${url.pathname}${url.search}`);
+    where = [url.pathname, url.search].map((part) => spaced(decodeURIComponent(part)));
   } catch {
-    where = address;
+    where = [spaced(address)];
   }
   const reads = ["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
-  if (reads && !/\b(?:add|buy|order now|place|book now|subscribe|submit|confirm|send)\b/i.test(spaced(where))) return undefined;
-  const asked = reads ? "" : [...body.matchAll(OPERATION)].map((found) => found.slice(1).find((one) => one !== undefined)).join(" ");
-  const says = `${spaced(where)} ${spaced(asked)}`;
-  return out.find((one) => ON_A_SITE[one].sent.test(says));
+  if (reads && !/\b(?:add|buy|order now|place|book now|subscribe|submit|confirm|send)\b/i.test(where.join(" "))) return undefined;
+  const asked = reads ? [] : [...body.matchAll(OPERATION)].map((found) => spaced(found.slice(1).find((one) => one !== undefined)!));
+  return out.find((one) => [...where, ...asked].some((says) => ON_A_SITE[one].sent.test(says)));
 }
 
 /** Whether opening an address does something, by its own words ("/?add-to-basket=12"): what it did is then in no record of what was sent. */

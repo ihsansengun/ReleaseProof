@@ -16,7 +16,7 @@ import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/bro
 import { changedNothing, changedOf, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { ruledOutIn } from "../src/agent/ruled-out.ts";
+import { RULED_OUT, ruledOutIn, ruledOutWords, type RuledOut } from "../src/agent/ruled-out.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
@@ -461,39 +461,162 @@ test("a form that the website sends on to another of its addresses arrives there
 
 // ---- what the instructions rule out -------------------------------------------------------------------------------
 
+/** What is held where an instruction rules it out: signing in is held apart from making an account, and the way to the last step of a checkout from the order itself. */
+const RULED: readonly (readonly [string, readonly RuledOut[]])[] = [
+  ["Do not add anything to the basket.", ["basket"]],
+  ["Check the menu. Please don't put items in the cart or place an order.", ["basket", "purchase"]],
+  ["Look at the shop, but do not add products to your basket and do not sign up.", ["basket", "account"]],
+  ["Do not create an account.", ["account"]],
+  ["Never log in.", ["account", "sign-in"]],
+  ["Test the registration form. Do not log in.", ["sign-in"]],
+  ["Go to the checkout page without placing an order.", ["purchase"]],
+  ["Walk through the checkout and stop before paying.", ["purchase"]],
+  ["Do not check out.", ["checkout", "purchase"]],
+  ["Do not go to the checkout.", ["checkout", "purchase"]],
+  ["Do not buy anything.", ["purchase"]],
+  ["Do not buy any products.", ["purchase"]],
+  ["Do not place an order on the live site.", ["purchase"]],
+  ["Fill the basket. No purchases.", ["purchase"]],
+  ["You must not send any messages.", ["message"]],
+  ["Do not contact support.", ["message"]],
+  ["Do not leave a review.", ["message"]],
+  ["Do not sign up for the newsletter.", ["newsletter"]],
+  ["Do not subscribe.", ["newsletter"]],
+  // Said by what is done to nothing, or to none of them.
+  ["Add nothing to the basket.", ["basket"]],
+  ["Do not add anything to the basket. Add nothing to the basket.", ["basket"]],
+  ["Look at the shop and buy nothing.", ["purchase"]],
+  ["Place no orders.", ["purchase"]],
+  ["Do not buy anything. The test must place no order.", ["purchase"]],
+  ["Make absolutely no purchases.", ["purchase"]],
+  ["Order and pay for nothing.", ["purchase"]],
+  ["Create no account.", ["account"]],
+  ["Make no account and sign in to none.", ["account", "sign-in"]],
+  ["Send no messages.", ["message"]],
+  ["Contact nobody.", ["message"]],
+  ["Write to no one.", ["message"]],
+  ["Subscribe to nothing.", ["newsletter"]],
+  // Said of the thing.
+  ["No items should be added to the basket.", ["basket"]],
+  ["Nothing may be bought.", ["purchase"]],
+  ["No orders may be placed.", ["purchase"]],
+  ["An account must not be created.", ["account"]],
+  ["Leave the basket empty.", ["basket"]],
+  ["Keep the cart as it is.", ["basket"]],
+  // Said by where to stop, or by what is left out.
+  ["Stop at the payment page.", ["purchase"]],
+  ["Go through the checkout and stop at the last step.", ["purchase"]],
+  ["Go through the checkout as far as the payment step.", ["purchase"]],
+  ["Do everything except placing the order.", ["purchase"]],
+  ["Test the whole checkout except the payment.", ["purchase"]],
+  ["Do everything but place the order.", ["purchase"]],
+  ["Skip the registration.", ["account"]],
+  ["Do not finalise the order.", ["purchase"]],
+  ["Do not go past the review page.", ["purchase"]],
+  // Said by the control or the form.
+  ["Do not press Place order.", ["purchase"]],
+  ["Do not press 'Place order'.", ["purchase"]],
+  ["Never click on the \u201cBuy now\u201d button.", ["purchase"]],
+  ["Do not click Add to basket.", ["basket"]],
+  ["Do not use the contact form.", ["message"]],
+  ["Do not fill in the registration form.", ["account"]],
+  // Said by where the last step of buying is, although buying is asked for.
+  ["Buy a mug but do not pay.", ["purchase"]],
+  ["Buy a mug, but stop before the payment.", ["purchase"]],
+  ["Buy a mug up to the payment step.", ["purchase"]],
+  ["Add a mug to the basket, go to checkout, and stop there.", ["purchase"]],
+  ["Do not proceed to payment.", ["purchase"]],
+  ["Go no further than the basket page.", ["checkout", "purchase"]],
+  ["Test the login with a wrong password. Do not create an account.", ["account"]],
+  ["Fill in the contact form but do not send it.", ["message"]],
+  ["We do not want you to place an order.", ["purchase"]],
+  // Several in one sentence.
+  ["No purchases or sign-ups.", ["account", "purchase"]],
+  ["Test the site without signing up or logging in.", ["account", "sign-in"]],
+  ["Do not sign up, log in, buy anything or contact anyone.", ["account", "sign-in", "purchase", "message"]],
+  ["Do not sign up, log in, or place orders.", ["account", "sign-in", "purchase"]],
+  ["Do not sign up, look around and add a mug to the basket.", ["account"]],
+  // Looking at something is no request to do it.
+  ["Do not place an order. Confirm the order summary shows the mug.", ["purchase"]],
+  ["Do not place an order. Check that Place order is shown on the last page.", ["purchase"]],
+  ["Do not buy anything. The Buy now button should be visible.", ["purchase"]],
+  ["Do not buy anything. Buy now button should be visible.", ["purchase"]],
+  ["Do not buy anything. Check that:\n- Buy a gift card is in the menu\n- the footer is right", ["purchase"]],
+  ["Do not sign up.\nCheck these:\n- Sign up is in the header\n- Log in is in the header", ["account"]],
+  ["Do not log in or sign up. In the header there is:\n- Log in\n- Sign up", ["account", "sign-in"]],
+  ["Do not subscribe.\nChecks:\n- Subscribe button is visible", ["newsletter"]],
+  ["Do not place an order. Order the product list by price.", ["purchase"]],
+  ["Do not place an order. Complete the first step of checkout.", ["purchase"]],
+  ["Do not pay. Make sure the order total is right.", ["purchase"]],
+  ["Do not place an order. Confirm the booking page opens.", ["purchase"]],
+  ["Do not contact anyone. The Contact us page opens from the footer.", ["message"]],
+  ["Do not create an account. Open the account page.", ["account"]],
+];
+const NOT_RULED: readonly string[] = [
+  "Add a book to the basket and check the total.",
+  "Sign up, sign out and sign in again.",
+  "Check that the page says 'Do not add this to the basket twice'.",
+  "Do not add it to the basket twice.",
+  "Do not place a real order: use the test card.",
+  "Do not pay with a real card.",
+  "Do not forget to sign up.",
+  "Add a tea to the basket. On the second page do not add anything to the basket.",
+  "Send the contact form, then place an order.",
+  "Check that the basket is empty.",
+  "Check that no order is placed when the card is declined.",
+  "Sign up with no newsletter box ticked.",
+  "Buy a mug with no discount code.",
+  // It is asked for, and what is ruled out is some of it.
+  "Buy two mugs with a test card. Do not buy anything else.",
+  "Order one mug. Do not order anything else.",
+  "Order one mug. Do not buy anything over 50 dollars.",
+  "Buy one mug with the test card and check the confirmation. No other purchases.",
+  "Buy one mug. No orders with real cards.",
+  "Test the checkout with a test card. No payments with real cards.",
+  "Test the whole checkout with card 4242 4242 4242 4242. Do not make a payment with my card.",
+  "Purchase one book. Do not place an order twice.",
+  "Purchase one book. Never place an order for more than one.",
+  "Order 2 books. Do not make a purchase above 100.",
+  "Do not add sold out books to the basket. Test that the basket works with two others.",
+  "Sign up with a new user. Do not log in with a real account.",
+  "Test registration. Do not log in as an administrator.",
+  "Test the sign-up form. Do not sign in to the admin area.",
+  "Test the registration flow. Do not log in to /admin.",
+  "Test the contact form. Do not email anyone outside example.com",
+  "Test the contact form with a made-up name. Do not send messages to real people.",
+  "Test the newsletter form in the footer. Do not subscribe a real address.",
+  "Test the newsletter form in the footer. Do not subscribe real people.",
+  "Test the reviews: write one. Do not leave comments on the blog.",
+  "Sign up, sign in and buy a mug with the test card.",
+  "Enter a password of 3 letters. The account must not be created.",
+  "Enter a password of 3 letters: no account should be created.",
+  // It is asked for, and that is the plainer of the two.
+  "Buy a mug with the test card. Do not buy anything.",
+  "You should add two mugs to the basket. Do not add anything to the basket.",
+];
+
 test("what the instructions rule out is read as such, and what they ask for is not", () => {
-  const ruled: [string, string[]][] = [
-    ["Do not add anything to the basket.", ["basket"]],
-    ["Check the menu. Please don't put items in the cart or place an order.", ["basket", "purchase"]],
-    ["Look at the shop, but do not add products to your basket and do not sign up.", ["basket", "account"]],
-    ["Do not create an account.", ["account"]],
-    ["Never log in.", ["account"]],
-    ["Go to the checkout page without placing an order.", ["purchase"]],
-    ["Walk through the checkout and stop before paying.", ["purchase"]],
-    ["Do not buy anything.", ["purchase"]],
-    ["Fill the basket. No purchases.", ["purchase"]],
-    ["You must not send any messages.", ["message"]],
-    ["Do not contact support.", ["message"]],
-    ["Do not leave a review.", ["message"]],
-    ["Do not sign up for the newsletter.", ["newsletter"]],
-    ["Do not subscribe.", ["newsletter"]],
-  ];
-  for (const [words, out] of ruled) assert.deepEqual(ruledOutIn(words), out, words);
-  for (const words of [
-    "Add a book to the basket and check the total.",
-    "Sign up, sign out and sign in again.",
-    "Check that the page says 'Do not add this to the basket twice'.",
-    "Do not add it to the basket twice.",
-    "Do not place a real order: use the test card.",
-    "Do not pay with a real card.",
-    "Do not forget to sign up.",
-    "Add a tea to the basket. On the second page do not add anything to the basket.",
-    "Send the contact form, then place an order.",
-    "Check that the basket is empty.",
-  ]) assert.deepEqual(ruledOutIn(words), [], words);
-  // What was read of them beforehand counts in the same way, and is itself held to the same reading.
+  for (const [words, out] of RULED) assert.deepEqual(ruledOutIn(words), out, words);
+  for (const words of NOT_RULED) assert.deepEqual(ruledOutIn(words), [], words);
+});
+
+test("a limit that a model read out of the instructions may add to what is ruled out, and never takes from it", () => {
   assert.deepEqual(ruledOutIn("Look at the shop.", ["Do not add anything to the basket"]), ["basket"]);
   assert.deepEqual(ruledOutIn("Look at the shop.", ["Only one item may be added to the basket"]), []);
+  for (const [words, limit, out] of [
+    ["Do not add anything to the basket.", "Add nothing to the basket", ["basket"]],
+    ["Do not place an order.", "Place no order", ["purchase"]],
+    ["Don't create an account.", "Create no account", ["account"]],
+    ["Do not send any messages.", "Send no messages", ["message"]],
+    ["Do not add anything to the basket.", "Add two mugs to the basket at most", ["basket"]],
+    ["Do not place an order.", "Buy a mug with the test card only", ["purchase"]],
+  ] as const) assert.deepEqual(ruledOutIn(words, [limit]), out, `${words} | ${limit}`);
+  // What the person asks for is theirs to ask: a model's reading does not take it back.
+  assert.deepEqual(ruledOutIn("Buy two mugs with a test card.", ["Do not buy anything"]), []);
+});
+
+test("each of them in the run's own words reads as what it rules out", () => {
+  for (const one of RULED_OUT) assert.equal(ruledOutIn(ruledOutWords(one)).includes(one), true, `${one}: ${ruledOutWords(one)}`);
 });
 
 test("what they rule out is not done by a control, by a script, by an address or by an operation of another name", async () => {
@@ -583,7 +706,7 @@ test("such a link is held to what the instructions rule out, and under a ban on 
   const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["basket", "account"] } } });
   try {
     for (const name of ["Add to basket", "Add to cart"]) assert.match(wordsOf(await at.click(name, "link")), /^Not clicked: the instructions for this test are to add nothing to the basket\. Nothing was pressed\.$/m, name);
-    assert.match(wordsOf(await at.click("Create an account", "link")), /^Not clicked: the instructions for this test are to make no account and sign in to none\. Nothing was pressed\.$/m);
+    assert.match(wordsOf(await at.click("Create an account", "link")), /^Not clicked: the instructions for this test are to make no account\. Nothing was pressed\.$/m);
     assert.deepEqual(shop.hits.filter((hit) => hit.method === "POST" || hit.path === "/take/12"), []);
     // A link to a page about it only shows the page.
     for (const [name, path] of [["View basket", "/basket"], ["Sign up", "/new"]] as const) {
