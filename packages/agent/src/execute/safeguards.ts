@@ -1034,7 +1034,7 @@ export const READ_CONTROL = `
       const apart = (text) => text.replace(/([a-z])([A-Z])/g, "$1 $2");
       const calls = (node) => [
         attr(node, "class"),
-        ...["id", "name", "icon", "data-icon", "data-lucide", "data-feather", "data-testid", "data-test", "data-action"].map((name) => apart(attr(node, name))),
+        ...["id", "name", "icon", ...node.getAttributeNames().filter((name) => name.startsWith("data-"))].map((name) => attr(node, name)).filter((text) => text.length <= 80).map(apart),
         ...["src", "href", "xlink:href"].filter(() => node.matches("img, input, use, image")).map((name) => attr(node, name)).filter((address) => !/^data:/i.test(address)).map((address) => apart(address.split(/[/#]/).pop())),
       ];
       if (/[\\u{1F5D1}\\u{1F6AE}]/u.test(shown) || [...path, ...inner].flatMap(calls).some((text) => /(^|[^a-z])(trash|delete|garbage|dustbin|wastebasket)(?![a-z])/i.test(text))) plain.push("Delete");
