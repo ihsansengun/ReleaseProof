@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
-import type { Brief, BriefDraft, CookieAnswer } from "../src/agent/brief.ts";
+import { askedAfter, BriefDraft, readBrief, type Brief, type CookieAnswer } from "../src/agent/brief.ts";
 import { MEMBERS } from "../src/agent/browser.ts";
 import { AT_ODDS, EVIDENCE_DIR, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
@@ -26,7 +26,7 @@ const wide = { kind: "desktop" as const, width: null, height: null, model: null 
 const tablet = { kind: "desktop" as const, width: 800, height: 1000, model: null };
 const phone = { kind: "phone" as const, width: null, height: null, model: null };
 const small = { kind: "phone" as const, width: 360, height: 700, model: null };
-const said = (answer: CookieAnswer["answer"], words = ""): CookieAnswer => ({ answer, words });
+const said = (answer: CookieAnswer["answer"], words = ""): Omit<CookieAnswer, "devices"> => ({ answer, words });
 /** A brief with so many checks to confirm, and so many problems to look for after them. */
 const briefOf = (verify: number, report = 0, more: Partial<Brief> & { on?: Parameters<typeof devicesOf>[0] } = {}): Brief => {
   const { on = [], ...rest } = more;
@@ -45,6 +45,114 @@ const briefOf = (verify: number, report = 0, more: Partial<Brief> & { on?: Param
 /** The parts of a test in a line each: "d1 accept c1 c2". */
 const shown = (lanes: readonly Lane[]): string[] =>
   lanes.map(({ brief }) => [brief.devices.map((one) => one.id).join("+"), ...(brief.cookies ? [[...new Set(brief.cookies.map((one) => one.answer))].join("+")] : []), brief.checks.map((one) => one.id).join(" "), ...(brief.cleanEach ? ["clean"] : [])].join(" | "));
+
+/** What the reader answers of one test, with where each thing is asked for: positions in its own lists, counted from 1. All of it is empty where a test here does not say. */
+type Reading = Partial<Omit<BriefDraft, "checks" | "cookies">> & { checks?: { text: string; kind: "verify" | "report"; devices?: number[]; cookies?: number[] }[]; cookies?: { answer: CookieAnswer["answer"]; words: string; devices?: number[] }[] };
+const draftOf = ({ checks = [{ text: "The menu opens.", kind: "verify" }], cookies = [], ...more }: Reading = {}) => ({
+  ...{ summary: "Look at the menu", stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...more },
+  checks: checks.map((one) => ({ devices: [], cookies: [], ...one })),
+  cookies: cookies.map((one) => ({ devices: [], ...one })),
+});
+/** Has instructions read by a reader that answers so. Gives back the brief, and what the reader was asked. */
+const readAs = async (reading: Reading, several?: boolean): Promise<{ brief: Brief; asked: TaskJob<unknown> }> => {
+  const jobs: TaskJob<unknown>[] = [];
+  const driver = { task: async (job: TaskJob<unknown>) => (jobs.push(job), job.schema.parse(draftOf(reading))) } as unknown as Driver;
+  const brief = await readBrief(driver, "Look at the menu.", "/", ...(several === undefined ? [] : [several]));
+  return { brief, asked: jobs[0]! };
+};
+
+describe("where each thing is asked for", () => {
+  const checks = (...asked: { devices?: number[]; cookies?: number[] }[]) => asked.map((one, index) => ({ text: `Item ${index + 1}.`, kind: "verify" as const, ...one }));
+  const both = [said("accept"), said("reject")];
+  const only = (brief: Brief) => brief.checks.map((check) => check.askedOnly);
+
+  test("it is asked of the reader only where a test may have several browsers: with one, the request is what it always was", async () => {
+    const reading = { devices: [wide, phone], cookies: [{ ...both[0]!, devices: [1] }, both[1]!], checks: checks({ devices: [2], cookies: [1] }) };
+    const [none, one, several] = [await readAs(reading), await readAs(reading, false), await readAs(reading, true)];
+    for (const { asked, brief } of [none, one]) {
+      assert.equal(asked.schema, BriefDraft);
+      assert.doesNotMatch(asked.instructions, /position|askedOnly|checks\[\]|counted from/);
+      assert.deepEqual([only(brief), brief.cookies], [[undefined], both]);
+      assert.deepEqual([Object.keys(brief.checks[0]!), Object.keys(brief.cookies![0]!)], [["id", "text", "kind"], ["answer", "words"]]);
+    }
+    // What is added is added in one piece, and nothing else is another word.
+    const [before, after] = [none.asked.instructions, several.asked.instructions];
+    let same = 0;
+    while (before[same] === after[same]) same += 1;
+    const added = after.slice(same, same + after.length - before.length);
+    assert.equal(after.slice(0, same) + after.slice(same + added.length), before);
+    for (const words of ["checks[].devices", "checks[].cookies", "cookies[].devices", "counted from 1", "on mobile too", "regardless of whether cookies are accepted"]) assert.equal(added.includes(words), true, words);
+    assert.deepEqual([several.asked.input, several.asked.name], [none.asked.input, none.asked.name]);
+    // The lists that are pointed into are written before what points into them.
+    const keys = Object.keys((several.asked.schema as typeof BriefDraft).shape);
+    assert.deepEqual([...keys].sort(), Object.keys(BriefDraft.shape).sort());
+    assert.equal(keys.indexOf("devices") < keys.indexOf("cookies") && keys.indexOf("cookies") < keys.indexOf("checks"), true, keys.join(" "));
+  });
+
+  test("a check is asked for on the devices and after the answers it names, and an empty list, or one that names them all, is no narrowing", async () => {
+    const { brief } = await readAs({ devices: [wide, phone], cookies: both, checks: checks({}, { devices: [2] }, { cookies: [2] }, { devices: [1], cookies: [1] }, { devices: [2, 1], cookies: [1, 2] }, { devices: [2, 2] }) }, true);
+    assert.deepEqual(only(brief), [undefined, { devices: ["d2"] }, { cookies: ["reject"] }, { devices: ["d1"], cookies: ["accept"] }, undefined, { devices: ["d2"] }]);
+    assert.equal("askedOnly" in brief.checks[0]!, false);
+    assert.equal(brief.placesDropped, undefined);
+    const cases = brief.checks.map((check) => brief.devices.map(({ id }) => askedAfter(check, brief.cookies, id).join("+")).join(" | "));
+    assert.deepEqual(cases, ["accept+reject | accept+reject", " | accept+reject", "reject | reject", "accept | ", "accept+reject | accept+reject", " | accept+reject"]);
+  });
+
+  test("an answer to a cookie notice is asked for on the devices it names, and a device may be left with none", async () => {
+    const { brief } = await readAs({ devices: [wide, phone, tablet], cookies: [{ ...said("accept"), devices: [1] }, { ...said("accept"), devices: [2] }, { ...said("reject"), devices: [1, 2, 3] }], checks: checks({}, { cookies: [1] }) }, true);
+    assert.deepEqual(brief.cookies, [{ ...said("accept"), devices: ["d1"] }, { ...said("accept"), devices: ["d2"] }, said("reject")]);
+    // The answer is what a check is asked for after: accepting is, on each device where that is asked for.
+    assert.deepEqual(only(brief), [undefined, { cookies: ["accept"] }]);
+    assert.deepEqual(brief.checks.map((check) => brief.devices.map(({ id }) => askedAfter(check, brief.cookies, id))), [[["accept", "reject"], ["accept", "reject"], ["reject"]], [["accept"], ["accept"], []]]);
+    const alone = (await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [1] }], checks: checks({}, { cookies: [1] }) }, true)).brief;
+    assert.deepEqual([only(alone), alone.placesDropped], [[undefined, { cookies: ["accept"] }], undefined]);
+    assert.deepEqual(alone.checks.map((check) => alone.devices.map(({ id }) => askedAfter(check, alone.cookies, id))), [[["accept"], [undefined]], [["accept"], []]]);
+  });
+
+  test("devices that come to one window are one, and those after them keep their own", async () => {
+    const pixel = { ...phone, model: "Pixel 7" };
+    const { brief } = await readAs({ devices: [phone, wide, pixel, { ...wide, width: 5_000 }, { ...wide, width: 1920 }, small], checks: checks({ devices: [1] }, { devices: [3] }, { devices: [2] }, { devices: [4] }, { devices: [5] }, { devices: [6] }, { devices: [4, 6] }) }, true);
+    assert.deepEqual(brief.devices.map((one) => [one.id, one.kind, one.width]), [["d1", "phone", 412], ["d2", "desktop", 1280], ["d3", "desktop", 1920], ["d4", "phone", 360]]);
+    assert.deepEqual(only(brief).map((one) => one?.devices?.join(" ")), ["d1", "d1", "d2", "d3", "d3", "d4", "d3 d4"]);
+  });
+
+  test("a reading that does not fit the test narrows nothing: the check is asked for everywhere, and it is said", async () => {
+    const five = [wide, tablet, phone, small, { ...wide, width: 1000 }];
+    const seven = [...both, ...both, ...both, said("manage")];
+    const broken: [string, Reading][] = [
+      ["a device that is not in the list", { devices: [wide, phone], cookies: both, checks: checks({ devices: [3], cookies: [1] }) }],
+      ["one of two that is not", { devices: [wide, phone], cookies: both, checks: checks({ devices: [2, 7] }) }],
+      ["an answer that is not in the list", { devices: [wide, phone], cookies: both, checks: checks({ devices: [2], cookies: [3] }) }],
+      ["a place below the list", { devices: [wide, phone], cookies: both, checks: checks({ devices: [-1] }) }],
+      ["half a place", { devices: [wide, phone], cookies: both, checks: checks({ devices: [1.5] }) }],
+      ["a device where none is named", { cookies: both, checks: checks({ devices: [1] }) }],
+      ["an answer where none is named", { devices: [wide, phone], checks: checks({ cookies: [1] }) }],
+      ["a device past the most a test takes", { devices: five, checks: checks({ devices: [5] }) }],
+      ["one of two past the most", { devices: five, checks: checks({ devices: [1, 5] }) }],
+      ["an answer past the most a test takes", { devices: [wide, phone], cookies: seven, checks: checks({ cookies: [7] }) }],
+      ["no case left", { devices: [wide, phone], cookies: [{ ...said("accept"), devices: [1] }, { ...said("reject"), devices: [2] }], checks: checks({ devices: [2], cookies: [1] }) }],
+    ];
+    for (const [name, reading] of broken) {
+      const { brief } = await readAs({ ...reading, checks: [...reading.checks!, ...checks({})] }, true);
+      assert.deepEqual([only(brief), brief.placesDropped], [[undefined, undefined], { checks: ["c1"] }], name);
+    }
+    // Of an answer to a cookie notice the same, and a check that is asked for after it stays asked for after it.
+    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [3] }, { ...said("reject"), devices: [2] }], checks: checks({ cookies: [1] }) }, true);
+    assert.deepEqual([brief.cookies, only(brief), brief.placesDropped], [[said("accept"), { ...said("reject"), devices: ["d2"] }], [{ cookies: ["accept"] }], { cookies: ["accept"] }]);
+  });
+
+  test("a reader that counted from 0 is not believed in any of its places", async () => {
+    // Its 1 is the second of a list. Taken as the first, the check would be asked for on the wrong device, and nothing would show it.
+    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [1] }, said("reject")], checks: checks({ devices: [1] }, { devices: [0] }, {}) }, true);
+    assert.deepEqual([only(brief), brief.cookies, brief.placesDropped], [[undefined, undefined, undefined], both, { checks: ["c1", "c2"], cookies: ["accept"] }]);
+    assert.deepEqual((await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [0] }, said("reject")], checks: checks({ devices: [1] }) }, true)).brief.placesDropped, { checks: ["c1"], cookies: ["accept"] });
+  });
+
+  test("a check without words is left out, and the others keep where they are asked for", async () => {
+    const { brief } = await readAs({ devices: [wide, phone], checks: [{ text: "  ", kind: "verify", devices: [9] }, ...checks({ devices: [2] }), ...checks(...Array.from({ length: 35 }, () => ({ devices: [1] })))] }, true);
+    assert.deepEqual([brief.checks.length, brief.checksLeftOut, brief.checks[0]!.askedOnly, brief.checks[29]!.askedOnly, brief.placesDropped], [30, 6, { devices: ["d2"] }, { devices: ["d1"] }, undefined]);
+  });
+});
 
 describe("sharing a test out", () => {
   const both = [said("accept"), said("reject")];
@@ -726,7 +834,7 @@ class Team implements Driver {
   readonly live = true;
   readonly turns: { part: string; at: number; turn: Turn }[] = [];
   briefs = 0;
-  constructor(private readonly brief: BriefDraft, private readonly scripts: Record<string, Line[]>) {}
+  constructor(private readonly brief: ReturnType<typeof draftOf>, private readonly scripts: Record<string, Line[]>) {}
   async task<T>(job: TaskJob<T>): Promise<T> {
     this.briefs += 1;
     return job.schema.parse(this.brief);
@@ -749,7 +857,6 @@ class Team implements Driver {
   async close(): Promise<void> {}
 }
 
-const draftOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({ summary: "Look at the menu", checks: [{ text: "The menu opens.", kind: "verify" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...overrides });
 const checksOf = (count: number) => Array.from({ length: count }, (_, index) => ({ text: `Item ${index + 1}.`, kind: "verify" as const }));
 const place = (left: number, top: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
 const html = (title: string, body: string) => `<!doctype html><html><head><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}</style></head><body>${body}</body></html>`;
