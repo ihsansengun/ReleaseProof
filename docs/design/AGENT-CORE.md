@@ -852,19 +852,26 @@ session, except the last three:
 *Where each thing is asked for.* Instructions ask for some things on one device alone, or after one answer to a cookie
 notice alone, and it is often a heading or a column of a table that says so. Only the instructions as a whole tell that, so
 it is read with them, before any browser opens. Where a test may have several browsers the reader says three things more:
-of each check, on which devices and after which answers it is asked for, and of each answer, on which devices. It gives
-positions in its own lists, counted from 1, and an empty list is everywhere. It is told to narrow only what is asked for
+of each check, on which devices and after which answers it is asked for, and of each answer, on which devices. It names
+each place by its position in its own list, counted from 1, and by what stands there (the kind of device, or of answer),
+and an empty list is everywhere. It is told to narrow only what is asked for
 in one place alone, and to leave the list empty in any doubt: what is narrowed by mistake is never tested where it was
 asked for, and what is asked for everywhere by mistake only takes longer. With one browser it is asked none of this, and
 the request is what it was, to the character.
 
-Code holds that reading to the test. A position that is not in the list, a device or an answer that the limits of a test
-left out, places that leave a check with nowhere to be looked at: then the check is asked for everywhere, and the result
-says so. A position of 0 shows a reader that counted from 0, so none of its positions is taken. Code cannot see a
-narrowing that fits the test and is wrong all the same. So it is said of each check that was narrowed, whatever came of
+Code holds that reading to the test. A position that is not in the list, or where something else stands than the reader
+says, a device or an answer that the limits of a test left out, places that leave a check with nowhere to be looked at:
+then the check is asked for everywhere, and the result says so. A position of 0 shows a reader that counted from 0, so
+none of its positions is taken. Code cannot see a narrowing that fits the test and is wrong all the same. So it is said of each check that was narrowed, whatever came of
 it: in its row, in one sentence with the others in the result ("Read from the instructions as asked for on a phone alone:
-c2, c5."), and in `run.json` (`askedOnly` on the check, `devices` on an answer to a cookie notice). How well a model reads
+c2, c5."), and in `run.json` (`askedOnly` on the check, `devices` on an answer to a cookie notice). Where a check is
+asked for after an answer that is itself asked for on some devices alone, the devices named are those left once both are
+put together, and what fell away is said. How well a model reads
 such wordings can be tried with `test/wordings/places.ts`, which asks a real one and is no part of the tests.
+
+An answer to such a check has to rest on something seen where the check is asked for. One that names nothing seen there is
+left as "could not tell" by code, whether it was that the check holds or that it does not, and the agent is told at once
+where to look. A problem it recorded on another device stays recorded.
 
 *How a test is shared out.* What needs a browser of its own anyway comes first: each device, and on each device each
 answer to a cookie notice, wherever anything is asked for there. A browser is given a check only for the cases it is asked
@@ -874,7 +881,9 @@ and where there are fewer, one browser takes several devices or answers in turn,
 told in which of them each check is asked for. Where a clean browser for each check is asked for, one check is enough for
 a browser. A look for any problem is never cut up, for no part of it is the whole: it goes to one browser on each device,
 after the first cookie answer it is asked for after, and its note says after which it was done and after which it was not.
-Each agent is given the instructions whole, with every limit in them, its own part, and what the others cover.
+Each agent is given the instructions whole, with every limit in them, its own part, and what the others cover. A device
+that nothing is asked for on is opened by none, also where one browser carries out the whole test, and the report says of
+it that no check was read as asked for there.
 
 *Cookie answers.* The result says which answers are not known to have been tried. That goes by the parts, their devices
 and their answers, not by how many browsers there were. An answer that nothing is asked for after is no part's, and is
