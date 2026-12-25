@@ -431,12 +431,24 @@ const PAGES: Record<string, string> = {
     one.addEventListener("${when}", () => one.insertAdjacentHTML("beforeend", '<span style="${place(0, 64, 300, 20)}">Place order</span>'), { once: true });
     one.addEventListener("click", () => { document.getElementById("out").textContent = "Pressed."; });
   </script>`)])),
-  // Boards and lists whose cards are drawn from one place to another, as the browser itself does it ("/board") and by script ("/sorted"). What a card
-  // says is a card's own matter: "Pay invoice 12" and "Cancel old contract" lie in the column and in the list.
-  "/board": html("Board", `<div style="${place(20, 100, 160, 200)};background:#ddd"><div id="card" draggable="true" style="height:60px;background:#eef">Write the notes</div></div><div id="done" style="${place(200, 100, 160, 200)};background:#ddd"><div style="height:60px;background:#eef">Pay invoice 12</div></div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+  // Boards and lists whose cards are drawn from one place to another, as the browser itself does it ("/board") and by script ("/sorted"). In the column and in the
+  // list lie cards that say "Pay invoice 12" and "Cancel old contract"; on the first board there is none like that.
+  ...Object.fromEntries([["/board-plain", "Call the vet"], ["/board", "Pay invoice 12"]].map(([page, other]) => [page!, html("Board", `<div style="${place(20, 100, 160, 200)};background:#ddd"><div id="card" draggable="true" style="height:60px;background:#eef">Write the notes</div></div><div id="done" style="${place(200, 100, 160, 200)};background:#ddd"><div style="height:60px;background:#eef">${other}</div></div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
     const out = document.getElementById("out"), done = document.getElementById("done");
     document.getElementById("card").addEventListener("dragstart", () => { out.textContent += " Held."; }); document.addEventListener("dragend", () => { out.textContent += " Let go."; });
     done.addEventListener("dragover", (event) => event.preventDefault()); done.addEventListener("drop", (event) => { event.preventDefault(); done.append(document.getElementById("card")); out.textContent += " Moved."; });
+  </script>`)])),
+  // A bin that shows only while a card is held, its words in a part of it beside a picture: the browser itself draws the card, or a script does.
+  ...Object.fromEntries(Object.entries({
+    "/bin": `card.draggable = true; card.addEventListener("dragstart", (event) => { event.dataTransfer.setData("text/plain", "1"); out.textContent += " Held."; setTimeout(() => { bin.style.display = "block"; }); }); bin.addEventListener("dragover", (event) => event.preventDefault()); bin.addEventListener("drop", gone);`,
+    "/bin-script": `card.addEventListener("pointerdown", () => { out.textContent += " Held."; bin.style.display = "block"; }); addEventListener("pointerup", gone);`,
+  }).map(([page, how]) => [page, html("Bin", `<div id="card" style="${place(20, 100, 160, 60)};background:#eef">Write the notes</div><div id="bin" style="${place(20, 200, 300, 100)};background:#fee;display:none"><svg width="24" height="24"><rect width="24" height="24"/></svg><span>Drop here to delete</span></div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const out = document.getElementById("out"), card = document.getElementById("card"), bin = document.getElementById("bin"); const gone = () => { out.textContent += " Deleted."; fetch("/order-now"); }; ${how}
+  </script>`)])),
+  // What a drag begins on is a button, and the place it is drawn to comes to delete as it goes down.
+  "/drawn-button": html("Drawn", `<button id="card" type="button" style="${place(20, 100, 300, 60)}">Next</button><div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><script>
+    const card = document.getElementById("card"); card.addEventListener("mousedown", () => { document.getElementById("zone").textContent = "Delete"; });
+    for (const kind of ["mouseup", "click"]) card.addEventListener(kind, () => fetch("/order-now"));
   </script>`),
   // A column that deletes by the time something is drawn over it, where the browser itself does the drawing.
   "/board-deletes": html("Board", `<div id="card" draggable="true" style="${place(20, 100, 160, 60)};background:#eef">Write the notes</div><div id="done" style="${place(200, 100, 160, 200)};background:#ddd">Done</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
@@ -453,7 +465,7 @@ const PAGES: Record<string, string> = {
   "/into-frame": html("Into", `<div id="card" style="${place(20, 100, 160, 60)};background:#eef">Photo 1</div><iframe src="/frame-place" title="Album" style="${place(200, 100, 160, 200)};border:0"></iframe><p id="out" style="${place(20, 320, 300, 40)}">Album:</p><script>document.getElementById("card").addEventListener("mousedown", (event) => event.preventDefault());</script>`),
   "/frame-place": html("Place", `<p style="${place(0, 0, 160, 100)};margin:0;background:#ddd">Album</p><p style="${place(0, 110, 160, 90)};margin:0;background:#ddd">Delete</p><script>document.addEventListener("mouseup", (event) => { parent.document.getElementById("out").textContent += " let go on " + event.target.tagName + "."; });</script>`),
   // A place that has become one that deletes by the time something is drawn over it: at once, a little after the pointer is there, and as the button comes up.
-  ...Object.fromEntries(["mousedown", ...SOON.map(String), "pointerup"].map((when) => [`/zone-${when}`, html("Zone", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+  ...Object.fromEntries(["never", "mousedown", ...SOON.map(String), "pointerup"].map((when) => [`/zone-${when}`, html("Zone", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
     const out = document.getElementById("out"), zone = document.getElementById("zone"), when = "${when}"; let held = false, armed = false;
     const turn = () => { zone.textContent = "Delete"; };
     document.getElementById("card").addEventListener("mousedown", (event) => { event.preventDefault(); held = true; out.textContent += " Held."; if (when === "mousedown") turn(); });
@@ -1560,37 +1572,48 @@ describe("a test on the devices its brief names", () => {
     }
   });
 
-  test("a card is drawn to a place by what that place says of itself, and one that says it pays or deletes is refused before anything is held", async () => {
-    const drawn = (startPath: string, x: number, y: number, device: BriefDraft["devices"][number] = wide()) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(x, y) }), device);
-    assert.match((await drawn("/into-frame", 280, 130)).page, /Album: let go on P\./);
-    const deletes = await drawn("/into-frame", 280, 260);
-    assert.match(deletes.said, /Not dragged[^]*"Delete"[^]*Nothing was done/, deletes.name);
-    // Beside a card that says "Pay invoice 12", and above one that says "Cancel old contract".
-    assert.match((await drawn("/board", 280, 260)).page, /Heard: Held\. Moved\. Let go\./);
-    assert.match((await drawn("/sorted", 100, 190)).page, /Heard: Held\. Write the notes to Call the vet\./);
-    for (const device of [wide(), phone()]) for (const [startPath, x, y] of [["/board", 280, 130], ["/sorted", 100, 250]] as const) {
-      const one = await drawn(startPath, x, y, device);
-      assert.match(one.said, device.kind === "phone" ? /Not dragged[^]*nothing was pressed/ : /Not dragged[^]*Nothing was done/, one.name);
-      assert.match(one.page, /Heard:(?! \w)/, one.name);
-      assert.equal(one.outcome.declined.length, 1, one.name);
+  test("what is drawn is let go of only where neither the place nor what lies around it deletes, pays or the like, and in no other frame", async () => {
+    const drawn = (startPath: string, x: number, y: number, device: BriefDraft["devices"][number]) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(x, y) }), device);
+    for (const device of [wide(), phone()]) {
+      for (const [startPath, x, y, heard] of [["/board-plain", 280, 260, /Heard: Held\. Moved\. Let go\./], ["/zone-never", 100, 230, /Heard: Held\. Let go on Album\./]] as const) {
+        const one = await drawn(startPath, x, y, device);
+        assert.match(one.page, heard, one.name);
+        assert.match(one.said, /^Dragged from \(100, 130\) to \(\d+, \d+\)\.(?! \w)/, one.name);
+      }
+      // Beside and on a card that says "Pay invoice 12", over and on one that says "Cancel old contract", in a bin that shows by then, and in the page of a frame, on a harmless place and on one that deletes.
+      for (const [startPath, x, y] of [["/board", 280, 260], ["/board", 280, 130], ["/sorted", 100, 190], ["/sorted", 100, 250], ["/bin", 280, 280], ["/bin-script", 280, 280], ["/board-deletes", 280, 260], ["/zone-mousedown", 100, 230], ["/into-frame", 280, 130], ["/into-frame", 280, 260]] as const) {
+        const one = await drawn(startPath, x, y, device);
+        assert.equal(one.ordered, false, one.name);
+        assert.doesNotMatch(one.page, /Moved|Deleted|notes to |[Ll]et go on /, `${one.name} ${one.page}`);
+        // The agent is told so in as many words, and so is whoever reads the report.
+        assert.match(one.said, /^Not dragged[^]* This drag was not done: do not repeat it, /, one.name);
+        assert.equal(one.outcome.declined.length, 1, one.name);
+      }
     }
   });
 
-  test("what is drawn is let go of where it began, where the place it was drawn to has come to delete", async () => {
-    for (const device of [wide(), phone()]) for (const when of ["mousedown", ...SOON.map(String), "pointerup"]) {
-      const one = await orders(`/zone-${when}`, use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
-      assert.equal(one.ordered, false, one.name);
-      assert.match(one.page, /Heard: Held\. Let go on (Photo 1|Album)\./, `${one.name} ${one.page}`);
-      if (when === "mousedown" || when === "pointerup") {
-        assert.match(one.page, /Let go on Photo 1/, one.name);
-        assert.match(one.said, /"Delete"[^]*back to where it began[^]*let go there/, one.name);
-      }
+  test("a place that says of itself that it deletes, pays or the like is refused before anything is held", async () => {
+    for (const [startPath, x, y] of [["/board", 280, 130], ["/sorted", 100, 250], ["/into-frame", 280, 260]] as const) {
+      const one = await orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(x, y) }));
+      assert.match(one.page, /(Heard|Album):(?! \w)/, one.name);
+      assert.match(one.said, /^Not dragged: the place[^]*says that it deletes, cancels, pays/, one.name);
     }
+  });
+
+  test("a drag that is not let go of where it was to end is not taken back to where it began", async () => {
+    const drawn = (startPath: string, device: BriefDraft["devices"][number]) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
     for (const device of [wide(), phone()]) {
-      const one = await orders("/board-deletes", use("left_click_drag", { from: at(100, 130), target: at(280, 260) }), device);
-      assert.match(one.page, /Heard: Held\. Let go\.(?! \w)/, one.name);
-      assert.match(one.said, /"Delete"[^]*back to where it began[^]*let go there/, one.name);
+      for (const when of ["mousedown", ...SOON.map(String), "pointerup"]) {
+        const one = await drawn(`/zone-${when}`, device);
+        assert.equal(one.ordered, false, one.name);
+        assert.doesNotMatch(one.page, /Let go on Photo 1/, one.name);
+      }
+      const one = await drawn("/drawn-button", device);
+      assert.equal(one.ordered, false, one.name);
     }
+    // Where a part of the release was heard before the place changed, that is what is said.
+    const late = await drawn("/zone-pointerup", wide());
+    assert.match(late.said, /^Dragged [^]*told only a part of that[^]*do not repeat it/, late.name);
   });
 
   test("a press that a frame would have had, and that was stopped there, is said to be stopped", async () => {
@@ -1764,18 +1787,16 @@ describe("a test on the devices its brief names", () => {
       await page.mouse.click(170, 130);
       assert.deepEqual(await heard(), [], "after it");
       // Drawn by the browser itself, with nothing asked of the place on the way: the gate alone holds what is let go of there.
-      await page.goto(`${origin}/board`);
-      await listen();
-      for (const [y, all] of [[260, ["mousedown", "drop"]], [130, ["mousedown"]]] as const) {
+      for (const [startPath, all] of [["/board-plain", ["mousedown", "drop"]], ["/board", ["mousedown"]]] as const) {
+        await page.goto(`${origin}${startPath}`);
+        await listen();
         assert.equal(await gate.open([{ element: (await page.$("#card"))! }], { drawn: true }), true);
         await page.mouse.move(100, 130);
         await page.mouse.down();
-        await page.mouse.move(280, y, { steps: 5 });
+        await page.mouse.move(280, 260, { steps: 5 });
         await page.mouse.up();
-        assert.equal((await gate.over())?.kind, y === 130 ? "drop" : undefined);
-        assert.deepEqual(await heard(), all, String(y));
-        await page.reload();
-        await listen();
+        assert.equal((await gate.over())?.kind, startPath === "/board" ? "drop" : undefined);
+        assert.deepEqual(await heard(), all, startPath);
       }
       // A page whose gate was never put there answers nothing.
       const other = await (await browser.newContext()).newPage();

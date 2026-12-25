@@ -72,8 +72,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     const label = now.el.closest("label");
     return now.holds(now.part, was.part) || now.holds(was.part, now.part) || (label !== null && label.control === was.el);
   });
-  // A place something is drawn to is held to what it says of itself: the area around it, and what else lies there, say what they are.
-  const quiet = (now) => now.alarms.own.length + (step.drawn ? 0 : now.alarms.around.length) + now.alarms.form.length === 0;
+  const quiet = (now) => now.alarms.own.length + now.alarms.around.length + now.alarms.form.length === 0;
 
   const takesText = (el) => el instanceof Element && (el.isContentEditable || el.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));
   /** The innermost element an event is about to land on, also inside a component that shows nothing of itself. */
@@ -168,14 +167,10 @@ const gate = (channel: string, bell: string): string => `(() => {
   visualViewport.addEventListener(bell + "-renamed", () => { if (again) again(); });
   visualViewport.addEventListener(bell + "-closed", (event) => { closed.set(event.relatedTarget.host, event.relatedTarget); });
 
-  /** Opens it for a step, which may let through more than one thing. */
-  const begin = (number, drawn, keys) => {
-    if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; heard = false; }
-    listen();
-  };
   const answers = {
     allow: ({ number, facts, drawn, keys }, on) => {
-      begin(number, drawn, keys);
+      if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; heard = false; }
+      listen();
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
       step.allowed.push({ ...look(on, false), ...(facts ? summed(facts) : {}) });
@@ -186,11 +181,10 @@ const gate = (channel: string, bell: string): string => `(() => {
       if (!stopped && !fits(now)) stopped = { kind: "touch", on, led: before(fits(now, true)?.leads, now.leads), at: Date.now() };
       return { fits: !stopped };
     },
-    rests: ({ number }, on) => {
-      // What is drawn may end in another page than it began in: a frame. It is let go of there, and nothing is pressed.
-      begin(number, true);
+    // Asked before anything is drawn, only to refuse it: what a place says of itself. It opens nothing, and what is let go of there is judged then, with what lies around it.
+    rests: (asked, on) => {
       const now = look(on, false);
-      return { rests: !!fits(now) || quiet(now) };
+      return { rests: !!fits(now) || now.alarms.own.length + now.alarms.form.length === 0 };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
@@ -378,10 +372,9 @@ export class PressGate {
     return told === "told" || told === "taken" ? told : "changed";
   }
 
-  /** Whether what is drawn may be let go of on this, by what it says of itself. No answer is a no. */
+  /** Whether this says nothing of itself against something being drawn to it. No answer is a no, and a yes opens nothing: what is let go of there is judged as that is done. */
   async rests(on: ElementHandle<Element>): Promise<boolean> {
-    this.opened.push(on);
-    return (await this.say(on, { do: "rests", number: this.number }))?.rests === true;
+    return (await this.say(on, { do: "rests" }))?.rests === true;
   }
 
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */
