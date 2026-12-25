@@ -15,7 +15,7 @@ import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
 import type { NotKnown } from "./changed.ts";
 import { actsAsOpened, doneBy, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
-import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
+import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
@@ -154,6 +154,7 @@ const DECLINED = {
   lookup: "A form that looks something up (a search, a sort, a filter) was not sent: before the test began, the instructions were read as ruling out searching, sorting or filtering.",
   untold: "A form was not sent with GET: before the test began, the instructions were read as ruling out searching, sorting or filtering, and the run could not tell that this form does not look something up.",
   acts: "An address that acts when it is opened (it unsubscribes, or confirms a deletion) was not opened: this run removes and cancels nothing.",
+  deletes: "An address that says it deletes or removes something was not opened: this run removes and cancels nothing.",
   away: "The site sent the browser to another website. Nothing of that page was read or recorded, and the browser was returned to the website under test.",
   write: "A step was not carried out: it would have sent a write, and this test only reads.",
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
@@ -1702,6 +1703,10 @@ export class AgentBrowser {
       this.stopped("The site answered with a redirect to an address that acts when it is opened (it unsubscribes, or confirms a deletion). The run did not follow it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.acts);
       return true;
     }
+    if (this.limits.functional && to.origin === this.origin && deletesWhenOpened(to.href)) {
+      this.stopped("The site answered with a redirect to an address that says it deletes or removes something. The run did not follow it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.deletes);
+      return true;
+    }
     if (top && /^https?:$/.test(to.protocol) && to.origin !== this.origin) {
       this.stopped(`The site answered with a redirect to another website (${this.told(to.origin, 120)}), which is not under test. The run did not follow it: nothing was asked of that website, and the window stays where it was. Do not try that again; that the link or the control is there can still be reported.`, DECLINED.otherSite);
       return true;
@@ -2046,6 +2051,10 @@ export class AgentBrowser {
       // An address of the site that acts when it is opened is not opened, whatever would have opened it.
       if (to !== undefined && to.origin === this.origin && actsWhenOpened(`${to.pathname}${to.search}`)) {
         this.stopped("The page was about to open an address that acts when it is opened (it unsubscribes, or confirms a deletion). The run stopped it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.acts);
+        return route.abort("aborted").catch(() => undefined);
+      }
+      if (this.limits.functional && to !== undefined && to.origin === this.origin && deletesWhenOpened(to.href)) {
+        this.stopped("The page was about to open an address that says it deletes or removes something. The run stopped it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.deletes);
         return route.abort("aborted").catch(() => undefined);
       }
       // A window does not go to another website: whatever began it, the other site's page is not asked for. (Where a

@@ -1289,6 +1289,106 @@ export function actsWhenOpened(address: string): boolean {
   return [address, decoded(address)].some((one) => UNSUBSCRIBES.test(one) || (ENDS_AN_ACCOUNT.test(one) && CONFIRMED.test(one)));
 }
 
+// ---- deleting, whatever it is called: an agent's own test that may change the website (`SessionGuard.mayChange`) ----
+
+/** A name as its words, small: "DeleteConfirmed" and "move_to_trash" as "delete confirmed" and "move to trash". */
+const wordsIn = (name: string): string[] => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/).filter((word) => word !== "");
+/** Whether a name says that something is deleted, by a word at any place in it. Clearing a filter, a search or a selection is none. */
+const saysDeletes = (name: string): boolean => {
+  const words = wordsIn(name);
+  return words.some((word) => DESTRUCTIVE_VERBS.has(word)) && !words.some((word) => /^(filters?|facets?|search|sort|selection)$/.test(word));
+};
+/** A field that says what is to be done. */
+const TO_DO_FIELD = /^_?(action|intent|op|operation|method|do|act|cmd|command|task|verb|operation_?name|action_?(name|type))$/i;
+/** Whether a field, by its name and what is sent for it, asks for a deletion: "action" with "trash", or "delete" with "1". */
+function asksByField(key: string, value: unknown): boolean {
+  if (TO_DO_FIELD.test(key) && typeof value === "string") return value.length <= 80 && saysDeletes(value);
+  const last = key.split(/[-_.]/).pop()!.toLowerCase();
+  if (key.toLowerCase() === "type" && typeof value === "string") return DESTRUCTIVE_VERBS.has(value.trim().toLowerCase());
+  return last !== "cancel" && DESTRUCTIVE_VERBS.has(last) && value !== null && typeof value !== "object" && !/^\s*(false|0|no|off|)\s*$/i.test(String(value));
+}
+/** "list[action]" is judged as "action". */
+const innermost = (key: string): string => key.replace(/\]$/, "").split("[").pop() ?? key;
+
+/** What the GraphQL mutations a body carries are called: each operation's name, and the fields it selects first. */
+export function mutationsIn(body: string): string[] {
+  if (!/mutation/i.test(body)) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    parsed = { query: body };
+  }
+  return (Array.isArray(parsed) ? parsed : [parsed]).flatMap((operation) => {
+    const { query, operationName } = (operation ?? {}) as { query?: unknown; operationName?: unknown };
+    if (typeof query !== "string") return [];
+    const mutations = [...query.matchAll(/\bmutation\b\s*([A-Za-z_]\w*)?[^{]*\{([^]*)/g)];
+    return mutations.length === 0 ? [] : [...(typeof operationName === "string" ? [operationName] : []), ...mutations.flatMap((found) => [...(found[1] ? [found[1]] : []), ...topLevelFields(found[2]!)])];
+  });
+}
+
+/**
+ * Whether a write asks for a deletion by its own words, read in full: a word joined to others in its path ("deletePost"),
+ * what a field of its body or its address says is to be done ("action", "intent", "method" with "delete" or "trash"), or
+ * what a GraphQL mutation is called ("itemDelete"). Beside what `send` reads of every write. The body is read in memory
+ * to decide, and is never kept, recorded or reported.
+ */
+export function asksToDelete(url: URL, body: string): boolean {
+  if (url.pathname.split("/").some((part) => saysDeletes(decoded(part)))) return true;
+  if ([...url.searchParams].some(([key, value]) => asksByField(innermost(key), value))) return true;
+  if (mutationsIn(body).some(saysDeletes)) return true;
+  const walk = (value: unknown, depth: number): boolean =>
+    depth <= 8 && value !== null && typeof value === "object" && Object.entries(value).some(([key, inner]) => asksByField(key, inner) || walk(inner, depth + 1));
+  try {
+    return walk(JSON.parse(body), 0);
+  } catch {
+    // Not JSON: a multipart or a form body.
+  }
+  const fields = /content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)];
+  return fields.some(([key, value]) => asksByField(innermost(key), value));
+}
+
+/** The words that say an address deletes when it is opened. "Cancel" is none of them: it most often only shows a page. */
+const TAKES_AWAY: ReadonlySet<string> = new Set(["delete", "remove", "destroy", "erase", "purge", "trash"]);
+/** Where a website keeps what is there to be read: under these, a word may be no more than what a page is about. */
+const TO_READ = /^(blogs?|help|docs?|documentation|articles?|news|guides?|faqs?|support|kb|learn|wiki|tutorials?|stories|story|tips|how-?to|knowledge(-?base)?|resources)$/i;
+/** A part of an address that stands for one thing: a number, or a long key with digits in it. */
+const ONE_THING = /^(\d+|(?=[^\d]*\d)[\w-]{8,})$/;
+/** A file the page is made of, whatever it is called: "delete.svg". */
+const A_FILE = /\.(m?js|css|map|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|wasm|mp4|webm|pdf)$/i;
+
+/**
+ * Whether an address says that opening it deletes something: a part of its path that is such a word, or is called after
+ * one as code is ("removeItem", "remove_item"), or as a page is where it also says which thing ("/remove-from-list/5");
+ * or a field of it that asks for that. Not a page that is only about it: "/blog/how-to-delete-photos".
+ */
+export function deletesWhenOpened(address: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(address, "http://address.invalid");
+  } catch {
+    return false;
+  }
+  if (A_FILE.test(url.pathname)) return false;
+  const parts = url.pathname.split("/").map(decoded).filter((part) => part !== "");
+  const which = parts.some((part) => ONE_THING.test(part));
+  const read = parts.some((part) => TO_READ.test(part));
+  const named = parts.some((part) => {
+    const words = wordsIn(part.replace(/\.[a-z]{2,5}$/i, ""));
+    if (words.length === 0 || !(TAKES_AWAY.has(words[0]!) || TAKES_AWAY.has(words[words.length - 1]!))) return false;
+    if (read && !which) return false;
+    if (words.length === 1 || !part.includes("-")) return words.length <= 4 && saysDeletes(part);
+    return !read && words.length <= 4 && (which || url.search !== "" || words.some((word) => /^(accounts?|profile|membership)$/.test(word)));
+  });
+  if (named) return true;
+  return [...url.searchParams].some(([key, value]) => {
+    if (/^(q|s|query|search|keywords?|term|text)$/i.test(key) || /^(false|0|no|off)$/i.test(value)) return false;
+    const words = wordsIn(key);
+    const takes = (name: string[]) => TAKES_AWAY.has(name[0] ?? "") || TAKES_AWAY.has(name[name.length - 1] ?? "");
+    return saysDeletes(key) ? takes(words) : TO_DO_FIELD.test(key) ? value.length <= 80 && saysDeletes(value) && wordsIn(value).some((word) => TAKES_AWAY.has(word)) : TAKES_AWAY.has(value.trim().toLowerCase());
+  });
+}
+
 /** An address with each run of percent-escapes read as the characters it stands for. A run that stands for none is left as written. */
 function decoded(address: string): string {
   return address.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
@@ -2235,7 +2335,7 @@ export class SessionGuard {
     const sent = this.sentOf(url, method);
     if (READ_METHODS.has(method)) {
       // A GraphQL operation sent with GET that deletes is a write for all its method says, wherever it goes.
-      if (graphqlAddressDeletes(url)) {
+      if (graphqlAddressDeletes(url) || (this.mayChange && url.origin === this.origin && deletesWhenOpened(url.href))) {
         this.noteRefused(url, method, type, "would delete or cancel");
         this.interfere("deletes-or-cancels", sent, type);
         return route.abort("blockedbyclient");
@@ -2252,7 +2352,7 @@ export class SessionGuard {
     // Read in memory to decide, never kept, recorded or reported.
     const body = request.postDataBuffer()?.toString("latin1") ?? "";
     // Deleting and cancelling, under any name: this run cannot tell that what is deleted is its own, so nothing is.
-    if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), body) || setsEndedState(body)) {
+    if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), body) || setsEndedState(body) || (this.mayChange && asksToDelete(url, body))) {
       this.noteRefused(url, method, type, "would delete or cancel");
       if (!this.refusedQuietly(request, url, method)) this.interfere("deletes-or-cancels", sent, type);
       return route.abort("blockedbyclient");
@@ -2556,6 +2656,7 @@ export class SessionGuard {
   /** An address the run opens: a read, unless opening it acts (`actsWhenOpened`). */
   private checkAddress(path: string): void {
     if (actsWhenOpened(path)) this.refuse("deletes-or-cancels", "opening this address unsubscribes, or confirms that an account is deleted or closed, and this run cannot tell that it is one the run made itself.");
+    if (this.mayChange && deletesWhenOpened(path)) this.refuse("deletes-or-cancels", "this address says that opening it deletes or removes something, and this run cannot tell that it is something the run made itself.");
     this.checkAddresses(path, "The address");
     this.checkCards(path, undefined, "The address");
   }
@@ -2717,7 +2818,7 @@ export class SessionGuard {
     };
     const action = facts.submits && facts.action !== null ? onOrigin(facts.action) : undefined;
     const link = facts.href !== null && !facts.submits ? onOrigin(facts.href) : undefined;
-    const addressed = (action !== undefined && DESTRUCTIVE_PATH.test(`${action.pathname}${action.search}`)) || (link !== undefined && actsWhenOpened(`${link.pathname}${link.search}`));
+    const addressed = (action !== undefined && DESTRUCTIVE_PATH.test(`${action.pathname}${action.search}`)) || (link !== undefined && (actsWhenOpened(`${link.pathname}${link.search}`) || (this.mayChange && deletesWhenOpened(link.href))));
     // A form that stands for DELETE although it is sent with POST: its `_method` field says so.
     const overridden = facts.submits && facts.fields.some((f) => /(^|\s)_method(\s|$)/.test(f.text) && DESTRUCTIVE_METHOD.test(f.value));
     if (named || addressed || overridden) this.refuse("deletes-or-cancels", "this control deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");

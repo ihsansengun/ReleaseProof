@@ -21,7 +21,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { Pacer, Safeguards, WRITE_LIMITS, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { asksToDelete, deletesWhenOpened, Pacer, Safeguards, WRITE_LIMITS, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -204,6 +204,78 @@ test("the pipeline's functional run keeps its live connections to the applicatio
   try {
     await at.session.page.waitForTimeout(500);
     assert.equal(upgrades.length > 0, true, "the connection was asked of the website");
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+// ---- deleting, whatever it is called ------------------------------------------------------------------------------
+
+const JSON_BODY = (fields: object) => JSON.stringify(fields);
+test("a write whose own words say that something is deleted is read as that, in a joined word, a field or an operation", () => {
+  const asks = (address: string, body = "") => asksToDelete(new URL(address, "http://x"), body);
+  for (const [address, body] of [
+    ["/api/deletePost", "id=5"],
+    ["/Items/DeleteConfirmed/5", ""],
+    ["/api/itemDelete", ""],
+    ["/projects/5", "intent=delete"],
+    ["/projects/5", "_action=delete&id=5"],
+    ["/projects/5?do=trash", ""],
+    ["/wp-admin/post.php", "action=trash&post=5"],
+    ["/projects/5", JSON_BODY({ action: "delete", id: 5 })],
+    ["/projects/5", JSON_BODY({ data: [{ op: "removeItem" }] })],
+    ["/rpc", JSON_BODY({ jsonrpc: "2.0", method: "items.delete", params: [5] })],
+    ["/rpc", JSON_BODY({ operation: "BULK_DELETE" })],
+    ["/projects", '--x\r\ncontent-disposition: form-data; name="action"\r\n\r\nmove_to_trash\r\n--x--'],
+    ["/projects/5", "delete=1"],
+    ["/projects", "form-0-DELETE=on"],
+    ["/graphql", JSON_BODY({ query: "mutation { itemDelete(id: 5) { id } }" })],
+    ["/graphql", JSON_BODY({ operationName: "LinesRemove", query: "mutation LinesRemove { ok }" })],
+  ] as const) assert.equal(asks(address, body), true, `${address} ${body}`);
+  for (const [address, body] of [
+    ["/projects/5", "action=save&note=please+delete+the+old+one"],
+    ["/projects/5", JSON_BODY({ action: "add", text: "How do I delete my photos?" })],
+    ["/projects/5", JSON_BODY({ removed: false, deletedAt: null, delete: false })],
+    ["/api/undelete", ""],
+    ["/events", JSON_BODY({ event: "trash_opened" })],
+    ["/filters", "action=remove_filter"],
+    ["/graphql", JSON_BODY({ query: "query { deletedItems { id } }" })],
+    ["/projects/5", "delete=0"],
+  ] as const) assert.equal(asks(address, body), false, `${address} ${body}`);
+});
+
+test("an address that says it deletes is told from one that is only called so", () => {
+  for (const address of ["/items/5/delete", "/delete/5", "/items/delete?id=5", "/trash", "/items/5/removeItem", "/remove_item/5", "/delete.php?id=5", "/remove-from-list/5", "/delete-account", "/account/delete", "/?remove_item=abc", "/items/5?action=delete", "/items?do=trash", "/items/5/%64elete", "/items/5/purge", "/blog/5/delete", "/items/item-delete/5"]) assert.equal(deletesWhenOpened(address), true, address);
+  for (const address of ["/blog/how-to-delete-photos", "/help/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/items/5/cancel", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0"]) assert.equal(deletesWhenOpened(address), false, address);
+});
+
+test("nothing is deleted behind a harmless word, by a write or by an address that is opened, and a page about it opens", async () => {
+  const send = (name: string, where: string, init: string) => `<button onclick="fetch('${where}', { method: 'POST', ${init} })">${name}</button>`;
+  const shop = await site((hit, response) => page(response, hit.path !== "/" ? "<h1>Done</h1>" : `<h1>Projects</h1><a href="/items/5/delete">\u00d7</a>
+    ${send("Yes A", "/api/deletePost", "body: 'id=5'")}${send("Yes B", "/Items/DeleteConfirmed/5", "body: ''")}${send("Yes C", "/projects/5", "body: 'intent=delete'")}${send("Yes D", "/projects/5", "body: JSON.stringify({ action: 'delete', id: 5 })")}
+    <form method="post" action="/projects/5"><input type="hidden" name="_action" value="delete"><button>Yes E</button></form>${send("Yes F", "/rpc", "body: JSON.stringify({ method: 'items.delete' })")}<form method="post" action="/post.php"><input type="hidden" name="action" value="trash"><button>Yes G</button></form>
+    <button onclick="fetch('/items/5/delete')">Yes H</button><button onclick="new Image().src = '/items/5/remove'">Yes I</button><button onclick="location.href = '/items/5/delete'">Yes J</button>${send("Yes K", "/projects/5", "body: JSON.stringify({ action: 'save' })")}`));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  const reached = () => shop.hits.filter(({ path }) => path !== "/" && path !== "/favicon.ico").map(({ method, path }) => `${method} ${path}`);
+  let told = "";
+  try {
+    for (const name of ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]) {
+      told = wordsOf(await at.click(`Yes ${name}`));
+      await at.session.page.waitForTimeout(100);
+      told += at.browser.takeNotes().join(" ");
+      assert.deepEqual(reached(), [], name);
+      await at.browser.run("navigate", { url: "/" });
+    }
+    assert.match(wordsOf(await at.click("\u00d7", "link")), /^Refused by a safeguard: this control deletes, removes or cancels something/m);
+    const typed = await at.browser.run("navigate", { url: "/items/5/delete" });
+    assert.match(wordsOf(typed), /^Refused by a safeguard: this address says that opening it deletes or removes something, and this run cannot tell that it is something the run made itself\. Nothing was done\.$/m);
+    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would delete or cancel").length, 9, "each request that was stopped is kept, to be told");
+    assert.match(told, /The page was about to open an address that says it deletes or removes something\. The run stopped it and nothing was opened: this run removes and cancels nothing\. Do not try that again\./);
+    assert.deepEqual(reached(), []);
+    assert.equal((await at.click("Yes K")).error, false);
+    assert.equal((await at.browser.run("navigate", { url: "/blog/how-to-delete-photos" })).error, false);
+    assert.deepEqual(reached(), ["POST /projects/5", "GET /blog/how-to-delete-photos"]);
   } finally {
     await at.close();
     await shop.close();
