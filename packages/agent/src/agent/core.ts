@@ -1183,6 +1183,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   const namedDevice = (one: Device): string => `${one.id} (${deviceWords(one)})`;
   /** The devices an item is asked for on, in this browser's part of the test, that its answer names nothing seen on. */
   const unseenOn = (check: Check): Device[] => brief.devices.filter(({ id }) => askedAfter(check, brief.cookies, id).length > 0 && !check.devices?.includes(id));
+  /** Those of some items whose answer does not count, though this browser has looked at a device where it would: a view the agent had there may show it, and can be named whatever is left of the test. */
+  const canBeNamed = (items: readonly Check[]): Check[] =>
+    items.filter((check) => (NOT_SEEN.test(check.note) || check.note.endsWith(SEEN_ELSEWHERE)) && unseenOn(check).some(({ id }) => outcome.devices.some((one) => one.id === id && one.sessions.length > 0)));
   /**
    * What the agent is told at once of answers that do not count, for they rest on nothing seen where their items are asked
    * for: what is to be looked at, for each place together, and how, as far as it still can. "" for none.
@@ -1206,7 +1209,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     // With no session left the way there is closed: what is left is what was seen there, and the browser that is open.
     const seenThere = items.some((check) => unseenOn(check).some(({ id }) => id === device.id || outcome.devices.some((one) => one.id === id && one.sessions.length > 0)));
     const how = toEnd
-      ? ""
+      ? canBeNamed(items).length === 0
+        ? ""
+        : " Where a view you had there shows it, give each its answer again with the views it rests on."
       : outcome.sessions <= mostFresh()
         ? " Look there (open it with fresh_session and its id as device where it is not open), and give each its answer again with the views it rests on."
         : seenThere
@@ -1446,10 +1451,13 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const unseenOn = noneLeft ? [] : unlooked.filter((one) => one !== justOpened);
       const answersLeft = noneLeft ? undefined : cookiesUntriedWords(brief, outcome.devices, (id) => casesOn(brief, id).filter((answer) => answer !== undefined).length);
       const partly = noneLeft ? [] : notOnEach(checks, outcome.devices, brief.cookies);
+      // An answer given in this same turn may be one that does not count for want of a view: it can still be named, whatever is left, but for a turn to do it in.
+      const uncounted = outcome.turns < mostTurns ? canBeNamed(checks).filter((check) => !partly.some((one) => one.id === check.id)) : [];
       const unseenWords = [
         justOpened ? `${namedDevice(justOpened)} has only just opened, and you have not seen the website on it yet. Look at it, and bring the answers up to date.` : "",
         unseenOn.length === 0 ? "" : `the instructions name ${unseenOn.map(namedDevice).join(" and ")}, and nothing was looked at on ${unseenOn.length === 1 ? "it" : "them"}. Open ${unseenOn.length === 1 ? "it" : "each"} with fresh_session and its id as device, look at what is asked for there, and bring the answers up to date. Or say in your summary why not.`,
         partly.length > 0 ? `not every item is said to be seen on every device you looked at: ${partly.map((check) => `${check.id} (${check.devices?.join(", ") || "not said on which"})`).join(", ")}. Where the instructions ask for one on the others too, look there, and give its answer again with the views it rests on. Where they do not, leave it as it is.` : "",
+        notCounted(uncounted).trim(),
         answersLeft ? `${answersLeft.short}, and a notice is answered once from a clean start in each browser session. ${answersLeft.why} Open one with fresh_session for each that is left, and look at what is asked for there. Or say in your summary why not (no notice came up, for one).` : "",
       ]
         .filter(Boolean)

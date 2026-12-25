@@ -1766,6 +1766,52 @@ describe("a test in several browsers at the same time", () => {
     assert.deepEqual([before.logo.status, before.menu.status], ["holds", "holds"]);
   });
 
+  test("an answer that does not count on a device its part has seen holds finish once, near the end too, and can be given again", async () => {
+    const look: Line = () => [use("find", { query: "Logo" })];
+    /** Looks at the desktop, then at the phone, and is told to end when three of its eight turns are left. */
+    const seenBoth: Line[] = [() => [freshOn("d2")], seenNow("c2"), look, look, look];
+    const heldFor = (told: string): number => told.split("Not finished:").length - 1;
+    const missing = /c1 is asked for on d1 \(desktop, 1280×800\), and your answer that it holds names nothing you saw there\. So it counts as could_not_tell\./;
+
+    // It names the phone alone, and calls finish in the same turn, as it was told to.
+    const ended = await withPhone([...seenBoth, (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), finish()], () => [answered("c1", "holds", { views: [1] }), finish()]], { maxTurns: 8 });
+    assert.match(ended.told[5]!, /This part of the test has to end now/);
+    assert.match(ended.told[6]!, new RegExp(`Not finished: ${missing.source} Where a view you had there shows it, give each its answer again with the views it rests on\\. Then call finish again\\.`));
+    assert.doesNotMatch(ended.told[6]!, /Look there|open it with|or the browser that is open/, "it is told to look at nothing more");
+    assert.deepEqual([ended.told.length, ended.logo.status, ended.logo.devices], [7, "holds", ["d1", "d2", "d3"]]);
+
+    // It names no view: it is told of both at once, and how to make it good.
+    const unnamed = await withPhone([...seenBoth, () => [answered("c1")], () => [answered("c1", "holds", { views: [1, 2] }), finish()]], { maxTurns: 8 });
+    assert.match(unnamed.told[6]!, /c1 is asked for on d1 \(desktop, 1280×800\) and d2 \(phone, 412×839\), and your answer that it holds names nothing you saw there\. So it counts as could_not_tell\. Where a view you had there shows it, give each its answer again with the views it rests on\./);
+    assert.deepEqual([unnamed.told.length, unnamed.logo.status, unnamed.logo.devices], [7, "holds", ["d1", "d2", "d3"]]);
+
+    // An item for the phone alone, answered from the desktop, is no different.
+    const other = await withPhone([() => [freshOn("d2")], look, look, look, look, (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), answered("c2", "holds", { views: [1] }), finish()], (turn) => [answered("c1", "holds", { views: [1] }), answered("c2", "holds", { views: [viewIn(turn)] }), finish()]], { maxTurns: 8 });
+    assert.match(other.told[6]!, new RegExp(`Not finished: ${missing.source} c2 was read as asked for on d2 \\(phone, 412×839\\) alone, and your answer to it names nothing you saw there\\. So it counts as could_not_tell\\. Where a view you had there shows it, give each its answer again with the views it rests on\\.`));
+    assert.deepEqual([other.told.length, other.logo.status, other.menu.status, other.menu.devices], [7, "holds", "holds", ["d2"]]);
+
+    // The same with no session left, and turns enough.
+    const none = await withPhone([() => [freshOn("d2")], (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), answered("c2", "holds", { views: [viewIn(turn)] }), finish()], () => [answered("c1", "holds", { views: [1] }), finish()]], { maxFresh: 1 });
+    assert.match(none.told[2]!, new RegExp(`Not finished: ${missing.source} No fresh session is left\\. Where a view you had there shows it, or the browser that is open can, give each its answer again with the views it rests on\\. Then call finish again\\.`));
+    assert.deepEqual([none.told.length, none.logo.status, none.logo.devices], [3, "holds", ["d1", "d2", "d3"]]);
+
+    // Once for the whole part: an agent that leaves it as it is ends, and so does one whose finish was held for something else before.
+    const kept = await withPhone([...seenBoth, (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), finish()], (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), finish()]], { maxTurns: 8 });
+    assert.deepEqual([kept.told.length, heldFor(kept.told.join("")), kept.logo.status], [7, 1, "could not tell"]);
+    const before = await withPhone([...seenBoth, () => [finish()], (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), finish()]], { maxTurns: 8 });
+    assert.match(before.told[6]!, /Not finished: an item has no answer yet: c1/);
+    assert.deepEqual([before.told.length, before.logo.status], [7, "could not tell"]);
+
+    // With no turn after this one there is nothing to wait for: the part ends as finished.
+    const last = await withPhone([() => [freshOn("d2")], seenNow("c2"), look, (turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), finish()]], { maxTurns: 4 });
+    assert.deepEqual([last.told.length, last.logo.status], [4, "could not tell"]);
+
+    // Where the phone was never looked at, near the end, nothing it saw can stand in for that.
+    const never = await withPhone([look, look, look, look, look, () => [answered("c1", "holds", { views: [1] }), answered("c2", "holds", { views: [1] })], () => [finish()]], { maxTurns: 8 });
+    assert.doesNotMatch(never.told[6]!, /again with the views/);
+    assert.deepEqual([never.told.length, never.logo.status, never.menu.status], [7, "could not tell", "could not tell"]);
+  });
+
   test("a problem seen on another device does not fail a check that is asked for on one alone, and stays recorded", async () => {
     const part = async (script: Line[]) => {
       const { outcome } = await ran(
