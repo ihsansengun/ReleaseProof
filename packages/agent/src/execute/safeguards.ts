@@ -942,7 +942,16 @@ export const READ_CONTROL = `
   };
   // Written as a link, and no address of its own: a place on this very page at most, so what it does a script does. "#/basket" is an address, that of a page the site's own script draws.
   const written = anchor ? String(anchor.getAttribute("href") ?? anchor.getAttributeNS("http://www.w3.org/1999/xlink", "href") ?? "").trim() : "";
-  const leadsNowhere = !!anchor && (written === "" || /^javascript:/i.test(written) || (written[0] === "#" && (!/^#!?\\/./.test(written) || anchor.hasAttribute("onclick"))));
+// One to a place that is drawn on the page, and that names no script of its own, scrolls there and does no more.
+  const scrolls = () => {
+    if (Array.from(anchor.attributes).some(({ name }) => /^(on|@|v-on:|x-on:|ng-|hx-|wire:|data-(action|method|remote|toggle|bs-))/i.test(name))) return false;
+    if (/^#top$/i.test(written)) return true;
+    let place = written.slice(1);
+    try { place = decodeURIComponent(place); } catch (e) { /* as it is written */ }
+    const there = document.getElementById(place) || document.getElementsByName(place)[0];
+    return !!there && there.getClientRects().length > 0;
+  };
+  const leadsNowhere = !!anchor && (written === "" || /^javascript:/i.test(written) || (written[0] === "#" && (/^#!?\\/./.test(written) ? anchor.hasAttribute("onclick") : !scrolls())));
   const fields = [];
   if (form) {
     const all = Array.from(form.querySelectorAll("input, select, textarea"));

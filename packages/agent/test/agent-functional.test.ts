@@ -1312,6 +1312,24 @@ const SCRIPT_LINKS = `<h1>Shop</h1><a href="#" onclick="fetch('/done/1', { metho
   <a href="#" onclick="fetch('/basket/lines', { method: 'POST' }); return false">Add to basket</a> <a href="#more" onclick="more.hidden = false">More</a><p id="more" hidden>All there is</p>
   <a href="/people/ask">Invite a friend</a> <a href="/how">Buy now and pay later</a>`;
 
+test("a link to a place that is on the page only scrolls there, whatever it says, and one to a page of the site's own script is held by its words", async () => {
+  const shop = await site((hit, response) => page(response, hit.path === "/none" ? "<h1>None</h1>" : `<h1>Mugs</h1><a href="#plans">Buy now</a> <a href="#Pr%C3%A9">Pay monthly</a> <a href="#friends">Invite friends</a> <a href="#top">Place order</a>
+    <a href="#mugs">Mugs</a> <a href="#pay-page">Pay later</a> <a href="#ask-page">Invite Bob</a> <a href="#box">Complete your order</a> <a href="#plans" onclick="fetch('/one', { method: 'POST' })">Pay today</a> <a href="#plans" data-action="click->pay#now">Purchase</a>
+    <div style="height:1500px"></div><h2 id="plans">Plans</h2><h2 id="Pr\u00e9">Monthly</h2><a name="friends"></a><p>Friends</p><div id="box" hidden>Box</div>`));
+  const at = await browserOn(shop.baseUrl);
+  try {
+    for (const name of ["Buy now", "Pay monthly", "Invite friends", "Place order", "Mugs"]) {
+      const pressed = await at.click(name, "link");
+      assert.equal(pressed.error, false, `${name}: ${wordsOf(pressed)}`);
+    }
+    for (const name of ["Pay later", "Invite Bob", "Complete your order", "Pay today", "Purchase"]) assert.equal((await at.click(name, "link")).error, true, name);
+    assert.deepEqual(shop.writes(), []);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 test("a link that leads nowhere of its own and acts by a script is a button for the rules on paying and on other people", async () => {
   const shop = await site((_, response) => page(response, SCRIPT_LINKS));
   const at = await browserOn(shop.baseUrl);
