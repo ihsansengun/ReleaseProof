@@ -241,9 +241,10 @@ test("an answer that cannot be read is paid for all the same, and the task says 
   const usd = (100 * 2 + 20 * 10) / 1e6;
   assert.deepEqual(await run([{ type: "text", text: '{"n":' }], "max_tokens"), { answer: "The plan output was cut off at the output limit.", asked: 1, usd });
   assert.deepEqual(await run([{ type: "text", text: '{"n":' }], "end_turn"), { answer: "The plan task did not return JSON.", asked: 1, usd });
-  const shape = await run([{ type: "text", text: '{"m":1}' }], "end_turn");
-  assert.match(String(shape.answer), /"n"/);
-  assert.deepEqual([shape.asked, shape.usd], [1, usd]);
+  // On one line, which is all of it that a stopped run says, and with nothing of what the model wrote.
+  const shape = await run([{ type: "text", text: '{"n":"as the page says","m":1}' }], "end_turn");
+  assert.deepEqual(shape, { answer: "The plan task's answer did not keep to its form (n: Invalid input: expected number, received string).", asked: 1, usd });
+  assert.deepEqual(await run([{ type: "text", text: "No." }], "refusal"), { answer: "The model declined the plan task.", asked: 1, usd });
   // Where the model wrote more than once, the last of it is the answer.
   assert.deepEqual(await run([{ type: "text", text: '{"n":' }, { type: "text", text: '{"n":4}' }], "end_turn"), { answer: { n: 4 }, asked: 1, usd });
 });

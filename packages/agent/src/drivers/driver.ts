@@ -163,7 +163,11 @@ export class ApiDriver implements Driver {
     } catch {
       throw new Error(`The ${job.name} task did not return JSON.`);
     }
-    return { parsed: job.schema.parse(parsed) };
+    const read = job.schema.safeParse(parsed);
+    if (read.success) return { parsed: read.data };
+    // The first thing wrong with it, on one line: a run that stops for it says no more than its reason's first line.
+    const wrong = read.error.issues[0];
+    throw new Error(`The ${job.name} task's answer did not keep to its form (${[wrong?.path.join("."), wrong?.message].filter(Boolean).join(": ")}).`.replace(/\s+/g, " "));
   }
 
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
