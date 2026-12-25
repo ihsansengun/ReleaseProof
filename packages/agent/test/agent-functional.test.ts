@@ -334,45 +334,90 @@ test("the pipeline's functional run keeps its live connections to the applicatio
 // ---- deleting, whatever it is called ------------------------------------------------------------------------------
 
 const JSON_BODY = (fields: object) => JSON.stringify(fields);
-test("a write whose own words say that something is deleted is read as that, in a joined word, a field or an operation", () => {
+test("a write that says it deletes is told from one that only speaks of it: by its address, by a field for what is to be done, or by an operation", () => {
   const asks = (address: string, body = "") => asksToDelete(new URL(address, "http://x"), body);
   for (const [address, body] of [
+    // The last part of its address, or the one beside the thing's number.
     ["/api/deletePost", "id=5"],
+    ["/api/deleteitem", "id=5"],
     ["/Items/DeleteConfirmed/5", ""],
     ["/api/itemDelete", ""],
+    ["/api/items/5/removeFromList/now", ""],
+    ["/items/trash", "id=5"],
+    ["/api/account/close", ""],
+    ["/api/account/wipe", ""],
+    ["/accounts/5/close", ""],
+    ["/api/closeAccount", ""],
+    // A field for what is to be done, at any place.
     ["/projects/5", "intent=delete"],
     ["/projects/5", "_action=delete&id=5"],
     ["/projects/5?do=trash", ""],
     ["/wp-admin/post.php", "action=trash&post=5"],
+    ["/projects/5", "mode=delete"],
+    ["/projects/5", "cmd=deletePost"],
     ["/projects/5", JSON_BODY({ action: "delete", id: 5 })],
     ["/projects/5", JSON_BODY({ data: [{ op: "removeItem" }] })],
     ["/rpc", JSON_BODY({ jsonrpc: "2.0", method: "items.delete", params: [5] })],
     ["/rpc", JSON_BODY({ operation: "BULK_DELETE" })],
     ["/projects", '--x\r\ncontent-disposition: form-data; name="action"\r\n\r\nmove_to_trash\r\n--x--'],
+    ["/Items.aspx", "__EVENTTARGET=ctl00%24btnDelete&__EVENTARGUMENT="],
+    ["/Items.aspx", "__EVENTTARGET=ctl00%24Grid&__EVENTARGUMENT=Delete%240"],
+    // A field at the top that is called after it.
     ["/projects/5", "delete=1"],
+    ["/projects/5", "delete_item=5"],
+    ["/projects", "delete_ids[]=5"],
+    ["/projects", JSON_BODY({ deleteIds: [5] })],
+    ["/projects", JSON_BODY([{ remove: { id: 5 } }])],
+    ["/projects/5", JSON_BODY({ deletedAt: "2026-12-25T10:00:00Z" })],
+    ["/bookings/5", "cancel_booking=5"],
+    ["/items/5", "btn_delete=Yes"],
+    ["/Items.aspx", "ctl00%24btnDelete=Yes"],
     ["/projects", "form-0-DELETE=on"],
-    ["/projects/5", "id=5&delete="],
+    ["/projects", "items[0][_destroy]=1"],
+    // An operation.
     ["/graphql", JSON_BODY({ query: "mutation { itemDelete(id: 5) { id } }" })],
     ["/graphql", JSON_BODY({ operationName: "LinesRemove", query: "mutation LinesRemove { ok }" })],
+    ["/graphql", JSON_BODY({ operationName: "ItemRemove", extensions: { persistedQuery: { sha256Hash: "x" } } })],
   ] as const) assert.equal(asks(address, body), true, `${address} ${body}`);
   for (const [address, body] of [
     ["/projects/5", "action=save&note=please+delete+the+old+one"],
     ["/projects/5", JSON_BODY({ action: "add", text: "How do I delete my photos?" })],
-    ["/projects/5", JSON_BODY({ removed: false, deletedAt: null, delete: false })],
+    ["/projects/5", JSON_BODY({ removed: false, deletedAt: null, delete: false, deleteIds: [], remove: {} })],
     ["/api/undelete", ""],
     ["/events", JSON_BODY({ event: "trash_opened" })],
     ["/filters", "action=remove_filter"],
     ["/graphql", JSON_BODY({ query: "query { deletedItems { id } }" })],
+    ["/graphql", JSON_BODY({ operationName: "OrderCancelReasons", extensions: { persistedQuery: { sha256Hash: "x" } } })],
+    ["/graphql", JSON_BODY({ query: "mutation { setAutoDelete(on: true) { ok } }" })],
     ["/projects/5", "delete=0"],
     ["/projects", "form-0-DELETE=&form[1][delete]="],
+    // What somebody wrote, what a setting or a right is called, and the name of a thing.
+    ["/tasks", "task=Cancel+the+gym"],
+    ["/tasks", "task=delete"],
+    ["/recipes", JSON_BODY({ title: "Soup", steps: [{ do: "Remove the lid and stir" }] })],
+    ["/contact", "operation=Cancel+or+change+a+booking&message=Hi"],
+    ["/run", JSON_BODY({ command: "rm file # delete it" })],
+    ["/tickets", "type=cancel&subject=Question"],
+    ["/settings", JSON_BODY({ notify: { on_delete: true } })],
+    ["/settings", JSON_BODY({ confirm_delete: true, auto_delete: true, show_trash: true })],
+    ["/settings", "display_name=Test&notify_on_delete=1"],
+    ["/roles", JSON_BODY({ name: "Editor", permissions: { edit: true, delete: true } })],
+    ["/roles", "name=Editor&permissions[5][delete]=1"],
+    ["/pay/session", JSON_BODY({ success_url: "/done", cancel_url: "/basket" })],
+    ["/products/trash-can/reviews", "rating=5"],
+    ["/basket/add/trash-can", "quantity=1"],
+    ["/api/tickets/5/close", ""],
+    ["/api/settings/autoDelete", "on=1"],
   ] as const) assert.equal(asks(address, body), false, `${address} ${body}`);
 });
 
-test("an address that says it deletes is told from one that is only called so", () => {
-  for (const address of ["/items/5/delete", "/delete/5", "/items/delete?id=5", "/trash", "/items/5/removeItem", "/remove_item/5", "/delete.php?id=5", "/remove-from-list/5", "/delete-account", "/account/delete", "/?remove_item=abc", "/items/5?action=delete", "/items?do=trash", "/items/5/%64elete", "/items/5/purge", "/blog/5/delete", "/items/item-delete/5", "/remove-from-list?item_id=5", "/items/5/move-to-trash"]) assert.equal(deletesWhenOpened(address), true, address);
-  for (const address of ["/blog/how-to-delete-photos", "/help/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/items/5/cancel", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0", "/items/remove-stains-500ml", "/list/removeFilter/12", "/list/remove-filter?filter_id=12", "/items/remove-stains?colour=5", "/p/12345/trash-can-50l", "/tools/remove-background-2026"]) assert.equal(deletesWhenOpened(address), false, address);
-  // What a page's script only reads: a list of what was thrown away is one.
-  for (const [address, deletes] of [["/api/trash", false], ["/api/list?folder=trash", false], ["/items/5/trash", true], ["/items/5/delete", true], ["/items?action=trash&id=5", true]] as const) assert.equal(deletesWhenOpened(address, false), deletes, address);
+test("an address that deletes when it is opened says so by a word of its own beside the thing, and a title, a list and a status are only called so", () => {
+  for (const address of ["/items/5/delete", "/items/delete/5", "/delete/5", "/items/delete?id=5", "/items/5/trash", "/delete.php?id=5", "/account/delete", "/items/5/%64elete", "/items/5/purge", "/blog/5/delete", "/items/5/removeItem", "/remove_item/5", "/list/deleteItem?id=5", "/?remove_item=abc", "/items?delete=5", "/items/5?action=delete", "/items?do=trash", "/items?action=trash&id=5"]) assert.equal(deletesWhenOpened(address), true, address);
+  for (const address of [
+    "/blog/how-to-delete-photos", "/help/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/items/5/cancel", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0", "/items/remove-stains-500ml", "/list/removeFilter/12", "/list/remove-filter?filter_id=12", "/items/remove-stains?colour=5", "/p/12345/trash-can-50l", "/tools/remove-background-2026",
+    // A title behind a number, a list called trash, a status, and what is looked for.
+    "/questions/12345/python-list-remove", "/t/cannot-delete/1234", "/movie/158015/the-purge", "/p/10391882/purge-tee", "/items/8842/magic-erase", "/tools/remove-pages?id=7", "/collections/trash", "/mail/trash", "/drive/trash/", "/trash", "/api/trash", "/items?status=trash", "/items?view=trash", "/items?trash=1", "/search?name=remove", "/search?search[term]=delete", "/tags/delete", "/reference/users/delete", "/glossary/purge",
+  ]) assert.equal(deletesWhenOpened(address), false, address);
 });
 
 test("nothing is deleted behind a harmless word, by a write or by an address that is opened, and a page about it opens", async () => {
@@ -401,6 +446,33 @@ test("nothing is deleted behind a harmless word, by a write or by an address tha
     assert.equal((await at.click("Yes K")).error, false);
     assert.equal((await at.browser.run("navigate", { url: "/blog/how-to-delete-photos" })).error, false);
     assert.deepEqual(reached(), ["POST /projects/5", "GET /blog/how-to-delete-photos"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("what a button adds to its form by its own name and value is read as its label is, and saving what only speaks of deleting works", async () => {
+  const form = (inner: string) => `<form method="post" action="/items/5">${inner}</form>`;
+  const shop = await site((hit, response) => page(response, hit.path !== "/" ? "<h1>Done</h1>" : `<h1>Are you sure?</h1>
+    ${form('<button name="submit" value="Delete">Yes A</button>')}${form('<button name="btnDelete" value="1">Yes B</button>')}${form('<button name="ctl00$lnkRemove" value="x">Yes C</button>')}${form('<button name="delete">Yes D</button>')}
+    ${form('<label>Note <input name="note"></label><button name="deleteItem" value="5">Yes E</button>')}${form('<input type="hidden" name="mode" value="delete"><button>Yes F</button>')}
+    ${form('<label>Name <input name="display_name"></label><label><input type="checkbox" name="confirm_delete" value="1" checked> Ask before something is deleted</label><button name="action" value="save">Save</button>')}
+    ${form('<input type="hidden" name="task" value="Cancel the gym"><button name="add" value="task">Add task</button>')}`));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  const sent = () => shop.hits.filter(({ method }) => method === "POST").length;
+  try {
+    for (const name of ["A", "B", "C", "D", "E"]) assert.match(wordsOf(await at.click(`Yes ${name}`)), /^Refused by a safeguard: this control deletes, removes or cancels something, and this run cannot tell that it is something the run made itself\. Nothing was done\.$/m, name);
+    // Enter in a field presses the form's first button.
+    await at.browser.run("left_click", { target: { type: "ref", ref: await at.refOf("Note", /textbox "Note"/) } });
+    assert.match(wordsOf(await at.browser.run("key", { text: "Return" })), /^Refused by a safeguard: this control deletes, removes or cancels something/m);
+    await at.click("Yes F");
+    assert.equal(sent(), 0);
+    await at.browser.run("navigate", { url: "/" });
+    assert.equal((await at.click("Save")).error, false);
+    await at.browser.run("navigate", { url: "/" });
+    assert.equal((await at.click("Add task")).error, false);
+    assert.deepEqual(shop.hits.filter(({ method }) => method === "POST").map(({ body }) => body), ["display_name=&confirm_delete=1&action=save", "task=Cancel+the+gym&add=task"]);
   } finally {
     await at.close();
     await shop.close();
@@ -1529,8 +1601,8 @@ test("a live connection is closed, the page works otherwise, and the agent and t
 /** What the report says where its record is empty: of the record, and not of the website. */
 const NOTHING_RECORDED = /^Nothing was recorded: the record of what was sent to the website holds no account, no form and no other change\.$/m;
 test("an address says by its own words that it does something, to a page that is opened and to what a script asks for", () => {
-  for (const [address, opens] of [["/add/12", true], ["/like/5", true], ["/items/5/vote", true], ["/list/addItem?id=5", true], ["/basket/increase/3", true], ["/add-to-list/5", true], ["/items/red-mug/like", false], ["/api/follow", false], ["/items/5?do=like", true], ["/unsubscribe-me/5", true]] as const) assert.equal(doesSomething(`http://x${address}`, opens), true, address);
-  for (const [address, opens] of [["/", true], ["/items/5", true], ["/submit", true], ["/blog/like-a-rolling-stone", true], ["/blog/add-a-room-to-your-house", false], ["/icons/like.svg", false], ["/js/add-to-list.js", false], ["/api/items?page=2", false], ["/search?q=add", true], ["/address/5", true], ["/likes/5", false]] as const) assert.equal(doesSomething(`http://x${address}`, opens), false, address);
+  for (const [address, opens] of [["/add/12", true], ["/like/5", true], ["/items/5/vote", true], ["/list/addItem?id=5", true], ["/basket/increase/3", true], ["/add-to-list/5", true], ["/items/red-mug/like", false], ["/api/follow", false], ["/items/5?do=like", true], ["/unsubscribe-me/5", true], ["/news/5/archive", true]] as const) assert.equal(doesSomething(`http://x${address}`, opens), true, address);
+  for (const [address, opens] of [["/", true], ["/items/5", true], ["/submit", true], ["/blog/like-a-rolling-stone", true], ["/blog/add-a-room-to-your-house", false], ["/icons/like.svg", false], ["/js/add-to-list.js", false], ["/api/items?page=2", false], ["/search?q=add", true], ["/address/5", true], ["/likes/5", false], ["/archive/2024", true], ["/archive/2024", false], ["/blog/archive/2024", true], ["/news/2024/update", true], ["/shop/77/enamel-pin", true]] as const) assert.equal(doesSomething(`http://x${address}`, opens), false, address);
 });
 
 test("a change made by an address, a picture or a script that reads is said to be not known, and an account given that way is counted", async () => {
