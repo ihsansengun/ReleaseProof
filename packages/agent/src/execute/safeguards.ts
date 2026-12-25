@@ -1224,6 +1224,9 @@ export function actsWhenOpened(address: string): boolean {
   return [address, decoded(address)].some((one) => UNSUBSCRIBES.test(one) || (ENDS_AN_ACCOUNT.test(one) && CONFIRMED.test(one)));
 }
 
+/** The same of an address as it is given, as a script for the page (`agent/press.ts`), made of the very same patterns. */
+export const ACTS_WHEN_OPENED = `(address) => ${UNSUBSCRIBES}.test(address) || (${ENDS_AN_ACCOUNT}.test(address) && ${CONFIRMED}.test(address))`;
+
 /** An address with each run of percent-escapes read as the characters it stands for. A run that stands for none is left as written. */
 function decoded(address: string): string {
   return address.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {

@@ -2737,14 +2737,16 @@ export class AgentBrowser {
     if (touched) for (const kind of ["touchstart", "touchend"] as const) if (!heard.includes("changed")) heard.push(await this.gate.finger(on, kind, place));
     const changed = heard.includes("changed");
     // All of it is sent at once, as each part is judged where it lands: a page that draws itself anew all the time gets few chances to do so in between.
-    if (!changed && !heard.includes("taken")) await this.page.mouse.click(spot.x, spot.y, { clickCount: count });
-    const done = await this.struck(count, spot, touched);
+    const clicks = !changed && !heard.includes("taken");
+    if (clicks) await this.page.mouse.click(spot.x, spot.y, { clickCount: count });
+    const done = await this.struck(count, spot, touched, clicks);
     return changed && done.words === "" ? { verb: "Touched", words: " The page went away as it was touched, or could not be told of the touch: nothing was pressed. See what it did." } : done;
   }
 
   /** What came of a press once it is over, by what the gate stopped of it. Where the page heard nothing of it, the step has failed. */
-  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean): Promise<Struck> {
+  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean): Promise<Struck> {
     const stopped = await this.gate.over();
+    if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The browser made no click of it: what lay there is switched off, or the page took it away as it was pressed. See what the page did." };
     if (!stopped) return { verb: "Clicked", words: "" };
     const other = await this.instead(stopped, spot);
     const see = "See what the page did, and click that by itself if you mean to.";
@@ -2966,7 +2968,7 @@ export class AgentBrowser {
       // By reference the browser checks first that the click would reach the element: one covered by another is not clicked, and the model is told what covers it.
       else if (target.type === "ref") {
         const clicked = await this.locator(target.ref).click({ timeout: 4_000 }).catch((error: unknown) => ({ error }));
-        done = await this.struck(count, undefined, false);
+        done = await this.struck(count, undefined, false, clicked === undefined);
         if (clicked && done.words === "") throw clicked.error;
       }
     } catch (error) {

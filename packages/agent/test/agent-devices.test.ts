@@ -332,6 +332,28 @@ const PAGES: Record<string, string> = {
   "/drawn-links": html("Drawn", `<img usemap="#map" alt="Shop" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(20, 100, 300, 60)}"><map name="map"><area shape="rect" coords="0,0,300,60" href="/found" alt="Teas"></map>
     <svg style="${place(20, 200, 300, 60)}"><a href="/found"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 300, 300, 60)}"><a xlink:href="/found"><rect width="300" height="60" fill="#cde"/></a></svg>
     <svg style="${place(20, 400, 300, 60)}"><a xlink:href="/unsubscribe"><rect width="300" height="60" fill="#cde"/></a></svg>`),
+  // Addresses that are set as a link or a button is pressed, on the way down ("mousedown") and as the page hears of the press ("click"): what the address was, and what it becomes.
+  ...Object.fromEntries(["mousedown", "click"].flatMap((when) => Object.entries({
+    "through": ["/cart", "/out?url=%2Fcart&id=7"], "stamped": ["/orders?of=me", "/orders?of=me&at=1760000000"], "elsewhere-on-it": ["/teas?page=2", "/found/3"],
+    "orders": ["/teas", "/order-now"], "asks": ["/teas", "/out?url=%2Fteas&do=confirm"], "written": ["/teas", "/out?%63onfirm=1"], "leaves-out": ["/news", "/news?optout=1"], "ends": ["/account/close", "/account/close?token=9f8e7d6c5b4a39281706f5e4d3c2b1a0"],
+    "off": ["/teas", "https://elsewhere.example/teas"], "runs": ["javascript:void 0", "javascript:fetch('/order-now')"],
+  }).flatMap(([kind, [was, is]]) => [
+    [`/set-link-${kind}-${when}`, html("Set", `<a id="one" href="${was}" style="${place(20, 100, 300, 60)}">Continue</a><script>const one = document.getElementById("one"); one.addEventListener("${when}", () => { one.href = "${is}"; });</script>`)],
+    [`/set-form-${kind}-${when}`, html("Set", `<form action="${was}"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("${when}", () => { one.form.action = "${is}"; });</script>`)],
+  ]))),
+  // The same where more than the address changes: the words of the link as well, the way the form is sent, and which form it is.
+  "/set-named": html("Set", `<a id="one" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.href = "/found/3"; one.textContent = "Go on"; });</script>`),
+  "/set-posted": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.form.method = "post"; one.form.action = "/found/3"; });</script>`),
+  "/set-other": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><form id="other" action="/found/3"></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.setAttribute("form", "other"); });</script>`),
+  "/set-another": html("Set", `<a href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>document.querySelector("a").addEventListener("mousedown", (event) => { event.currentTarget.outerHTML = '<a href="/found/3" style="${place(20, 100, 300, 60)}">Continue</a>'; });</script>`),
+  // A list that is made longer by script: its first listener gives the link its next address, and the second takes the press for the page. And a page that names itself anew before it does so.
+  "/set-twice": html("Set", `<a id="one" href="/teas?page=2" style="${place(20, 100, 300, 60)}">More teas</a><p id="out" style="${place(20, 320, 300, 40)}">Not heard.</p><script>
+    const one = document.getElementById("one"); one.addEventListener("click", () => { one.href = "/teas/3"; });
+    document.addEventListener("click", (event) => { event.preventDefault(); document.getElementById("out").textContent = "Heard."; });
+  </script>`),
+  "/set-renamed": html("Set", `<a href="teas/green" style="${place(20, 100, 300, 60)}">Green tea</a><p id="out" style="${place(20, 320, 300, 40)}">Not heard.</p><script>
+    document.addEventListener("click", (event) => { history.pushState({}, "", event.target.href); event.preventDefault(); document.getElementById("out").textContent = "Heard."; });
+  </script>`),
   // Controls that show more of themselves while the pointer is on them: tools at the end of a row, a card with its button, a hint, and an icon's. The place they are
   // pressed at (170, 130) is not on those words.
   ...Object.fromEntries(Object.entries({
@@ -1553,6 +1575,26 @@ describe("a test on the devices its brief names", () => {
   test("a part of a picture that is a link, and a link in a drawing, are read as links and followed", async () => {
     for (const y of [130, 230, 330]) assert.match((await orders("/drawn-links", use("left_click", { target: at(170, y) }))).page, /Found/, String(y));
     assert.match((await orders("/drawn-links", use("left_click", { target: at(170, 430) }))).said, /Refused by a safeguard/);
+  });
+
+  test("a link or a form that is given another address as it is pressed is followed on the same site, by the rules on addresses", async () => {
+    const outcomes = async (kinds: readonly string[], devices = [wide(), phone()]) => {
+      const made: { path: string; page: string; asked: string[]; said: string; name: string }[] = [];
+      for (const device of devices) for (const startPath of kinds) made.push({ path: startPath, ...(await orders(startPath, there, device)), asked: asked.map((one) => one.path).filter((one) => one !== startPath) });
+      return made;
+    };
+    const all = (kinds: readonly string[]) => kinds.flatMap((kind) => ["link", "form"].flatMap((what) => ["mousedown", "click"].map((when) => `/set-${what}-${kind}-${when}`)));
+    for (const one of await outcomes(all(["through", "stamped", "elsewhere-on-it"]))) assert.ok(one.asked.some((path) => /^\/(out|orders|found)/.test(path)), `${one.name} ${one.asked}`);
+    for (const one of await outcomes([...all(["orders", "off", "runs"]), ...all(["asks", "written", "leaves-out", "ends"]).filter((startPath) => startPath.includes("-link-")), "/set-named", "/set-posted", "/set-other"], [wide()])) {
+      assert.deepEqual(one.asked.filter((path) => path !== "/favicon.ico"), [], one.name);
+      assert.match(one.said, /not checked, so it was not (pressed|followed)/, one.name);
+    }
+    // One that is put in the place of the link takes the press for itself in no browser: that no click came of it is said.
+    for (const one of await outcomes(["/set-another"])) {
+      assert.deepEqual(one.asked.filter((path) => path !== "/favicon.ico"), [], one.name);
+      assert.match(one.said, /^Pressed [^]*made no click of it/, one.name);
+    }
+    for (const one of await outcomes(["/set-twice", "/set-renamed"])) assert.match(one.page, /(?<!Not )[Hh]eard\./, one.name);
   });
 
   test("a link that takes a note along as it is pressed is followed, and one that takes along what is to be done is not", async () => {

@@ -9,7 +9,7 @@
 // or in a frame nobody looked at, is stopped as well.
 import { randomBytes } from "node:crypto";
 import { selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type Page } from "playwright";
-import { ALARMS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.ts";
+import { ACTS_WHEN_OPENED, ALARMS, DESTRUCTIVE_PATH, READ_CONTROL, type ControlFacts } from "../execute/safeguards.ts";
 
 /**
  * The world of script the engine has for itself in every document: it sees the page, and the page does not see it. The
@@ -30,7 +30,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const read = (el, pressed) => {
     const ownWords = true;
     ${READ_CONTROL}
-    return { facts, within, thing: within || pressable, part: pressable || el, holds, seenOn, piece };
+    return { facts, within, thing: within || pressable, part: pressable || el, by: submits ? form : anchor, holds, seenOn, piece };
   };
   const alarms = ${ALARMS};
   const among = (some, all) => some.every((one) => all.includes(one));
@@ -43,15 +43,22 @@ const gate = (channel: string, bell: string): string => `(() => {
     return { submits, method, to, here: place !== undefined && page === location.href.split("#")[0] ? place : null };
   };
   const leadsOf = ({ submits, method, action, href }) => leading(submits, method, submits ? action : href);
-  // A link may take a note along as it is pressed, as sites do to count what leads where: it is the same page, asked for all it was asked
-  // for before, and nothing of what is added acts.
-  const noted = (now, was) => {
-    if (!URL.canParse(now) || !URL.canParse(was)) return false;
-    const [one, other] = [new URL(now), new URL(was)];
-    const asked = [one, other].map((address) => Array.from(address.searchParams, ([name, value]) => name + "=" + value));
-    return one.origin === other.origin && one.pathname === other.pathname && one.hash === other.hash && among(asked[1], asked[0]) && !${ACTS}.test(asked[0].filter((part) => !asked[1].includes(part)).join("&"));
+  const alike = (now, was) => now.submits === was.submits && now.method === was.method && (now.to === was.to || (now.here !== null && now.here === was.here));
+  // An address may be set as a link or a button is pressed: to count what leads where, or to send what is written to a preview. The very same
+  // link or form may be given another on its site, sent the same way, where neither the address as a whole nor what is new in it acts.
+  const plain = (text) => { try { return decodeURIComponent(text); } catch (error) { return text; } };
+  const opens = ${ACTS_WHEN_OPENED};
+  const mayLead = (now, was) => {
+    if (now.submits !== was.submits || now.method !== was.method || !URL.canParse(now.to) || !URL.canParse(was.to)) return false;
+    const [to, from] = [new URL(now.to), new URL(was.to)];
+    if (to.origin !== from.origin || !to.protocol.startsWith("http")) return false;
+    const parts = (url) => [...url.pathname.split("/"), ...url.search.slice(1).split("&"), url.hash.slice(1)];
+    // The address it had, taken along as it was ("/out?url=/teas"), is nothing new.
+    const had = parts(from), whole = [from.href, from.pathname + from.search + from.hash, from.pathname];
+    const fresh = parts(to).filter((part) => !had.includes(part)).map(plain).map((part) => whole.includes(part.split("=").slice(1).join("=")) ? part.split("=")[0] : part).join("&");
+    const address = to.pathname + to.search + to.hash;
+    return !${ACTS}.test(fresh) && !${DESTRUCTIVE_PATH}.test(fresh) && !opens(address) && !opens(plain(address));
   };
-  const alike = (now, was) => now.submits === was.submits && now.method === was.method && (now.to === was.to || (now.here !== null && now.here === was.here) || (!now.submits && now.to !== null && was.to !== null && noted(now.to, was.to)));
   const summed = (facts) => ({ leads: leadsOf(facts), name: facts.name, said: facts.said, alarms: alarms(facts) });
   const look = (el, pressed) => { const { facts, ...where } = read(el, pressed); return { el, ...where, ...summed(facts) }; };
 
@@ -88,7 +95,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     if (!(among(now.alarms.own, was.alarms.own) || (arriving && showsMore(now, was))) || !among(now.alarms.around, [...was.alarms.around, ...was.alarms.own]) || !among(now.alarms.form, was.alarms.form)) return false;
     // What holds the control hears a press of it as well: where the page keeps the rest of the press for that part, it is no more.
     if (was.within && !now.within && now.holds(now.el, was.within)) return now.leads.to === null;
-    if (!alike(now.leads, was.leads)) return false;
+    if (!alike(now.leads, was.leads) && !(now.by === was.by && now.name === was.name && mayLead(now.leads, was.leads))) return false;
     // Another that reads the same is what was checked, drawn anew. The same one may have other words by now: they were just held to the rules.
     if (now.name !== "" && now.name === was.name) return true;
     if (now.within || was.within) return now.within === was.within;
@@ -119,15 +126,16 @@ const gate = (channel: string, bell: string): string => `(() => {
    * Once the page has heard of an event, the browser goes where the control leads by then, or sends its form where it is
    * sent by then. So that is looked at after each thing the page changes while it hears of it, wherever in the page: another
    * base for its addresses, or a button put into another form, is no change of the control. Nor is a new address of the
-   * page itself, of which the page's own world tells (\`doorbell\`). \`leads\`: where it may.
+   * page itself, of which the page's own world tells (\`doorbell\`). \`was\`: what it may lead to, and by which link or form.
    */
-  const watch = (event, on, pressed, leads) => {
+  const watch = (event, on, pressed, was) => {
     forget();
-    led = leads;
+    led = was;
     again = () => {
       if (event.eventPhase === 0 || event.defaultPrevented) return forget();
       try {
-        if (alike(look(on, pressed).leads, leads)) return;
+        const now = look(on, pressed);
+        if (alike(now.leads, was.leads) || (now.by === was.by && mayLead(now.leads, was.leads))) return;
       } catch (error) {}
       forget();
       stop(event, on, "leads");
@@ -138,8 +146,11 @@ const gate = (channel: string, bell: string): string => `(() => {
   // And where the browser says itself that a press takes it somewhere, that is held to as well, also for a kind of link the reading knows
   // nothing of. It says nothing in a frame that is walled off from its site, or that a script filled.
   navigation.addEventListener("navigate", (event) => {
-    if (!event.userInitiated || !event.sourceElement || led === null || alike(leading(led.submits, led.method, event.destination.url), led)) return;
-    stop(event, event.sourceElement, "leads");
+    const by = event.sourceElement;
+    if (!event.userInitiated || !by || led === null) return;
+    const now = leading(led.leads.submits, led.leads.method, event.destination.url);
+    if (alike(now, led.leads) || ((by === led.by || by.form === led.by) && mayLead(now, led.leads))) return;
+    stop(event, by, "leads");
   }, true);
 
   const judge = (event) => {
@@ -168,7 +179,7 @@ const gate = (channel: string, bell: string): string => `(() => {
       if (up) held.delete(comesUp[event.type]);
       else if (event.type.endsWith("down")) held.add(event.type);
       if (event.type === "click") clicks += 1;
-      if (event.type === "click" || event.type === "keypress") watch(event, on, key, was && now.leads.to !== null ? was.leads : now.leads);
+      if (event.type === "click" || event.type === "keypress") watch(event, on, key, was && now.leads.to !== null ? was : now);
     } catch (error) {
       stop(event, on);
     }
@@ -179,7 +190,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     if (stopped) return halt(event);
     const by = event.submitter;
     const was = step.allowed.find((one) => one.leads.submits && (by === null ? one.el.form === event.target : one.within === by || one.el === by));
-    if (was) watch(event, was.el, by === null, was.leads);
+    if (was) watch(event, was.el, by === null, was);
   };
   // Added again, a listener stays where it is. Where the page was written anew, which takes every listener away, it is the first again.
   const listen = () => {
@@ -215,6 +226,7 @@ const gate = (channel: string, bell: string): string => `(() => {
       // Asked once for each thing the step was let through on: the first answer stands.
       if (was) last = was.on;
       step = stopped = null;
+      clicks = 0;
       return said;
     },
     which: () => {
@@ -339,6 +351,8 @@ export class PressGate {
   private began = 0;
   /** Something of each page the gate was opened in for the step under way, by which it is spoken to. */
   private opened: ElementHandle<Element>[] = [];
+  /** Whether the browser made no click of the last press, as far as every page it was opened in could tell. */
+  unclicked = false;
 
   constructor(private readonly page: Page) {}
 
@@ -396,14 +410,16 @@ export class PressGate {
 
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */
   async over(): Promise<Stopped | undefined> {
-    const asked = async (by: ElementHandle<Element> | undefined) => {
+    this.unclicked = true;
+    const asked = async (by: ElementHandle<Element> | undefined, all = false) => {
       const said = by && (await this.say(by, { do: "over", began: this.began }));
+      if (said ? said.clicks : all) this.unclicked = false;
       return by && said?.stopped ? { said, by } : undefined;
     };
     let found: Awaited<ReturnType<typeof asked>>;
     // Each is asked, for that shuts it; the first that was stopped is what is told of.
     for (const by of this.opened.splice(0)) {
-      const one = await asked(by);
+      const one = await asked(by, true);
       found ??= one;
     }
     // What the page it began in heard of it says nothing of the rest: another frame may lie under the pointer by then.
