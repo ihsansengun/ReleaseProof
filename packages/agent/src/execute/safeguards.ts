@@ -1672,13 +1672,15 @@ const ONLY_AN_ADDRESS = /^(e ?mails?|mails?|e ?mail address(es)?|address(es)?)$/
 /**
  * Whether a write would reach somebody who is not the test's own: it holds an address that the test may not write to
  * (`mayReceive`), and the test typed it (`typed`), or the field it stands in says to whom something goes, or no field
- * tells whose it is. The address of whoever sells a thing, sent along with the thing, is none.
+ * tells whose it is, or a message that the test typed is sent along with it. The address of whoever sells a thing, sent
+ * along with the thing, is none.
  */
 export function writesToStranger(url: URL, body: string, mayReceive: (address: string) => boolean, typed: readonly string[]): boolean {
   const strange = (text: string): string[] => (text.match(ADDRESS) ?? []).map((one) => one.toLowerCase()).filter((one) => !mayReceive(one));
   const wrote = new Set(typed.flatMap(strange));
   const carried = addressesIn(url, body).map((one) => one.toLowerCase()).filter((one) => !mayReceive(one));
   if (carried.length === 0) return false;
+  if (topFieldsOf(url, body).some(([key, value]) => typeof value === "string" && MESSAGE_FIELD.test(words(key)) && typed.some((text) => text.trim() !== "" && value.includes(text.trim())))) return true;
   /** Each address in a field that is read here, and whether that field says that something goes to it. */
   const goes = new Map<string, boolean>();
   const walk = (value: unknown, names: readonly string[]): void => {
@@ -3319,16 +3321,18 @@ export class SessionGuard {
     const namesSomebody = says.some((name) => TO_OTHERS.test(name));
     if (this.mayChange && plainLink && namesSomebody) {
       const [here, exactly] = this.pagesHere();
-      // Under the same address, with another query, it is another page.
-      const sameAddress = pageOf(facts.href!) === here && withQuery(facts.href!) !== exactly;
-      this.leadsToSomebody = sameAddress ? { to: withQuery(facts.href!), from: exactly } : { to: pageOf(facts.href!), from: here };
+      // Under the same address, each query is a page of its own.
+      this.leadsToSomebody = pageOf(facts.href!) === here ? { to: withQuery(facts.href!), from: exactly } : { to: pageOf(facts.href!), from: here };
     }
     if ((namesSomebody && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
     if (facts.submits) {
       const toOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));
-      const foreign = facts.fields.some((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.mayReceive(address)));
+      const strange = facts.fields.filter((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.mayReceive(address)));
+      // In an agent's functional test the address of whoever sells a thing may go along with it, where nobody is written to.
+      const beside = ({ type, text }: ControlFacts["fields"][number]): boolean => this.mayChange && type === "hidden" && !RECIPIENT.test(words(text)) && !ONLY_AN_ADDRESS.test(words(text).trim()) && !facts.fields.some((f) => f.type === "textarea" || (f.type !== "hidden" && MESSAGE_FIELD.test(words(f.text))));
+      const foreign = strange.some((f) => !beside(f));
       if ((toOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
       const ours = (value: string): boolean => this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase());
       if (this.mayChange && goesToSomebody(facts.fields, ours)) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");

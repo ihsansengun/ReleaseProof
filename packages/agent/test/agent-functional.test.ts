@@ -584,6 +584,11 @@ test("a stranger's address stops a write where the test typed it or where it say
   assert.equal(stops("", [], "http://shop.localhost/invite/anna%40company.com"), true);
   assert.equal(stops("", [], "http://shop.localhost/x?to=anna%40company.com"), true);
   for (const body of [JSON.stringify({ id: 5, seller: { email: anna } }), JSON.stringify({ item: { maker: { name: "Anna", contact: anna } } }), JSON.stringify({ state: { page: { owner: anna } } }), "item[seller_email]=anna%40company.com&id=5", JSON.stringify({ email: "sam@test.example" }), "a=1", ""]) assert.equal(stops(body), false, body);
+  // A message the test typed goes to whoever's address is sent along with it.
+  for (const body of [JSON.stringify({ seller: { email: anna }, message: "Is it still there?" }), "seller_email=anna%40company.com&message=Is+it+still+there%3F"]) {
+    assert.equal(stops(body, ["Is it still there?"]), true, body);
+    assert.equal(stops(body), false, body);
+  }
   // What the test typed is its own doing, wherever a page puts it.
   assert.equal(stops(JSON.stringify({ item: { note: `ask ${anna}` } }), ["ask Anna@company.com"]), true);
 });
@@ -592,6 +597,7 @@ test("an action sends nothing that holds a stranger's address, and the website's
   const script = (name: string, to: string) => `<button onclick="fetch('/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: '${to}', text: 'A test' }) })">${name}</button>`;
   const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Team</h1>${script("One", "anna.real@company.com")}${script("Two", "info@shop.localhost")}${script("Three", "anna@shop.localhost")}
     <button onclick="fetch('/notes/bob%40company.com', { method: 'POST' })">Four</button><button onclick="fetch('/basket', { method: 'POST', body: JSON.stringify({ id: 5, seller: { email: 'anna.real@company.com' } }) })">Eight</button>
+    <form method="post" action="/lines"><input type="hidden" name="seller_email" value="anna.real@company.com"><button>Nine</button></form><form method="post" action="/told"><input type="hidden" name="seller_email" value="anna.real@company.com"><textarea name="message">Hello</textarea><button>Ten</button></form>
     <form method="post" action="/share"><label>Send to <select name="to"><option value="bob@company.com">Bob</option></select></label><button>Five</button></form>
     <form method="post" action="/write"><input type="hidden" name="recipient" value="sales@shop.localhost"><label>Message <textarea name="message">Hello</textarea></label><button>Six</button></form>
     <form method="post" action="/write"><input type="hidden" name="recipient" value="anna@shop.localhost"><button>Seven</button></form>`));
@@ -611,7 +617,11 @@ test("an action sends nothing that holds a stranger's address, and the website's
     await at.click("Eight");
     await at.session.page.waitForTimeout(150);
     assert.equal((await at.click("Six")).error, false);
-    assert.deepEqual(sent(), ["/notes", "/basket", "/write"]);
+    await at.browser.run("navigate", { url: "/" });
+    assert.equal((await at.click("Nine")).error, false);
+    await at.browser.run("navigate", { url: "/" });
+    assert.match(wordsOf(await at.click("Ten")), /^Refused by a safeguard: this form would send to an address the run did not make/m);
+    assert.deepEqual(sent(), ["/notes", "/basket", "/write", "/lines"]);
   } finally {
     await at.close();
     await shop.close();
@@ -753,6 +763,7 @@ test("the page a link to write to somebody stands on is as it was once the windo
     const which = new URLSearchParams(hit.query).get("page");
     if (hit.method === "POST") return page(response, "<h1>Done</h1>");
     if (hit.path === "/ask" || which === "ask") return page(response, `<h1>Ask Anna</h1>${ask}`);
+    if (which === "cup") return page(response, `<h1>Cup</h1><a href="#ask">Contact the maker</a> <a href="#write">Message the host</a><div id="write">${ask}</div>`);
     return page(response, `<h1>Mug</h1>${find}<a href="/ask">Contact seller</a> <a href="/index?page=ask&amp;of=5">Message the owner</a>`);
   });
   const at = await browserOn(shop.baseUrl, { limits: functional() });
@@ -772,6 +783,14 @@ test("the page a link to write to somebody stands on is as it was once the windo
       await at.session.page.waitForTimeout(100);
       assert.deepEqual(sent(), Array(index + 1).fill("/find"));
     }
+    // Nor does a place on one of them stand for all of them.
+    await at.browser.run("navigate", { url: "/index?page=cup" });
+    assert.equal((await at.click("Message the host", "link")).error, false);
+    await fill("Message", "Is it still there?");
+    assert.equal((await at.click("Send")).error, true);
+    await at.browser.run("navigate", { url: "/index?page=mug" });
+    await fill("Search", "blue mugs");
+    assert.equal((await at.click("Look")).error, false);
   } finally {
     await at.close();
     await shop.close();
