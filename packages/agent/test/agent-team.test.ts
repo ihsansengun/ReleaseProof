@@ -586,6 +586,9 @@ describe("putting the parts together", () => {
     const two = put(four, [[1, 1], [1, 1]]);
     assert.deepEqual(two.shares, ["d1+d2 | accept+reject | c1", "d3+d4 | accept | c1"]);
     assert.equal(two.checks[0]!.note, "On desktop, 1280×800 and phone, 412×839: holds. Accepting cookies and refusing cookies are not both known to have been tried on phone, 412×839. Fine. On desktop, 800×1000 and phone, 360×700, told to accept cookies: holds. Fine.");
+    // Beside a part that had too few, one that had enough is said of each of its devices apart where it was not told the same.
+    const five = briefOf(1, 0, { on: [wide, phone, tablet, small], cookies: [said("accept"), { ...said("reject"), devices: ["d2", "d3"] }] });
+    assert.equal(put(five, [[1, 2], [1, 1]]).checks[0]!.note, "On desktop, 1280×800, told to accept cookies, and on phone, 412×839, told to accept cookies and to refuse cookies in turn: holds. Fine. On desktop, 800×1000 and phone, 360×700: holds. Accepting cookies and refusing cookies are not both known to have been tried on desktop, 800×1000. Fine.");
   });
 
   test("what a part was told to do with a cookie notice is said of each of its devices apart, where it is not the same", () => {
