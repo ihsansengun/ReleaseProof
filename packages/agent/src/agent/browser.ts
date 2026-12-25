@@ -2746,7 +2746,7 @@ export class AgentBrowser {
   /** What came of a press once it is over, by what the gate stopped of it. Where the page heard nothing of it, the step has failed. */
   private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean): Promise<Struck> {
     const stopped = await this.gate.over();
-    if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The browser made no click of it: what lay there is switched off, or the page took it away as it was pressed. See what the page did." };
+    if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The browser made no click of it, as where what is pressed is switched off, goes away or is covered meanwhile. See what the page did." };
     if (!stopped) return { verb: "Clicked", words: "" };
     const other = await this.instead(stopped, spot);
     const see = "See what the page did, and click that by itself if you mean to.";
