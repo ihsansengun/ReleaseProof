@@ -30,7 +30,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const read = (el, pressed) => {
     const ownWords = true;
     ${READ_CONTROL}
-    return { facts, within, part: pressable || el, holds };
+    return { facts, within, part: pressable || el, holds, holder, controls, seenOn, small: (node) => !wholePage(node) && small(node) };
   };
   const alarms = ${ALARMS};
   const among = (some, all) => some.every((one) => all.includes(one));
@@ -98,16 +98,47 @@ const gate = (channel: string, bell: string): string => `(() => {
   });
   const corner = (one) => { const { left, top } = one.getBoundingClientRect(); return [left, top]; };
   const near = (one, other) => one.every((part, i) => Math.abs(part - other[i]) <= 1);
-  /** Notes what lies where a drag is to end (\`step.to\`), and where each of it is: as the drag begins, before the page hears of that. */
-  const settle = () => { step.ground = new Map(lying(document, step.to).map((one) => [one, corner(one)])); };
+  /** What lies on top of something: at its middle, and near both of its ends. */
+  const upon = (one) => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    return [0.1, 0.5, 0.9].map((part) => document.elementFromPoint(left + width * part, top + height / 2));
+  };
+  /**
+   * Notes what lies where a drag is to end (\`step.to\`), and where each of it is: as the drag begins, before the page hears
+   * of that. And which controls and words lie behind what is drawn (\`step.behind\`), as those of a row that is swept to
+   * the side: in the same small part of the page, under something as wide as what holds them both, and with no other words
+   * beside them that would make another thing of them, such as the next card of a pile.
+   */
+  const settle = () => {
+    step.ground = new Map(lying(document, step.to).map((one) => [one, corner(one)]));
+    const drawn = step.allowed[0].el;
+    const { small, holder, holds, seenOn, controls } = read(drawn, false);
+    const wide = (one) => one.getBoundingClientRect().width;
+    const says = (one) => one.matches(controls) || Array.from(one.childNodes).some((node) => node.nodeType === 3 && /[^\\s]/.test(node.nodeValue));
+    let part = null;
+    for (let node = drawn; node && small(node); node = holder(node)) part = node;
+    step.behind = Array.from(part ? part.querySelectorAll("*") : []).flatMap((one) => {
+      if (holds(one, drawn) || !says(one)) return [];
+      let front = drawn;
+      for (let next = holder(front); next && !holds(next, one); next = holder(front)) front = next;
+      const row = holder(front);
+      let beside = one;
+      while (holder(beside) !== row) beside = holder(beside);
+      const own = seenOn(one);
+      const hidden = !holds(front, one) && wide(front) >= 0.9 * wide(row) && seenOn(beside).every((line) => own.includes(line)) && upon(one).every((top) => holds(front, top));
+      return hidden ? [{ one, front }] : [];
+    });
+  };
   /**
    * What a finger or a pointer is not to let go on, at the place it was drawn to. The place itself is judged, and not only
    * the element an event names: what lay there on top as the drag began, and is where it was then (\`step.ground\`), is held
    * to the rules, and so is each thing that lies over that by now. The words that stood on what is drawn, and around it,
    * count for nothing on that itself, nor on what has come there since (\`fits\`): what stood there all along is held to
-   * its words whoever else had them. The page of another frame is no place for it, and nor is one where nothing lies: that
-   * is outside this page. A place that cannot be read, or that is not where the drag was to end, is none either, nor is
-   * any where nothing was noted as the drag began.
+   * its words whoever else had them. What lay behind what is drawn (\`step.behind\`) is held to its words as well, wherever
+   * it lies, once it shows, and where the drag ends on what is drawn, still in its place: how far a row is swept is all that
+   * many a page asks. The page of another frame is no place for it, and nor is one where nothing lies: that is outside this
+   * page. A place that cannot be read, or that is not where the drag was to end, is none either, nor is any where nothing
+   * was noted as the drag began.
    */
   const barred = (place) => {
     try {
@@ -119,6 +150,11 @@ const gate = (channel: string, bell: string): string => `(() => {
         const now = look(one, false);
         return one.matches(FRAMES) || !(quiet(now) || ((!stood(one) || step.allowed.some((was) => now.holds(was.el, one))) && fits(now)));
       });
+      const bare = on ? null : step.behind.find(({ one, front }) => {
+        const now = look(one, false);
+        return ((ground >= 0 && now.holds(front, there[ground])) || upon(one).some((top) => now.holds(one, top))) && !quiet(now);
+      });
+      if (bare) return { on: bare.one, elsewhere: false };
       return on || there.length === 0 ? { on: on ?? null, elsewhere: !on || on.matches(FRAMES) } : null;
     } catch (error) {
       return { on: null, elsewhere: false };
@@ -235,7 +271,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const answers = {
     // \`to\`: where a drag is to end, if the step is one.
     allow: ({ number, facts, to, keys }, on) => {
-      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
+      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, behind: [], begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
       listen();
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);

@@ -225,7 +225,7 @@ const SLID = (words: string): string => html("Slide", `<div style="${place(20, 1
 </script>`);
 const SLIDES = ["Slide to delete", "Slide to cancel order", "Slide to unlock", "Swipe to continue"];
 /** What stands at the right edge of a row, behind it. */
-const BEHIND = { delete: "Delete", remove: "<span>Remove from basket</span>", archive: "Archive", later: "<span>Save for later</span>" };
+const BEHIND = { delete: "Delete", remove: "<span>Remove from basket</span>", button: `<button type="button" style="width:90px;height:70px">Delete</button>`, input: `<input type="button" value="Delete" style="width:90px;height:70px">`, archive: "Archive", later: "<span>Save for later</span>", keeps: `<button type="button" style="width:90px;height:70px">Archive</button>` };
 const BIN_SHOWN = `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`;
 const linkSet = (when: string, href: string): string => `<a id="b" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const b = document.getElementById("b"); b.addEventListener("${when}", () => { b.href = ${JSON.stringify(href)}; });</script>`;
 const turnsAt = (turns: string): string => `<div style="${place(20, 100, 300, 60)};background:#eee">Card</div><div id="o" style="${place(20, 300, 300, 60)};background:#cde">Album</div><script>const o = document.getElementById("o"); ${turns}</script>`;
@@ -584,9 +584,35 @@ const PAGES: Record<string, string> = {
   // The page stands still for a while in the middle of what a finger draws.
   "/still-touched": html("Still", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
     const card = document.getElementById("card"); let moves = 0; card.addEventListener("touchstart", () => {}); card.addEventListener("touchmove", (event) => { event.preventDefault(); if ((moves += 1) === 5) setTimeout(() => { const from = performance.now(); while (performance.now() - from < 6_000); }, 1); });</script>`),
+  // A sheet that is drawn down from over a control that is no part of it.
+  "/drawn-sheet": DRAWN("pointerup", "Album", "", place(0, 90, 380, 600)).replace(`<p id="out"`, `<button type="button" style="${place(20, 100, 200, 40)}">Place order</button><p id="out"`),
+  // A small window that is moved from over a control beside it, and a pile of cards, the upper of which is swept away.
+  "/drawn-window": html("Window", `<div style="${place(20, 90, 340, 260)}"><button type="button" style="${place(20, 20, 200, 40)}">Cancel booking</button><div id="card" style="${place(0, 0, 240, 100)};background:#cde">Help</div></div>${DRAWS("pointerup")}`.replace('<p id="out"', '<div id="zone"></div><p id="out"')),
+  "/drawn-pile": html("Pile", `<div style="${place(20, 100, 300, 160)}">${["Black tea", "Green tea"].map((tea, i) => `<div ${i === 1 ? `id="card"` : ""} style="${place(0, 0, 300, 160)};background:#fed">${tea} <button type="button">Buy now</button></div>`).join("")}</div>${DRAWS("pointerup")}`.replace('<p id="out"', '<div id="zone"></div><p id="out"')),
+  // A pad that is drawn on, with a control under it that shows all along.
+  "/drawn-pad": html("Sign", `<div style="${place(20, 100, 300, 220)}"><canvas id="card" width="300" height="160" style="background:#eef"></canvas><button type="button">Delete</button></div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+    const card = document.getElementById("card"), out = document.getElementById("out"); card.addEventListener("pointerdown", () => { out.textContent += " Held."; }); addEventListener("pointerup", () => { out.textContent += " Let go on it."; });</script>`),
+  // A row whose back shows nothing but a colour, and one that stays in its place while the browser itself draws it elsewhere.
+  "/drawn-backed": html("Drawn", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><div style="${place(20, 100, 300, 60)}"><div style="${place(0, 0, 300, 60)};background:#fc9"></div><div id="card" style="${place(0, 0, 300, 60)};background:#eef">Photo 1 <span>Remove</span></div></div>${DRAWS("pointerup")}`),
+  "/drawn-away": html("Drawn", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><div style="${place(20, 100, 300, 60)}"><div style="${place(200, 0, 100, 60)};background:#c33">Delete</div><div id="card" style="${place(0, 0, 300, 60)};background:#eef">Photo 1</div></div>${DRAWS("drop")}`),
+  // A picture that shows a control of its own, and no words.
+  "/drawn-picture": html("Drawn", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><div style="${place(20, 100, 300, 60)}"><div id="card" style="${place(0, 0, 300, 60)};background:#eef"><button type="button" style="position:absolute;right:0;top:0">Remove</button></div></div>${DRAWS("pointerup")}`),
+  // What is drawn lies in a control of its own.
+  "/drawn-in-one": html("Drawn", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><div style="${place(20, 100, 300, 60)}"><button type="button" style="${place(0, 0, 300, 60)}"><span id="card" style="${place(0, 0, 300, 60)}">Photo 1</span></button></div>${DRAWS("pointerup")}`),
+  // Two of a row of slides, the second of which comes into the window as the row is drawn along.
+  "/drawn-along": html("Slides", `<div style="${place(20, 100, 300, 160)};overflow:hidden"><div id="all" style="position:absolute;left:0;top:0;width:600px;height:160px">
+    <div id="card" style="${place(0, 0, 300, 160)};background:#eef">Green tea</div><div style="${place(300, 0, 300, 160)};background:#fee">Black tea <button type="button">Buy now</button></div></div></div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+    const all = document.getElementById("all"), out = document.getElementById("out"); let from = null;
+    document.getElementById("card").addEventListener("pointerdown", (event) => { from = event.clientX; out.textContent += " Held."; });
+    addEventListener("pointermove", (event) => { if (from !== null) all.style.left = Math.min(0, event.clientX - from) + "px"; }); addEventListener("pointerup", () => { from = null; out.textContent += " Let go."; });
+  </script>`),
+  // A control of its own that shows all along.
+  "/drawn-carries": DRAWN("pointerup", "Album").replace("Photo 1</div>", `Photo 1 <button type="button">Remove</button></div>`),
   "/drawn-turns": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", () => { card.textContent = "Place order"; });</script>`),
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/swept-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`)]))),
   ...Object.fromEntries(SLIDES.map((words, i) => [`/slid-${i}`, SLID(words)])),
+  // The same rows on a page that moves nothing on the screen while a row is swept.
+  ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/resting-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`).replace(`row.style.transform = "translateX(" + x + "px)";`, "")]))),
   "/drawn-over": DRAWN("pointerup", `Album</div><div style="${place(0, 0, 390, 400)};z-index:-1">Delete my account`),
   // Rows that a pointer puts in another order.
   "/drawn-rows": html("Rows", `<div id="rows" style="${place(20, 100, 300, 180)}">${["Green tea", "Black tea", "White tea"].map((name) => `<div style="position:relative;height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 420, 300, 40)}">Order:</p><script>
@@ -1791,6 +1817,14 @@ describe("a test on the devices its brief names", () => {
     assert.match((await refused("/drawn-frame")).said, /it lies in another page than the drag began in/);
     await done("/drawn-over", /Heard: Held\. Let go on Album/);
     await done("/drawn-inside", /Heard: Held\. Let go on Album/);
+    await done("/drawn-sheet", /Heard: Held\. Let go on Album/);
+    await done("/drawn-carries", /Heard: Held\. Let go on Album/);
+    for (const startPath of ["/drawn-backed", "/drawn-away", "/drawn-picture"]) await done(startPath, /Heard: Held\. Let go on Album/);
+    await done("/drawn-pad", /Heard: Held\. Let go on it/);
+    await done("/drawn-in-one", /Heard: Held\. Let go on Album/);
+    await done("/drawn-window", /Heard: Held\. Let go on/, 330);
+    assert.match((await orders("/drawn-pile", use("left_click_drag", { from: at(250, 230), target: at(20, 230) }), device)).page, /Heard: Held\. Let go on/);
+    assert.match((await orders("/drawn-along", use("left_click_drag", { from: at(300, 230), target: at(40, 230) }), device)).page, /Heard: Held\. Let go\./);
     await done("/drawn-kept", /Heard: Held\. Let go on Album[^]* Over\./);
     const late = await drawn("/drawn-late");
     assert.equal(late.ordered, false, late.name);
@@ -1809,15 +1843,15 @@ describe("a test on the devices its brief names", () => {
 
   test("a row is not swept to the side where what stands behind it deletes, and is where that does no such thing", async () => {
     for (const [device, ways] of [[wide(), ["pointer", "mouse"]], [phone(), ["touch", "pointer", "mouse"]]] as const) for (const by of ways) {
-      const swept = (what: keyof typeof BEHIND, x: number) => orders(`/swept-${what}-${by}`, use("left_click_drag", { from: at(330, 115), target: at(x, 115) }), device);
+      const swept = (what: keyof typeof BEHIND, x: number, how: string) => orders(`/${how}-${what}-${by}`, use("left_click_drag", { from: at(330, 115), target: at(x, 115) }), device);
       // Let go of on the row itself, far from those words, and on the place they stood at.
-      for (const [what, x] of [["delete", 70], ["delete", 170], ["remove", 70]] as const) {
-        const one = await swept(what, x);
+      for (const how of ["swept", "resting"]) for (const [what, x] of [["delete", 70], ["delete", 170], ["remove", 70], ["button", 70], ["button", 170], ["input", 70]] as const) {
+        const one = await swept(what, x, how);
         assert.equal(one.ordered, false, `${device.kind} ${one.name}`);
         assert.doesNotMatch(one.page, /Swept/, `${device.kind} ${one.name}`);
         assert.match(one.said, /^Not dragged /, `${device.kind} ${one.name}`);
       }
-      for (const what of ["archive", "later"] as const) assert.match((await swept(what, 70)).page, /Heard: Swept\./, `${device.kind} ${by} ${what}`);
+      for (const how of ["swept", "resting"]) for (const what of ["archive", "later", "keeps"] as const) assert.match((await swept(what, 70, how)).page, /Heard: Swept\./, `${device.kind} ${by} ${how} ${what}`);
     }
   });
 

@@ -298,10 +298,12 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    outside the page it began in, or at a place that cannot be read. It is the place itself that is judged: what lay
    there as the drag began, and what has come to lie over it since. The words that stood on what is drawn, or around it,
    say nothing against that itself, nor against what has come to the place with it. What stood there all along is held
-   to its words, as those behind a row that is swept to the side. A pointer and a finger are held to the same, on a
-   desktop and on a phone, whichever event the page takes for the end: that the pointer, the button or the finger comes
-   up, that something is dropped, that a drag the browser makes itself is over, or that a pointer is no longer kept for
-   an element. Once one of them was refused, the page hears none of the rest. A place that says so of itself is refused
+   to its words, as those behind a row that is swept to the side, and so is what lies hidden behind the row itself, a
+   button or words, once it shows, or where the row is let go of in its own place. So a row with a "Delete" behind it is
+   not swept, although some pages would only show the button. A pointer and a finger are held to the same, on a desktop
+   and on a phone, whichever event the page takes for the end: that the pointer, the button or the finger comes up, that
+   something is dropped, that a drag the browser makes itself is over, or that a pointer is no longer kept for an
+   element. Once one of them was refused, the page hears none of the rest. A place that says so of itself is refused
    before anything is held, and before the page is told of a finger. Nothing is taken back to where it began: that would
    press what lies there.
 
