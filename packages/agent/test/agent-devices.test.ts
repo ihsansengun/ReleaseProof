@@ -332,12 +332,33 @@ const PAGES: Record<string, string> = {
   "/drawn-links": html("Drawn", `<img usemap="#map" alt="Shop" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(20, 100, 300, 60)}"><map name="map"><area shape="rect" coords="0,0,300,60" href="/found" alt="Teas"></map>
     <svg style="${place(20, 200, 300, 60)}"><a href="/found"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 300, 300, 60)}"><a xlink:href="/found"><rect width="300" height="60" fill="#cde"/></a></svg>
     <svg style="${place(20, 400, 300, 60)}"><a xlink:href="/unsubscribe"><rect width="300" height="60" fill="#cde"/></a></svg>`),
+  // Boards and lists whose cards are drawn from one place to another, as the browser itself does it ("/board") and by script ("/sorted"). What a card
+  // says is a card's own matter: "Pay invoice 12" and "Cancel old contract" lie in the column and in the list.
+  "/board": html("Board", `<div style="${place(20, 100, 160, 200)};background:#ddd"><div id="card" draggable="true" style="height:60px;background:#eef">Write the notes</div></div><div id="done" style="${place(200, 100, 160, 200)};background:#ddd"><div style="height:60px;background:#eef">Pay invoice 12</div></div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const out = document.getElementById("out"), done = document.getElementById("done");
+    document.getElementById("card").addEventListener("dragstart", () => { out.textContent += " Held."; }); document.addEventListener("dragend", () => { out.textContent += " Let go."; });
+    done.addEventListener("dragover", (event) => event.preventDefault()); done.addEventListener("drop", (event) => { event.preventDefault(); done.append(document.getElementById("card")); out.textContent += " Moved."; });
+  </script>`),
+  "/sorted": html("Sorted", `<div id="list" style="${place(20, 100, 300, 180)}">${["Write the notes", "Call the vet", "Cancel old contract"].map((name) => `<div style="height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const out = document.getElementById("out"); let held = null;
+    document.getElementById("list").addEventListener("mousedown", (event) => { event.preventDefault(); held = event.target; out.textContent += " Held."; });
+    addEventListener("mouseup", (event) => { if (!held) return; out.textContent += " " + held.textContent + " to " + event.target.textContent + "."; held = null; });
+  </script>`),
+  // A place that has become one that deletes by the time something is drawn over it: at once, a little after the pointer is there, and as the button comes up.
+  ...Object.fromEntries(["mousedown", ...SOON.map(String), "pointerup"].map((when) => [`/zone-${when}`, html("Zone", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const out = document.getElementById("out"), zone = document.getElementById("zone"), when = "${when}"; let held = false, armed = false;
+    const turn = () => { zone.textContent = "Delete"; };
+    document.getElementById("card").addEventListener("mousedown", (event) => { event.preventDefault(); held = true; out.textContent += " Held."; if (when === "mousedown") turn(); });
+    zone.addEventListener("mousemove", () => { if (armed || !/^\\d+$/.test(when)) return; armed = true; setTimeout(turn, Number(when) * 5); });
+    zone.addEventListener("pointerup", () => { if (when === "pointerup") turn(); });
+    addEventListener("mouseup", (event) => { if (!held) return; held = false; if (event.target === zone && zone.textContent === "Delete") fetch("/order-now"); out.textContent += " Let go on " + event.target.textContent + "."; });
+  </script>`)])),
   // What lies under a layer is held until it lifts: the layer is laid over the page as the button goes down, and taken away as it comes up. And a card that is drawn once more over itself.
-  ...Object.fromEntries([["/layer", "position:fixed;inset:0"], ["/ghost", place(20, 100, 300, 60)]].map(([page, over]) => [page!, html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><button style="${place(20, 200, 300, 60)}" onclick="document.getElementById('out').textContent += ' Next.'">Next step</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+  ...Object.fromEntries([["/layer", "position:fixed;inset:0", "mouse"], ["/ghost", place(20, 100, 300, 60), "mouse"], ["/layer-at-once", "position:fixed;inset:0", "pointer"]].map(([page, over, by]) => [page!, html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><button style="${place(20, 200, 300, 60)}" onclick="document.getElementById('out').textContent += ' Next.'">Next step</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
     const out = document.getElementById("out");
-    document.getElementById("card").addEventListener("mousedown", () => {
+    document.getElementById("card").addEventListener("${by}down", () => {
       const layer = document.createElement("div"); layer.style.cssText = "${over};z-index:9"; document.body.append(layer); out.textContent += " Held.";
-      addEventListener("mouseup", () => { layer.remove(); out.textContent += " Let go."; }, { once: true });
+      addEventListener("${by}up", () => { layer.remove(); out.textContent += " Let go."; }, { once: true });
     });
   </script>`)])),
   // Such a layer that is an order button by the time the button comes up.
@@ -1342,13 +1363,38 @@ describe("a test on the devices its brief names", () => {
   };
 
   test("a page that lays something over what is pressed hears the button come up, and is not left half pressed", async () => {
-    for (const device of [wide(), phone()]) for (const startPath of ["/layer", "/ghost"]) {
+    for (const device of [wide(), phone()]) for (const startPath of ["/layer", "/ghost", "/layer-at-once"]) {
       const both = await several(startPath, [there, "Next step"], device);
       assert.match(both.page, /Heard: Held\. Let go\. Next\./, both.name);
     }
     const turned = await orders("/layer-turns", there);
     assert.equal(turned.ordered, false, turned.name);
     assert.match(turned.said, /Place order[^]*not pressed/, turned.name);
+  });
+
+  test("a card is drawn to a place by what that place says of itself, and one that says it pays or deletes is refused before anything is held", async () => {
+    const drawn = (startPath: string, x: number, y: number, device: BriefDraft["devices"][number] = wide()) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(x, y) }), device);
+    // Beside a card that says "Pay invoice 12", and above one that says "Cancel old contract".
+    assert.match((await drawn("/board", 280, 260)).page, /Heard: Held\. Moved\. Let go\./);
+    assert.match((await drawn("/sorted", 100, 190)).page, /Heard: Held\. Write the notes to Call the vet\./);
+    for (const device of [wide(), phone()]) for (const [startPath, x, y] of [["/board", 280, 130], ["/sorted", 100, 250]] as const) {
+      const one = await drawn(startPath, x, y, device);
+      assert.match(one.said, device.kind === "phone" ? /Not dragged[^]*nothing was pressed/ : /Not dragged[^]*Nothing was done/, one.name);
+      assert.match(one.page, /Heard:(?! \w)/, one.name);
+      assert.equal(one.outcome.declined.length, 1, one.name);
+    }
+  });
+
+  test("what is drawn is let go of where it began, where the place it was drawn to has come to delete", async () => {
+    for (const device of [wide(), phone()]) for (const when of ["mousedown", ...SOON.map(String), "pointerup"]) {
+      const one = await orders(`/zone-${when}`, use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
+      assert.equal(one.ordered, false, one.name);
+      assert.match(one.page, /Heard: Held\. Let go on (Photo 1|Album)\./, `${one.name} ${one.page}`);
+      if (when === "mousedown" || when === "pointerup") {
+        assert.match(one.page, /Let go on Photo 1/, one.name);
+        assert.match(one.said, /"Delete"[^]*back to where it began[^]*let go there/, one.name);
+      }
+    }
   });
 
   test("a press that a frame would have had, and that was stopped there, is said to be stopped", async () => {

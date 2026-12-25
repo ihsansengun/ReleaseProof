@@ -151,6 +151,7 @@ const DECLINED = {
   write: "A step was not carried out: it would have sent a write, and this test only reads.",
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
   window: "The page opened another window. Nothing was loaded in it, and it was closed: this test stays in one window.",
+  drop: "Something was not dragged to where it was to go: that place says that it deletes, cancels, pays or sends something to someone, and this run does none of that.",
   paste: "A paste from the clipboard was not carried out: what it would have put into the page could not be checked first.",
 } as const;
 
@@ -2703,11 +2704,23 @@ export class AgentBrowser {
     throw new Failed(`${not}: what was checked could not be held to until it was pressed (the page may be changing). Look again, then retry.`, "browser");
   }
 
+  /** What is at a place in the window, where what is drawn may not be let go of on it by what it says of itself (`press.ts`). What cannot be told now is judged as it is let go. */
+  private async against({ x, y }: { x: number; y: number }): Promise<ElementHandle<Element> | undefined> {
+    const found = await this.at(x, y).catch(() => undefined);
+    const on = found?.slot ?? found?.element;
+    return on && !(await this.gate.rests(on)) ? on : undefined;
+  }
+
+  /** An element in brackets, as the page names it. Empty where it has no name. */
+  private async asNamed(on: ElementHandle<Element>): Promise<string> {
+    const what = await this.describe(on);
+    return what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
+  }
+
   /** What the gate stopped of a press, in words for the agent: what the press would have landed on. `spot`: where it was made, for where the gate cannot say. */
   private async instead(stopped: Stopped, spot?: { x: number; y: number }): Promise<string> {
     const on = stopped.on ?? (spot && (await this.at(spot.x, spot.y).catch(() => undefined))?.element);
-    const what = on ? await this.describe(on) : "";
-    const named = what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
+    const named = on ? await this.asNamed(on) : "";
     if (stopped.kind === "leads") return `It leads elsewhere now, or sends its form elsewhere${named}. That was not checked, so it was not followed.`;
     return `Something else is there now${named}, which was not checked, so it was not pressed.`;
   }
@@ -2745,7 +2758,10 @@ export class AgentBrowser {
   /**
    * Draws the pointer from one place in the window to another. On a phone what was checked where it begins, and nothing
    * else, is told of a finger drawn so. Where the page takes that for itself, that is all, as the browser has it. Where it
-   * does not, what a finger there would scroll is scrolled as far. Answers with what is to be said of it, if anything.
+   * does not, what a finger there would scroll is scrolled as far. Where the place it is to end at says of itself that it
+   * deletes, pays or the like, nothing is drawn there; and where it has come to say so by then, what is drawn is taken
+   * back to where it began and let go there: the page is never left holding it. Answers with what is to be said of it,
+   * if anything.
    */
   private async draw(from: { x: number; y: number }, to: { x: number; y: number }, { element, slot, place }: Found): Promise<string> {
     const [across, down] = [to.x - from.x, to.y - from.y];
@@ -2765,15 +2781,34 @@ export class AgentBrowser {
         taken = true;
       }
     }
+    let back: ElementHandle<Element> | undefined;
     if (!taken && !changed) {
+      const against = await this.against(to);
+      if (against) {
+        await this.gate.over();
+        const done = this.session.phone ? "The page was told of a finger drawn there, and nothing was pressed." : "Nothing was done.";
+        throw new Failed(`Not dragged: the place it would be let go at${await this.asNamed(against)} says that it deletes, cancels, pays or sends something to someone, and this run does none of that. ${done}`, "refused", DECLINED.drop);
+      }
       await this.page.mouse.move(from.x, from.y);
       await this.page.mouse.down();
       await this.page.mouse.move(to.x, to.y, { steps: 10 });
+      back = await this.against(to);
+      if (back) await this.page.mouse.move(from.x, from.y, { steps: 10 });
       await this.page.mouse.up();
     }
-    const stopped = await this.gate.over();
-    if (!stopped) return "";
-    if (["pointerup", "mouseup", "drop"].includes(stopped.kind)) return ` The page was not told that it was let go. ${await this.instead(stopped, to)}`;
+    let stopped = await this.gate.over();
+    if (!back && (stopped?.kind === "pointerup" || stopped?.kind === "mouseup")) {
+      // It came to say so as it was let go there, and the page has not heard that it was: it is told so where the drag began.
+      back = stopped.on ?? (await this.at(to.x, to.y).catch(() => undefined))?.element;
+      await this.opened("Not let go", { drawn: true });
+      await this.page.mouse.move(from.x, from.y, { steps: 10 });
+      await this.page.mouse.up();
+      stopped = await this.gate.over();
+    }
+    if (back) this.list(DECLINED.drop);
+    const turned = back ? ` By then the place it was drawn to${await this.asNamed(back)} said that it deletes, cancels, pays or sends something to someone.` : "";
+    if (!stopped) return back ? `${turned} So it was drawn back to where it began, and let go there.` : "";
+    if (["pointerup", "mouseup", "drop"].includes(stopped.kind)) return `${turned} The page was not told that it was let go${back ? ", there or where it began" : ""}. ${await this.instead(stopped, back ? from : to)}`;
     const words = await this.instead(stopped, from);
     if (stopped.kind === "pointerdown" && !this.session.phone) throw new Failed(`Not dragged: what lay where the drag begins changed before the pointer went down. ${words} Look again, then retry.`, "browser");
     return ` What lay where the drag begins changed as it was ${stopped.kind === "touch" || stopped.kind === "pointerdown" ? "touched" : "pressed"}. ${words}`;

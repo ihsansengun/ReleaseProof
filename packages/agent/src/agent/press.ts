@@ -59,6 +59,9 @@ const gate = (channel: string, bell: string): string => `(() => {
   // nothing of themselves: an event names only the component.
   let step = null, stopped = null, clicks = 0, watching = null, again = null, led = null, last = null;
   const closed = new WeakMap();
+  // What the page heard go down and has not heard come up: it waits for that.
+  const held = new Set();
+  const comesUp = { pointerup: "pointerdown", mouseup: "mousedown", keyup: "keydown" };
 
   /** Which of the things the step was let through on something still reads as, if any. */
   const fits = (now) => step === null ? undefined : step.allowed.find((was) => {
@@ -72,7 +75,8 @@ const gate = (channel: string, bell: string): string => `(() => {
     const label = now.el.closest("label");
     return now.holds(now.part, was.part) || now.holds(was.part, now.part) || (label !== null && label.control === was.el);
   });
-  const quiet = (now) => now.alarms.own.length + now.alarms.around.length + now.alarms.form.length === 0;
+  // A place something is drawn to is held to what it says of itself: the area around it, and what else lies there, say what they are.
+  const quiet = (now) => now.alarms.own.length + (step.drawn ? 0 : now.alarms.around.length) + now.alarms.form.length === 0;
 
   const takesText = (el) => el instanceof Element && (el.isContentEditable || el.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));
   /** The innermost element an event is about to land on, also inside a component that shows nothing of itself. */
@@ -124,20 +128,23 @@ const gate = (channel: string, bell: string): string => `(() => {
     // Any other key presses nothing by itself, and a space in a field is a space.
     if (key && event.key !== "Enter" && !(event.key === " " && !takesText(event.composedPath()[0]))) return;
     forget();
-    if (stopped) return halt(event);
+    const up = step !== null && held.has(comesUp[event.type]);
+    if (stopped && !up) return halt(event);
     let on = null;
     try {
       on = landing(event);
       const now = look(on, key);
-      // Held to the rules alone: what a button or a key comes up on, for a page that heard it go down waits for that, and a click is
-      // still judged; where a drag ends, which is no press; and what an arrow key chooses among several.
-      const ruled = step !== null && (["pointerup", "mouseup", "keyup"].includes(event.type) || (step.keys ? !key : step.drawn && event.type === "drop"));
+      // Held to the rules alone: what a button or a key comes up on, where the page heard it go down, for a click is still judged;
+      // where a drag ends, which is no press; and what an arrow key chooses among several.
+      const ruled = up || (step !== null && (step.keys ? !key : step.drawn && event.type === "drop"));
       const was = fits(now);
       if (!was && !(ruled && quiet(now))) {
         // These come after the press was made, on whatever is there by then: the page is not told, and there is nothing to say of it.
         const after = event.type === "dblclick" || (event.type === "keyup" && (event.key === "Enter" || step === null || !step.allowed.some((was) => was.el === on)));
         return after ? halt(event) : stop(event, on);
       }
+      if (up) held.delete(comesUp[event.type]);
+      else if (event.type.endsWith("down")) held.add(event.type);
       if (event.type === "click") clicks += 1;
       if (event.type === "click" || event.type === "keypress") watch(event, on, key, was && now.leads.to !== null ? was.leads : now.leads);
     } catch (error) {
@@ -174,6 +181,10 @@ const gate = (channel: string, bell: string): string => `(() => {
     finger: (asked, on) => {
       if (!stopped && !fits(look(on, false))) stopped = { kind: "touch", on, at: Date.now() };
       return { fits: !stopped };
+    },
+    rests: (asked, on) => {
+      const now = look(on, false);
+      return { rests: step !== null && (!!fits(now) || quiet(now)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
@@ -296,7 +307,7 @@ function voiced(): Promise<void> {
  */
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element> };
 type Passed = { readonly element: ElementHandle<Element>; readonly facts?: ControlFacts };
-type Said = { answered?: boolean; stopped?: string | null; clicks?: number };
+type Said = { answered?: boolean; stopped?: string | null; clicks?: number; rests?: boolean };
 
 /** The run's side of the gate. */
 export class PressGate {
@@ -354,6 +365,11 @@ export class PressGate {
   async finger(on: ElementHandle<Element>, kind: Finger[0], [x, y]: readonly [number, number]): Promise<"told" | "taken" | "changed"> {
     const told = await this.ask(on, { do: "finger" }, [kind, x, y]);
     return told === "told" || told === "taken" ? told : "changed";
+  }
+
+  /** Whether what is drawn may be let go of on this, by what it says of itself. No answer is a no. */
+  async rests(on: ElementHandle<Element>): Promise<boolean> {
+    return (await this.say(on, { do: "rests" }))?.rests === true;
   }
 
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */
