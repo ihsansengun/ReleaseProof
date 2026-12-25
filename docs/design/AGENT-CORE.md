@@ -859,15 +859,15 @@ the list empty in any doubt: what is narrowed by mistake is never tested where i
 everywhere by mistake only takes longer. With one browser it is asked none of this, and the request is what it was, to
 the character.
 
-Code holds that reading to the test. A position that is not in the list, or where something else stands than the reader
-says, a device or an answer that the limits of a test left out, places that leave a check with nowhere to be looked at:
-then the check is asked for everywhere, and the result says so. A position of 0 shows a reader that counted from 0, so
-none of its positions is taken. Code cannot see a narrowing that fits the test and is wrong all the same. So it is said
-of each check that was narrowed, whatever came of it: in its row, in one sentence with the others in the result ("Read
-from the instructions as asked for on a phone alone: c2, c5."), and in `run.json` (`askedOnly` on the check, `devices`
-on an answer to a cookie notice). Where a check is asked for after an answer that is itself asked for on some devices
-alone, the devices named are those left once both are put together, and what fell away is said. How well a model reads
-such wordings can be tried with `test/wordings/places.ts`, which asks a real one and is no part of the tests.
+Code holds that reading to the test. A device or an answer that the limits of a test left out, places that leave a check
+with nowhere to be looked at: then the check is asked for everywhere, and the result says so. A position of 0, or one
+where what the reader says does not stand, shows a reader that miscounted, so none of its positions is taken. Code
+cannot see a narrowing that fits the test and is wrong all the same. So it is said of each check that was narrowed,
+whatever came of it: in its row, in one sentence with the others in the result ("Read from the instructions as asked for
+on a phone alone: c2, c5."), and in `run.json` (`askedOnly` on the check, `devices` on an answer to a cookie notice).
+Where a check is asked for after an answer that is itself asked for on some devices alone, the devices named are those
+left once both are put together, and what fell away is said. How well a model reads such wordings can be tried with
+`test/wordings/places.ts`, which asks a real one and is no part of the tests.
 
 An answer to such a check has to rest on something seen where the check is asked for. One that names nothing seen there is
 left as "could not tell" by code, whether it was that the check holds or that it does not, and the agent is told at once

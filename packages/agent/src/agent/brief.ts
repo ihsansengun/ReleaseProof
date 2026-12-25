@@ -343,26 +343,26 @@ export const answersOn = (cookies: Brief["cookies"], device: string): CookieAnsw
 
 /**
  * Where each thing is asked for alone, from the places the reader gave. A reading that narrows wrongly loses a check
- * without a trace, so one that does not fit the test narrows nothing: a place that is not in the list or that the limits
- * of a test left out, one where something else stands than the reader says, or places that leave a check with nowhere to
- * be looked at. And a 0 shows a reader that counted from 0: each of its places is then another one than it meant, and
- * none is taken.
+ * without a trace, so one that does not fit the test narrows nothing: a place that the limits of a test left out, or
+ * places that leave a check with nowhere to be looked at. And a 0, or a place where what the reader says does not stand,
+ * shows a reader that miscounted: any of its places may then be another one than it meant, and none is taken.
  */
 function placesIn(draft: SharedBriefDraft, asked: SharedBriefDraft["checks"], devices: readonly Device[]): { cookies: CookieAnswer[]; only: (AskedOnly | undefined)[]; dropped: NonNullable<Brief["placesDropped"]> } {
-  const fromZero = [...draft.cookies.map((one) => one.devices), ...draft.checks.flatMap((one) => [one.devices, one.cookies])].some((places) => places.some((one) => one.position === 0));
+  // By the reader's own lists, whole: one that a test has no room for was counted right all the same.
+  const miscounted =
+    [...draft.cookies, ...draft.checks].some((one) => one.devices.some(({ position, kind }) => draft.devices[position - 1]?.kind !== kind)) || draft.checks.some((one) => one.cookies.some(({ position, answer }) => draft.cookies[position - 1]?.answer !== answer));
   const kept = draft.cookies.slice(0, MOST_COOKIE_ANSWERS);
   /** The device of the test that one of the reader's list became: several of those can be one window (`devicesOf`). */
-  const deviceAt = ({ position, kind }: OnDevice): string | undefined => {
-    const named = draft.devices[position - 1];
-    if (named?.kind !== kind) return undefined;
-    const window = devicesOf([named]).devices[0]!;
+  const deviceAt = ({ position }: OnDevice): string | undefined => {
+    const window = devicesOf([draft.devices[position - 1]!]).devices[0]!;
     return devices.find((one) => one.kind === window.kind && one.width === window.width && one.height === window.height)?.id;
   };
-  const answerAt = ({ position, answer }: AfterAnswer): AfterAnswer["answer"] | undefined => (kept[position - 1]?.answer === answer ? answer : undefined);
-  /** What some places stand for, of all there is. Undefined where one stands for nothing here. */
+  const answerAt = ({ position }: AfterAnswer): AfterAnswer["answer"] | undefined => kept[position - 1]?.answer;
+  /** What some places stand for, of all there is. Undefined where one stands for nothing here, or none can be believed. */
   const found = <P, T>(places: readonly P[], at: (place: P) => T | undefined, all: readonly T[]): T[] | undefined => {
+    if (miscounted && places.length > 0) return undefined;
     const named = places.map(at);
-    return named.includes(undefined) || (fromZero && places.length > 0) ? undefined : all.filter((one) => named.includes(one));
+    return named.includes(undefined) ? undefined : all.filter((one) => named.includes(one));
   };
   const ids = devices.map((one) => one.id);
   const lost = { checks: [] as string[], cookies: [] as CookieAnswer["answer"][] };

@@ -167,9 +167,9 @@ describe("where each thing is asked for", () => {
       const { brief } = await readAs({ ...reading, checks: [...reading.checks!, ...checks({})] }, true);
       assert.deepEqual([only(brief), brief.placesDropped], [[undefined, undefined], { checks: ["c1"] }], name);
     }
-    // Of an answer to a cookie notice the same, and a check that is asked for after it stays asked for after it.
-    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [3] }, { ...said("reject"), devices: [2] }], checks: checks({ cookies: [1] }) }, true);
-    assert.deepEqual([brief.cookies, only(brief), brief.placesDropped], [[said("accept"), { ...said("reject"), devices: ["d2"] }], [{ cookies: ["accept"] }], { cookies: ["accept"] }]);
+    // What a test has no room for was counted right all the same: the other places of that reading stand. A check that is asked for after an answer stays asked for after it.
+    const { brief } = await readAs({ devices: five, cookies: [{ ...said("accept"), devices: [5] }, { ...said("reject"), devices: [2] }], checks: checks({ cookies: [1] }, { devices: [5] }, { devices: [3] }) }, true);
+    assert.deepEqual([brief.cookies, only(brief), brief.placesDropped], [[said("accept"), { ...said("reject"), devices: ["d2"] }], [{ cookies: ["accept"] }, undefined, { devices: ["d3"] }], { checks: ["c2"], cookies: ["accept"] }]);
   });
 
   test("a reader that counted from 0 is not believed in any of its places", async () => {
@@ -179,24 +179,28 @@ describe("where each thing is asked for", () => {
     assert.deepEqual((await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [0] }, said("reject")], checks: checks({ devices: [1] }) }, true)).brief.placesDropped, { checks: ["c1"], cookies: ["accept"] });
   });
 
-  test("a place where something else stands than the reader says is not taken, and it is said", async () => {
+  test("a reader that says what does not stand at a place has miscounted, and is not believed in any of its places", async () => {
     // A reader that counts from 0 and has no use for the first of a list writes no 0. What it names beside each position shows it.
     const lists = { devices: [wide, phone, tablet], cookies: both };
-    const broken: [string, Reading["checks"]][] = [
+    const wrong: [string, NonNullable<Reading["checks"]>][] = [
       ["the phone, at the place of the desktop", checks({ devices: [{ position: 1, kind: "phone" }] })],
       ["one of two devices", checks({ devices: [{ position: 1, kind: "desktop" }, { position: 2, kind: "desktop" }] })],
       ["to refuse, at the place of accepting", checks({ devices: [2], cookies: [{ position: 1, answer: "reject" }] })],
+      ["a desktop, where the list has ended", checks({ devices: [{ position: 4, kind: "desktop" }] })],
+      ["an answer, where the list has ended", checks({ cookies: [{ position: 3, answer: "manage" }] })],
     ];
-    for (const [name, asked] of broken) {
-      const { brief } = await readAs({ ...lists, checks: [...asked!, ...checks({ devices: [2], cookies: [2] })] }, true);
-      assert.deepEqual([only(brief), brief.placesDropped], [[undefined, { devices: ["d2"], cookies: ["reject"] }], { checks: ["c1"] }], name);
+    for (const [name, asked] of wrong) {
+      // The second check would fit by itself, and so would the answer.
+      const { brief } = await readAs({ ...lists, cookies: [said("accept"), { ...said("reject"), devices: [2] }], checks: [...asked, ...checks({ devices: [2], cookies: [2] }, {})] }, true);
+      assert.deepEqual([only(brief), brief.cookies, brief.placesDropped], [[undefined, undefined, undefined], both, { checks: ["c1", "c2"], cookies: ["reject"] }], name);
     }
-    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [{ position: 1, kind: "phone" }] }, { ...said("reject"), devices: [2] }], checks: checks({}) }, true);
-    assert.deepEqual([brief.cookies, brief.placesDropped], [[said("accept"), { ...said("reject"), devices: ["d2"] }], { cookies: ["accept"] }]);
+    // The same where it is an answer to a cookie notice that has the wrong place.
+    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [{ position: 1, kind: "phone" }] }, { ...said("reject"), devices: [2] }], checks: checks({ devices: [2] }, {}) }, true);
+    assert.deepEqual([only(brief), brief.cookies, brief.placesDropped], [[undefined, undefined], both, { checks: ["c1"], cookies: ["accept", "reject"] }]);
   });
 
   test("a check without words is left out, and the others keep where they are asked for", async () => {
-    const { brief } = await readAs({ devices: [wide, phone], checks: [{ text: "  ", kind: "verify", devices: [9] }, ...checks({ devices: [2] }), ...checks(...Array.from({ length: 35 }, () => ({ devices: [1] })))] }, true);
+    const { brief } = await readAs({ devices: [wide, phone], checks: [{ text: "  ", kind: "verify", devices: [1] }, ...checks({ devices: [2] }), ...checks(...Array.from({ length: 35 }, () => ({ devices: [1] })))] }, true);
     assert.deepEqual([brief.checks.length, brief.checksLeftOut, brief.checks[0]!.askedOnly, brief.checks[29]!.askedOnly, brief.placesDropped], [30, 6, { devices: ["d2"] }, { devices: ["d1"] }, undefined]);
   });
 });
@@ -280,7 +284,7 @@ describe("sharing a test out", () => {
     const windows = [wide, phone, tablet, small, { ...phone, model: "Pixel 7" }, { ...wide, width: 1000 }];
     /** Places in a list of so many: mostly none, or some that are in it, and now and then one that is not. */
     const places = (many: number): number[] => (oneIn(2) || many === 0 ? (oneIn(60) ? [1] : []) : oneIn(40) ? [many + 1 + below(3)] : Array.from({ length: 1 + below(2) }, () => 1 + below(many)));
-    const met = { narrowed: 0, dropped: 0, shared: 0, whole: 0, spread: 0 };
+    const met = { narrowed: 0, miscounted: 0, dropped: 0, shared: 0, whole: 0, spread: 0 };
     for (let round = 0; round < 4_000; round += 1) {
       const devices = Array.from({ length: below(7) }, () => windows[below(windows.length)]!);
       const cookies = Array.from({ length: oneIn(3) ? 0 : 1 + below(oneIn(6) ? 8 : 3) }, () => ({ ...said((["accept", "reject", "manage"] as const)[below(3)]!), devices: places(devices.length) }));
@@ -293,14 +297,16 @@ describe("sharing a test out", () => {
       const kinds = [...new Set((devices.length === 0 ? [wide] : devices).map(windowOf))].slice(0, 4);
       const idAt = (place: number): string | undefined => (devices[place - 1] && kinds.includes(windowOf(devices[place - 1]!)) ? `d${kinds.indexOf(windowOf(devices[place - 1]!)) + 1}` : undefined);
       const ways = cookies.slice(0, 6);
+      // One place past the end of a list, and none is believed. One that a test has no room for is lost alone.
+      const miscounted = [...cookies, ...checks].some((one) => one.devices.some((place) => devices[place - 1] === undefined)) || checks.some((one) => one.cookies.some((place) => cookies[place - 1] === undefined));
       const everyDevice = kinds.map((_one, index) => `d${index + 1}`);
-      const onWhich = (given: number[]): string[] => (given.length === 0 || given.some((place) => idAt(place) === undefined) ? everyDevice : given.map((place) => idAt(place)!));
+      const onWhich = (given: number[]): string[] => (given.length === 0 || miscounted || given.some((place) => idAt(place) === undefined) ? everyDevice : given.map((place) => idAt(place)!));
       const everywhere = everyDevice.flatMap((id) => {
         const there = [...new Set(ways.filter((one) => onWhich(one.devices).includes(id)).map((one) => one.answer))];
         return there.length === 0 ? [`${id} none`] : there.map((answer) => `${id} ${answer}`);
       });
       const wantedOf = (check: (typeof checks)[number]): string[] => {
-        if (check.devices.some((place) => idAt(place) === undefined) || check.cookies.some((place) => ways[place - 1] === undefined)) return everywhere;
+        if (miscounted || check.devices.some((place) => idAt(place) === undefined) || check.cookies.some((place) => ways[place - 1] === undefined)) return everywhere;
         const some = everywhere.filter((one) => (check.devices.length === 0 || check.devices.some((place) => one.startsWith(`${idAt(place)} `))) && (check.cookies.length === 0 || check.cookies.some((place) => one.endsWith(` ${ways[place - 1]!.answer}`))));
         return some.length === 0 ? everywhere : some;
       };
@@ -328,7 +334,8 @@ describe("sharing a test out", () => {
         if (lanes.length > 1) for (const { answer } of lane.brief.cookies ?? []) assert.equal(all.some((one) => one.endsWith(` ${answer}`)), true, `${answer} ${about}`);
       }
       met.narrowed += Number(brief.checks.some((one) => one.askedOnly));
-      met.dropped += Number(brief.placesDropped !== undefined);
+      met.miscounted += Number(miscounted);
+      met.dropped += Number(!miscounted && brief.placesDropped !== undefined);
       met[lanes.length > 1 ? "shared" : "whole"] += 1;
       met.spread += Number(lanes.length > 1 && lanes.some((lane) => lane.brief.devices.length > 1));
     }
