@@ -6,7 +6,7 @@
 // (`agent/browser.ts`). Nothing in a brief widens anything.
 import { z } from "zod";
 import type { Driver } from "../drivers/driver.ts";
-import { DeviceDraft, devicesOf, type Device } from "./device.ts";
+import { DEVICE_KINDS, DeviceDraft, devicesOf, type Device } from "./device.ts";
 
 /** How a cookie notice can be answered: taken whole, refused, or opened to choose in its settings. */
 export const COOKIE_ANSWERS = ["accept", "reject", "manage"] as const;
@@ -45,8 +45,14 @@ export const BriefDraft = z.object({
 });
 export type BriefDraft = z.infer<typeof BriefDraft>;
 
-/** Positions in one of the reader's own lists, counted from 1. Empty: every one of them. */
-const positions = () => z.array(z.number());
+/**
+ * Places in one of the reader's own lists. Empty: every one of them. Each is named twice, by its position, counted from 1,
+ * and by what stands there: a reader that counted otherwise, or lost its place, is then seen to (`placesIn`).
+ */
+const onDevices = () => z.array(z.object({ position: z.number(), kind: z.enum(DEVICE_KINDS) }));
+const afterAnswers = () => z.array(z.object({ position: z.number(), answer: z.enum(COOKIE_ANSWERS) }));
+type OnDevice = z.infer<ReturnType<typeof onDevices>>[number];
+type AfterAnswer = z.infer<ReturnType<typeof afterAnswers>>[number];
 const { summary, checks, devices, cookies, ...others } = BriefDraft.shape;
 /**
  * What is read where a test may be shared out among several browsers (`team.ts`): beside all of the above, on which
@@ -57,8 +63,8 @@ const { summary, checks, devices, cookies, ...others } = BriefDraft.shape;
 const SharedBriefDraft = z.object({
   summary,
   devices,
-  cookies: z.array(cookies.element.extend({ devices: positions() })),
-  checks: z.array(checks.element.extend({ devices: positions(), cookies: positions() })),
+  cookies: z.array(cookies.element.extend({ devices: onDevices() })),
+  checks: z.array(checks.element.extend({ devices: onDevices(), cookies: afterAnswers() })),
   ...others,
 });
 type SharedBriefDraft = z.infer<typeof SharedBriefDraft>;
@@ -102,11 +108,11 @@ export type Brief = Omit<BriefDraft, "checks" | "noLookups" | "devices" | "cooki
 
 /** What the reader is told beside the rest where a test may have several browsers. */
 const WHERE_ASKED = `
-- This test may be shared out among several browsers. So say of each check, and of each way to answer a cookie notice, where the writer asks for it, when that is not everywhere. Name places by their position in your own lists, counted from 1: in devices, 1 is the first device you listed; in cookies, 1 is the first way you listed. An empty list means everywhere, and is right for most.
+- This test may be shared out among several browsers. So say of each check, and of each way to answer a cookie notice, where the writer asks for it, when that is not everywhere. Name each place twice: by its position in your own list, counted from 1, and by what stands there. In a list of devices, { "position": 2, "kind": "phone" } is the second device you listed, which is a phone; in a list of ways to answer, { "position": 1, "answer": "accept" } is the first way you listed, which is to accept. An empty list means everywhere, and is right for most.
   - checks[].devices: the devices the check is asked for on, and on no other.
   - checks[].cookies: the ways to answer a cookie notice after which it is asked for, and after no other.
   - cookies[].devices: the devices on which that way to answer is asked for, and on no other.
-  Narrow only where the writer asks for the thing on that device, or after that answer, alone. With a desktop and then a phone in devices, and accept and then reject in cookies: "On mobile, the menu opens from the button" is devices [2]. "The chat appears once cookies are accepted" is cookies [1]. "After refusing on a phone, the video shows a placeholder" is devices [2] and cookies [2]. "On desktop accept all, on mobile refuse" is devices [1] of accept and devices [2] of reject. A heading, a label in front or a column of a table counts for everything under it or beside it: "Mobile:" over a list of checks makes each of them devices [2].
+  Narrow only where the writer asks for the thing on that device, or after that answer, alone. With a desktop and then a phone in devices, and accept and then reject in cookies: "On mobile, the menu opens from the button" is devices [{ "position": 2, "kind": "phone" }]. "The chat appears once cookies are accepted" is cookies [{ "position": 1, "answer": "accept" }]. "After refusing on a phone, the video shows a placeholder" is devices [{ "position": 2, "kind": "phone" }] and cookies [{ "position": 2, "answer": "reject" }]. "On desktop accept all, on mobile refuse" is devices [{ "position": 1, "kind": "desktop" }] of accept and devices [{ "position": 2, "kind": "phone" }] of reject. A heading, a label in front or a column of a table counts for everything under it or beside it: "Mobile:" over a list of checks makes each of them devices [{ "position": 2, "kind": "phone" }].
   Leave the list empty for "on mobile too", "including on mobile", "especially on mobile", "on desktop and mobile", "the same on a phone as on a desktop", "regardless of whether cookies are accepted", "even when cookies are refused". Leave it empty where a device is what is sold or what a page is called (a category called Phones, "the offer on the laptop"), and where the cookie notice itself is what is looked at ("the notice has a button to refuse"). And leave it empty in any doubt: what is narrowed by mistake is never tested where it was asked for, and what is asked for everywhere by mistake only takes longer. Where you narrow and the words can be read another way, say so in unclear.`;
 
 /** What the reader of the instructions is told. `several`: the test may have several browsers. */
@@ -335,22 +341,25 @@ export const casesOn = ({ checks, cookies }: Pick<Brief, "checks" | "cookies">, 
 export const answersOn = (cookies: Brief["cookies"], device: string): CookieAnswer["answer"][] => [...new Set(cookies?.flatMap((one) => (one.devices?.includes(device) ?? true ? one.answer : [])))];
 
 /**
- * Where each thing is asked for alone, from the positions the reader gave. A reading that narrows wrongly loses a check
+ * Where each thing is asked for alone, from the places the reader gave. A reading that narrows wrongly loses a check
  * without a trace, so one that does not fit the test narrows nothing: a place that is not in the list or that the limits
- * of a test left out, or places that leave a check with nowhere to be looked at. And a 0 shows a reader that counted
- * from 0: each of its places is then another one than it meant, and none is taken.
+ * of a test left out, one where something else stands than the reader says, or places that leave a check with nowhere to
+ * be looked at. And a 0 shows a reader that counted from 0: each of its places is then another one than it meant, and
+ * none is taken.
  */
 function placesIn(draft: SharedBriefDraft, asked: SharedBriefDraft["checks"], devices: readonly Device[]): { cookies: CookieAnswer[]; only: (AskedOnly | undefined)[]; dropped: NonNullable<Brief["placesDropped"]> } {
-  const fromZero = [...draft.cookies.map((one) => one.devices), ...draft.checks.flatMap((one) => [one.devices, one.cookies])].some((places) => places.includes(0));
+  const fromZero = [...draft.cookies.map((one) => one.devices), ...draft.checks.flatMap((one) => [one.devices, one.cookies])].some((places) => places.some((one) => one.position === 0));
   const kept = draft.cookies.slice(0, MOST_COOKIE_ANSWERS);
   /** The device of the test that one of the reader's list became: several of those can be one window (`devicesOf`). */
-  const deviceAt = (position: number): string | undefined => {
+  const deviceAt = ({ position, kind }: OnDevice): string | undefined => {
     const named = draft.devices[position - 1];
-    const window = named && devicesOf([named]).devices[0]!;
-    return devices.find((one) => one.kind === window?.kind && one.width === window.width && one.height === window.height)?.id;
+    if (named?.kind !== kind) return undefined;
+    const window = devicesOf([named]).devices[0]!;
+    return devices.find((one) => one.kind === window.kind && one.width === window.width && one.height === window.height)?.id;
   };
-  /** What some positions stand for, of all there is. Undefined where one stands for nothing here. */
-  const found = <T>(places: readonly number[], at: (position: number) => T | undefined, all: readonly T[]): T[] | undefined => {
+  const answerAt = ({ position, answer }: AfterAnswer): AfterAnswer["answer"] | undefined => (kept[position - 1]?.answer === answer ? answer : undefined);
+  /** What some places stand for, of all there is. Undefined where one stands for nothing here. */
+  const found = <P, T>(places: readonly P[], at: (place: P) => T | undefined, all: readonly T[]): T[] | undefined => {
     const named = places.map(at);
     return named.includes(undefined) || (fromZero && places.length > 0) ? undefined : all.filter((one) => named.includes(one));
   };
@@ -365,7 +374,7 @@ function placesIn(draft: SharedBriefDraft, asked: SharedBriefDraft["checks"], de
   const everywhere = ids.every((id) => answersOn(cookies, id).length > 0);
   const only = asked.map((check, index): AskedOnly | undefined => {
     const on = found(check.devices, deviceAt, ids);
-    const after = found(check.cookies, (position) => kept[position - 1]?.answer, answers);
+    const after = found(check.cookies, answerAt, answers);
     const narrowed: AskedOnly = {
       ...(on !== undefined && on.length > 0 && on.length < ids.length ? { devices: on } : {}),
       // After every answer is no less than everywhere, unless some device has none.

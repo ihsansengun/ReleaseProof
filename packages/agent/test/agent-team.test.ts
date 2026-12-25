@@ -48,13 +48,21 @@ const narrowed = (brief: Brief, only: Record<string, AskedOnly>): Brief => ({ ..
 const shown = (lanes: readonly Lane[]): string[] =>
   lanes.map(({ brief }) => [brief.devices.map((one) => one.id).join("+"), ...(brief.cookies ? [[...new Set(brief.cookies.map((one) => one.answer))].join("+")] : []), brief.checks.map((one) => one.id).join(" "), ...(brief.cleanEach ? ["clean"] : [])].join(" | "));
 
-/** What the reader answers of one test, with where each thing is asked for: positions in its own lists, counted from 1. All of it is empty where a test here does not say. */
-type Reading = Partial<Omit<BriefDraft, "checks" | "cookies">> & { checks?: { text: string; kind: "verify" | "report"; devices?: number[]; cookies?: number[] }[]; cookies?: { answer: CookieAnswer["answer"]; words: string; devices?: number[] }[] };
-const draftOf = ({ checks = [{ text: "The menu opens.", kind: "verify" }], cookies = [], ...more }: Reading = {}) => ({
-  ...{ summary: "Look at the menu", stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...more },
-  checks: checks.map((one) => ({ devices: [], cookies: [], ...one })),
-  cookies: cookies.map((one) => ({ devices: [], ...one })),
-});
+/** A place in the reader's list of devices, or in that of answers to a cookie notice: a position counted from 1 alone, with what stands there then put beside it, or both as they are. */
+type OnDevice = number | { position: number; kind: "desktop" | "phone" };
+type AfterAnswer = number | { position: number; answer: CookieAnswer["answer"] };
+/** What the reader answers of one test, with where each thing is asked for. All of it is empty where a test here does not say. */
+type Reading = Partial<Omit<BriefDraft, "checks" | "cookies">> & { checks?: { text: string; kind: "verify" | "report"; devices?: OnDevice[]; cookies?: AfterAnswer[] }[]; cookies?: { answer: CookieAnswer["answer"]; words: string; devices?: OnDevice[] }[] };
+const draftOf = ({ checks = [{ text: "The menu opens.", kind: "verify" }], cookies = [], devices = [], ...more }: Reading = {}) => {
+  const onDevices = (places: OnDevice[] = []) => places.map((one) => (typeof one === "number" ? { position: one, kind: devices[one - 1]?.kind ?? ("desktop" as const) } : one));
+  const afterAnswers = (places: AfterAnswer[] = []) => places.map((one) => (typeof one === "number" ? { position: one, answer: cookies[one - 1]?.answer ?? ("accept" as const) } : one));
+  return {
+    ...{ summary: "Look at the menu", stayOnStartPage: false, noFormSubmission: false, noLookups: false, cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...more },
+    devices,
+    checks: checks.map((one) => ({ ...one, devices: onDevices(one.devices), cookies: afterAnswers(one.cookies) })),
+    cookies: cookies.map((one) => ({ ...one, devices: onDevices(one.devices) })),
+  };
+};
 /** Has instructions read by a reader that answers so. Gives back the brief, and what the reader was asked. */
 const readAs = async (reading: Reading, several?: boolean): Promise<{ brief: Brief; asked: TaskJob<unknown> }> => {
   const jobs: TaskJob<unknown>[] = [];
@@ -85,7 +93,7 @@ const shopList: { reading: Reading; cases: Record<string, string> } = {
 };
 
 describe("where each thing is asked for", () => {
-  const checks = (...asked: { devices?: number[]; cookies?: number[] }[]) => asked.map((one, index) => ({ text: `Item ${index + 1}.`, kind: "verify" as const, ...one }));
+  const checks = (...asked: { devices?: OnDevice[]; cookies?: AfterAnswer[] }[]) => asked.map((one, index) => ({ text: `Item ${index + 1}.`, kind: "verify" as const, ...one }));
   const both = [said("accept"), said("reject")];
   const only = (brief: Brief) => brief.checks.map((check) => check.askedOnly);
 
@@ -104,7 +112,7 @@ describe("where each thing is asked for", () => {
     while (before[same] === after[same]) same += 1;
     const added = after.slice(same, same + after.length - before.length);
     assert.equal(after.slice(0, same) + after.slice(same + added.length), before);
-    for (const words of ["checks[].devices", "checks[].cookies", "cookies[].devices", "counted from 1", "on mobile too", "regardless of whether cookies are accepted"]) assert.equal(added.includes(words), true, words);
+    for (const words of ["checks[].devices", "checks[].cookies", "cookies[].devices", "counted from 1", '{ "position": 2, "kind": "phone" }', '{ "position": 1, "answer": "accept" }', "on mobile too", "regardless of whether cookies are accepted"]) assert.equal(added.includes(words), true, words);
     assert.deepEqual([several.asked.input, several.asked.name], [none.asked.input, none.asked.name]);
     // The lists that are pointed into are written before what points into them.
     const keys = Object.keys((several.asked.schema as typeof BriefDraft).shape);
@@ -169,6 +177,22 @@ describe("where each thing is asked for", () => {
     const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [1] }, said("reject")], checks: checks({ devices: [1] }, { devices: [0] }, {}) }, true);
     assert.deepEqual([only(brief), brief.cookies, brief.placesDropped], [[undefined, undefined, undefined], both, { checks: ["c1", "c2"], cookies: ["accept"] }]);
     assert.deepEqual((await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [0] }, said("reject")], checks: checks({ devices: [1] }) }, true)).brief.placesDropped, { checks: ["c1"], cookies: ["accept"] });
+  });
+
+  test("a place where something else stands than the reader says is not taken, and it is said", async () => {
+    // A reader that counts from 0 and has no use for the first of a list writes no 0. What it names beside each position shows it.
+    const lists = { devices: [wide, phone, tablet], cookies: both };
+    const broken: [string, Reading["checks"]][] = [
+      ["the phone, at the place of the desktop", checks({ devices: [{ position: 1, kind: "phone" }] })],
+      ["one of two devices", checks({ devices: [{ position: 1, kind: "desktop" }, { position: 2, kind: "desktop" }] })],
+      ["to refuse, at the place of accepting", checks({ devices: [2], cookies: [{ position: 1, answer: "reject" }] })],
+    ];
+    for (const [name, asked] of broken) {
+      const { brief } = await readAs({ ...lists, checks: [...asked!, ...checks({ devices: [2], cookies: [2] })] }, true);
+      assert.deepEqual([only(brief), brief.placesDropped], [[undefined, { devices: ["d2"], cookies: ["reject"] }], { checks: ["c1"] }], name);
+    }
+    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [{ position: 1, kind: "phone" }] }, { ...said("reject"), devices: [2] }], checks: checks({}) }, true);
+    assert.deepEqual([brief.cookies, brief.placesDropped], [[said("accept"), { ...said("reject"), devices: ["d2"] }], { cookies: ["accept"] }]);
   });
 
   test("a check without words is left out, and the others keep where they are asked for", async () => {
