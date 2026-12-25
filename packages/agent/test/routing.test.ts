@@ -10,7 +10,7 @@ import { EXECUTOR_MODELS, tighten } from "../src/ci/run.ts";
 import { ApiDriver } from "../src/drivers/driver.ts";
 import type { Session } from "../src/execute/tools.ts";
 import { needsEscalation, replayNeedsModel } from "../src/pipeline.ts";
-import { DEFAULT_ROUTING, describeRouting, HAIKU, OPUS, routingFromEnv, SONNET, supportsFallbacks } from "../src/routing.ts";
+import { DEFAULT_ROUTING, describeRouting, HAIKU, OPUS, routingFromEnv, SONNET, SONNET_NEXT, supportsFallbacks } from "../src/routing.ts";
 import type { Assertion, ScenarioResult } from "../src/schema.ts";
 import { SecretVault } from "../src/secrets.ts";
 
@@ -50,6 +50,16 @@ test("an unknown model, an unknown effort or the dearest model without permissio
   assert.equal(tighten({ limits: { maxTokens: 1, maxUsd: 2, maxMinutes: 1 }, maxScenarios: 1 }, { executorModel: SONNET }).executorModel, SONNET);
   // Declined requests are re-run by the API only for the models that support it.
   assert.deepEqual([supportsFallbacks(SONNET), supportsFallbacks(OPUS), supportsFallbacks(HAIKU)], [true, true, false]);
+});
+
+test("the newest Sonnet can be chosen, at its own price and with the API's fallback, and is no stage's default", () => {
+  assert.equal(SONNET_NEXT, "claude-sonnet-5-6");
+  assert.equal(Object.values(DEFAULT_ROUTING.models).includes(SONNET_NEXT), false, "no stage runs it unasked");
+  assert.deepEqual(new Set(Object.values(routingFromEnv({ RELEASEPROOF_MODEL: SONNET_NEXT }).models)), new Set([SONNET_NEXT]));
+  assert.equal(supportsFallbacks(SONNET_NEXT), true);
+  assert.deepEqual(pricesFor(SONNET_NEXT, 500_000), { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 });
+  // A change under test still cannot choose it for a run in CI.
+  assert.equal(EXECUTOR_MODELS.includes(SONNET_NEXT), false);
 });
 
 test("cost counts input, output, cache reads and cache writes, on the long-prompt rate card where it applies", () => {
@@ -179,6 +189,26 @@ test("each stage's request goes to that stage's model at that stage's effort", a
   } finally {
     api.server.close();
   }
+});
+
+test("an answer the API could not hold to its schema is not read: the task is asked once more, and fails if that one is no better", async () => {
+  const schema = z.object({ n: z.number() });
+  const broken = () => reply([{ type: "text", text: '{"n":7}' }], "schema_enforcement_failed", SONNET_NEXT);
+  const run = async (responses: unknown[], maxUsd = 2) => {
+    const api = await fakeApi(responses);
+    const budget = new Budget({ maxTokens: 1e9, maxUsd, maxMinutes: 10 }, DEFAULT_PRICES);
+    const driver = new ApiDriver({ routing: routingFromEnv({ RELEASEPROOF_MODEL: SONNET_NEXT }), budget, client: { baseURL: api.url, apiKey: "k" } });
+    try {
+      return { answer: await driver.task({ name: "plan", instructions: "i", input: "x", schema }).catch((error: Error) => error), asked: api.seen.length, calls: budget.total().calls };
+    } finally {
+      api.server.close();
+    }
+  };
+  // The first answer reads as if it were good, and is not used. Both calls are paid for.
+  assert.deepEqual(await run([broken(), reply([{ type: "text", text: '{"n":8}' }], "end_turn", SONNET_NEXT)]), { answer: { n: 8 }, asked: 2, calls: 2 });
+  const twice = await run([broken(), broken(), reply([{ type: "text", text: '{"n":9}' }], "end_turn", SONNET_NEXT)]);
+  assert.match(String(twice.answer), /The plan task's answer did not keep to its form\./);
+  assert.deepEqual([twice.asked, twice.calls], [2, 2]);
 });
 
 test("a session or task that the remaining budget cannot cover makes no call, and says why", async () => {

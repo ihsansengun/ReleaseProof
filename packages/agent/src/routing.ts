@@ -11,10 +11,12 @@ export type Stage = (typeof STAGES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export const SONNET = "claude-sonnet-5-5";
+/** The Sonnet after it, at the same prices. It can be chosen, and is no default until it is measured against SONNET. */
+export const SONNET_NEXT = "claude-sonnet-5-6";
 export const HAIKU = "claude-haiku-5-5";
 export const OPUS = "claude-opus-5-5";
 /** The models a run may use. Anything else is refused, so a typing error cannot run up a bill on an unknown model. */
-export const KNOWN_MODELS = [SONNET, HAIKU, OPUS] as const;
+export const KNOWN_MODELS = [SONNET, SONNET_NEXT, HAIKU, OPUS] as const;
 
 export type Routing = {
   models: Record<Stage, string>;
@@ -116,4 +118,4 @@ export function agentRoutingFromEnv(env: Record<string, string | undefined>): Ag
 }
 
 /** Whether the API can re-run a declined request on another model for this one. */
-export const supportsFallbacks = (model: string) => model === OPUS || model === SONNET;
+export const supportsFallbacks = (model: string) => model === OPUS || model === SONNET || model === SONNET_NEXT;

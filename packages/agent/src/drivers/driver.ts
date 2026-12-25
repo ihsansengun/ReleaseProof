@@ -103,6 +103,14 @@ export class ApiDriver implements Driver {
   }
 
   async task<T>(job: TaskJob<T>): Promise<T> {
+    // An answer the API could not hold to its form is thrown away whole, however it reads, and asked for once more.
+    const answer = (await this.ask(job)) ?? (await this.ask(job));
+    if (answer === undefined) throw new Error(`The ${job.name} task's answer did not keep to its form.`);
+    return answer.parsed;
+  }
+
+  /** One call for a task. Undefined where the API says that the answer does not keep to the schema asked for. */
+  private async ask<T>(job: TaskJob<T>): Promise<{ parsed: T } | undefined> {
     const stage: Stage = job.name === "analyse" ? "analyse" : "plan";
     const agent = job.agent ? (this.options.agent ?? DEFAULT_AGENT_ROUTING) : undefined;
     const model = agent?.model ?? this.options.routing.models[stage];
@@ -136,6 +144,8 @@ export class ApiDriver implements Driver {
     this.options.budget.timed("model", Date.now() - asked);
     this.options.budget.record(response.usage, response.model);
     if (response.stop_reason === "refusal") throw new Error(`The model declined the ${job.name} task.`);
+    // A reason the client's own list does not hold yet: Claude Sonnet 5.6 and Claude Opus 5.6 give it.
+    if ((response.stop_reason as string) === "schema_enforcement_failed") return undefined;
     if (response.stop_reason === "max_tokens") throw new Error(`The ${job.name} output was cut off at the output limit.`);
     const text = response.content.find((b) => b.type === "text")?.text ?? "";
     let parsed: unknown;
@@ -144,7 +154,7 @@ export class ApiDriver implements Driver {
     } catch {
       throw new Error(`The ${job.name} task did not return JSON.`);
     }
-    return job.schema.parse(parsed);
+    return { parsed: job.schema.parse(parsed) };
   }
 
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
