@@ -543,7 +543,8 @@ test("a guest's own form is used; a control that names somebody to write to and 
     <button type="button" onclick="fetch('/threads', { method: 'POST', body: 'hello' })">Message the seller</button><button type="button" onclick="fetch('/invite')">Invite the seller</button>
     ${form("/dm", `<label>User name <input name="to" placeholder="Who should get it?"></label><label>Text <textarea name="text">Hello</textarea></label><button>Go</button>`)}
     ${form("/desk", `<label>To <select name="to"><option>Sales</option></select></label><label>Text <textarea name="text">Hello</textarea></label><button>Write to the desk</button>`)}
-    ${form("/sms", `<label>Mobile number of your friend <input name="phone" type="tel"></label><button>Text the link</button>`)}`));
+    ${form("/sms", `<label>Mobile number of your friend <input name="phone" type="tel"></label><button>Text the link</button>`)}
+    ${form("/note", `<label>Recipient <input name="recipient_name"></label><label>Note <textarea name="note">Hello</textarea></label><button>Pass it on</button>`)}`));
   const accounts = madeUpAccounts();
   const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
   const sent = () => shop.hits.filter(({ method }) => method === "POST").map(({ path }) => path);
@@ -552,7 +553,8 @@ test("a guest's own form is used; a control that names somebody to write to and 
     await fill("Email of your guest", "{{secret:account1.email}}");
     await fill("User name", "anna");
     await fill("Mobile number of your friend", "07700 900123");
-    for (const name of ["Bring one along", "Go ahead", "Go", "Text the link"]) assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this form would send to (an address the run did not make|somebody else)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
+    await fill("Recipient", "Anna");
+    for (const name of ["Bring one along", "Go ahead", "Go", "Text the link", "Pass it on"]) assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this form would send to (an address the run did not make|somebody else)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
     // Whatever it does by itself: what is sent by the next press is not told from anything else that is sent there.
     for (const name of ["Invite the seller", "Message the seller", "Contact agent"]) assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this control would send something to another person \(an invitation, a share, a message to someone else\)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
     assert.equal(await at.session.page.locator("#box").isVisible(), false);
@@ -565,6 +567,33 @@ test("a guest's own form is used; a control that names somebody to write to and 
     await fill("Guest email", "{{secret:account1.email}}");
     assert.equal((await at.click("Continue as guest")).error, false);
     assert.deepEqual(sent(), ["/support", "/desk", "/guest"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("a delivery, a journey, a leave request, a search and a quote are sent, though they say to whom or to where", async () => {
+  const field = (label: string, name: string, more = "") => `<label>${label} <input name="${name}" ${more}></label>`;
+  const form = (action: string, fields: string, button: string) => `<form method="post" action="${action}">${fields}<button>${button}</button></form>`;
+  const forms: readonly (readonly [string, string])[] = [
+    ["/delivery", `${field("Recipient name", "recipient_name", 'value="Test Person"')}${field("Street", "street", 'value="Main Street 1"')}${field("Town", "town", 'value="Testville"')}${field("Recipient phone", "recipient_phone", 'type="tel" value="0123 456789"')}<label>Notes for the driver <textarea name="notes">Ring twice</textarea></label>`],
+    ["/gift", `${field("Who is it for?", "for", 'value="Test Person"')}${field("Their address", "address", 'value="Main Street 1"')}<label>Message on the card <input name="message" value="Hello"></label>`],
+    ["/taxi", `${field("From", "from", 'value="Station"')}${field("To", "to", 'value="Airport"')}<label>Note for the driver <input name="note" value="Two bags"></label>`],
+    ["/leave", `${field("From", "start", 'type="date" value="2027-01-04"')}${field("To", "to", 'type="date" value="2027-01-08"')}<label>Comment <textarea name="comment">Holiday</textarea></label>`],
+    ["/homes", `${field("Price from", "min", 'value="100"')}${field("To", "to", 'value="200"')}${field("Words in the text", "text", 'value="garden"')}`],
+    ["/quote", `${field("Your name", "name", 'value="Test"')}${field("Colleague we may call (phone)", "colleague_phone", 'type="tel"')}<label>Message <textarea name="message">How much is it?</textarea></label>`],
+    ["/callback", `${field("Recipient of the offer", "recipient", 'value="Test"')}${field("Your phone", "phone", 'type="tel" value="0123 456789"')}<label>Message <textarea name="message">Please call</textarea></label>`],
+  ];
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Forms</h1>${forms.map(([action, fields]) => form(action, fields, `Send ${action.slice(1)}`)).join("")}`));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  try {
+    for (const [action] of forms) {
+      const sent = await at.click(`Send ${action.slice(1)}`);
+      assert.equal(sent.error, false, `${action}: ${wordsOf(sent)}`);
+      await at.browser.run("navigate", { url: "/" });
+    }
+    assert.deepEqual(shop.writes().map(({ path }) => path), forms.map(([action]) => action));
   } finally {
     await at.close();
     await shop.close();

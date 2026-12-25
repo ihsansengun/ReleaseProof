@@ -1581,19 +1581,29 @@ function carriesTyped(url: URL, body: string, typed: readonly string[]): boolean
 /** A visitor who has no account is a guest too: the word names somebody else only where the form asks for an address beside the guest's, or says whose guest. */
 const GUEST = /\bguests?\b/i;
 const SOMEBODYS_GUEST = /\bguests\b|\b(your|their|other|additional|extra|each|every|another|invited?)\s+guest\b|\bguest'?s\s+(e-?mail|name|address|phone)\b/i;
-/** A field that says to whom a message goes, by its name or its label. */
-const TO_WHOM = /^(to|send\s*to|recipients?|receivers?|addressee)\b|\b(send|write|message)\s+(it\s+)?to\b|\bwho\s+(should|will|gets?|is\s+it\s+for)\b/i;
+/** A field for the name of whoever a message goes to. */
+const TO_WHOM = /^(to|send\s*to|receivers?|addressee|user\s?name)\b|\brecipients?\b|\buser\s?name\b/i;
 /** A field for what a message says. */
 const MESSAGE_FIELD = /\b(message|text|body|comment|note)\b/i;
 const NUMBER_FIELD = /\b(phone|mobile|cell|telephone)\b/i;
+/** A field for a place that something is brought to: with one, a form is a delivery. */
+const PLACE_FIELD = /\b(street|post\s?code|postal\s?code|zip(\s?code)?|town|city|address\s?line|house\s?(number|no))\b/i;
+/** A field that a journey, a period, a range or a request to be called back has, and a message to somebody has not. */
+const NO_MESSAGE_FIELD = /\b(from|date|day|time|price|budget|amount)\b/i;
 
 /** Whether the fields of a form that is sent say that it goes to somebody else. `ours`: whether a value is the test's own, or names no person. */
 function goesToSomebody(fields: ControlFacts["fields"], ours: (value: string) => boolean): boolean {
   const seen = fields.filter(({ type }) => !["hidden", "submit", "button", "image", "reset", "checkbox", "radio"].includes(type)).map((field) => ({ ...field, text: words(field.text) }));
-  const addresses = seen.filter(({ type, text }) => type === "email" || ADDRESS_FIELD.test(text));
+  const isAddress = ({ type, text }: { type: string; text: string }): boolean => type === "email" || ADDRESS_FIELD.test(text);
+  // What is delivered goes to whoever ordered it, or to whom they name, and writes to nobody.
+  if (seen.some((field) => PLACE_FIELD.test(field.text) || (!isAddress(field) && /\baddress\b/i.test(field.text)))) return false;
+  const addresses = seen.filter(isAddress);
   const namesOthers = (text: string): boolean => OTHERS_ADDRESS.test(text.replace(new RegExp(GUEST, "gi"), " ")) || SOMEBODYS_GUEST.test(text);
   if (addresses.some(({ text }) => namesOthers(text)) || (addresses.some(({ text }) => GUEST.test(text)) && addresses.some(({ text }) => !GUEST.test(text)))) return true;
-  if (seen.some(({ type, text }) => (type === "tel" || NUMBER_FIELD.test(text)) && namesOthers(text))) return true;
+  const isNumber = ({ type, text }: { type: string; text: string }): boolean => type === "tel" || NUMBER_FIELD.test(text);
+  if (seen.some((field) => isNumber(field) && namesOthers(field.text) && field.value.trim() !== "")) return true;
+  // By a name alone, only where the form is a message and nothing else.
+  if (seen.some((field) => NO_MESSAGE_FIELD.test(field.text) || /^(date|time|datetime-local|month|week)$/.test(field.type) || (isNumber(field) && !namesOthers(field.text)))) return false;
   const writes = seen.some(({ type, text }) => type === "textarea" || MESSAGE_FIELD.test(text));
   return writes && seen.some(({ type, text, value }) => type !== "select" && type !== "textarea" && TO_WHOM.test(text) && value.trim() !== "" && !ours(value));
 }
