@@ -388,13 +388,14 @@ const PAGES: Record<string, string> = {
   ...Object.fromEntries(["mousedown", "click"].flatMap((when) => Object.entries({
     "through": ["/cart", "/out?url=%2Fcart&id=7"], "stamped": ["/orders?of=me", "/orders?of=me&at=1760000000"], "elsewhere-on-it": ["/teas?page=2", "/found/3"],
     "orders": ["/teas", "/order-now"], "asks": ["/teas", "/out?url=%2Fteas&do=confirm"], "written": ["/teas", "/out?of=%E4%63onfirm"], "leaves-out": ["/news", "/news?optout=1"], "ends": ["/account/close", "/account/close?token=9f8e7d6c5b4a39281706f5e4d3c2b1a0"],
-    "off": ["/teas", "https://elsewhere.example/teas"], "runs": ["javascript:void 0", "javascript:fetch('/order-now')"], "closes": ["/account/close", "/found/3"], "drops": ["/news?of=teas&in=may", "/news?of=teas&at=1760000000"],
+    "off": ["/teas", "https://elsewhere.example/teas"], "runs": ["javascript:void 0", "javascript:fetch('/order-now')"], "closes": ["/account/close", "/found/3"], "keyed": ["/teas?access_token=9f8e7d6c5b4a39281706f5e4d3c2b1a0", "/found/3"], "long": [`/teas?of=${"may-".repeat(60)}`, "/found/3"], "drops": ["/news?of=teas&in=may", "/news?of=teas&at=1760000000"],
   }).flatMap(([kind, [was, is]]) => [
     [`/set-link-${kind}-${when}`, html("Set", `<a id="one" href="${was}" style="${place(20, 100, 300, 60)}">Continue</a><script>const one = document.getElementById("one"); one.addEventListener("${when}", () => { one.href = "${is}"; });</script>`)],
     [`/set-form-${kind}-${when}`, html("Set", `<form action="${was}"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("${when}", () => { one.form.action = "${is}"; });</script>`)],
   ]))),
   // The same where more than the address changes: the words of the link as well, the way the form is sent, and which form it is.
   "/set-named": html("Set", `<a id="one" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.href = "/found/3"; one.textContent = "Go on"; });</script>`),
+  "/set-method": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.form.method = "post"; });</script>`),
   "/set-posted": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.form.method = "post"; one.form.action = "/found/3"; });</script>`),
   "/set-other": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><form id="other" action="/found/3"></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.setAttribute("form", "other"); });</script>`),
   "/set-runs-more": html("Set", `<a href="javascript:void 0" style="${place(20, 100, 300, 60)}">Continue</a><script>const go = () => void fetch("/out"); document.querySelector("a").addEventListener("mousedown", (event) => { event.currentTarget.href = "javascript:go()"; });</script>`),
@@ -1781,7 +1782,7 @@ describe("a test on the devices its brief names", () => {
     const all = (kinds: readonly string[], what = ["link", "form"]) => kinds.flatMap((kind) => what.flatMap((one) => ["mousedown", "click"].map((when) => `/set-${one}-${kind}-${when}`)));
     for (const one of await outcomes(all(["through", "elsewhere-on-it"]), [wide(), phone()])) {
       assert.deepEqual(one.asked, [], one.name);
-      assert.match(one.said, one.path.includes("-link-") ? /The address it leads to has changed since you looked[^]*not checked, so the press was stopped and opened no link\. To go where it led then, open that address yourself: navigate to "\/(cart|teas\?page=2)"\./ : /Where its form goes has changed since you looked[^]*not checked, so the press was stopped and sent no form\. (?!To go)/, one.name);
+      assert.match(one.said, one.path.includes("-link-") ? /The address it leads to has changed since you looked[^]*not checked, so the press was stopped and opened no link\. To go where it led then, open that address yourself: navigate to "\/(cart|teas\?page=2)"\./ : /Where or how its form is sent has changed since you looked[^]*not checked, so the press was stopped and sent no form\. (?!To go)/, one.name);
     }
     for (const one of await outcomes(["/set-named", "/set-posted", "/set-other", "/set-runs-more", ...all(["orders", "off", "runs"]), ...all(["asks", "written"], ["link"])])) {
       assert.deepEqual(one.asked, [], one.name);
@@ -1800,12 +1801,16 @@ describe("a test on the devices its brief names", () => {
     // One whose notes alone change is the same page, on a phone as well.
     for (const one of await outcomes(all(["stamped"]), [wide(), phone()])) assert.deepEqual(one.asked, ["/orders"], one.name);
     for (const one of await outcomes(all(["drops"], ["link"]))) assert.deepEqual(one.asked, [], one.name);
-    // A note by which it comes to act when it is opened is held to the rules on what is opened. An address that names an end is not told as one to open.
+    for (const one of await outcomes(["/set-method"], [wide(), phone()])) {
+      assert.deepEqual(one.asked, [], one.name);
+      assert.match(one.said, /how its form is sent has changed since you looked[^]*stopped and sent no form/, one.name);
+    }
+    // A note by which it comes to act when it is opened is held to the rules on what is opened. An address that names an end, holds a key or is too long to tell is not told as one to open.
     for (const one of await outcomes(all(["ends", "leaves-out"], ["link"]))) {
       assert.deepEqual(one.asked, [], one.name);
       assert.match(one.said, /acts when it is opened/, one.name);
     }
-    for (const one of await outcomes(all(["closes"], ["link"]))) assert.match(one.said, /stopped and opened no link\. (?!To go)/, one.name);
+    for (const one of await outcomes(all(["closes", "keyed", "long"], ["link"]))) assert.match(one.said, /stopped and opened no link\. (?!To go)/, one.name);
   });
 
   test("a link that takes a note along as it is pressed is followed, and one that takes along what is to be done is not", async () => {

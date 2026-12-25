@@ -2719,19 +2719,22 @@ export class AgentBrowser {
     return what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
   }
 
-  /** An address that led somewhere when it was looked at, as the agent can give it to `navigate`, where that opens it: on this site, within the instructions, told whole, and one that opens a page and does nothing. */
+  /**
+   * Where a link led when it was let through, as the agent can give it to `navigate` to open that: a page of this site, told
+   * whole, and one that does nothing. What leads off the site, off a page the test is to stay on, or to an address that
+   * acts when it is opened was refused before it was pressed.
+   */
   private opensItself(address: string | null): string | undefined {
-    if (address === null || !/^https?:/i.test(address) || addressActs(address) || (this.limits.stay && !this.isStart(address))) return undefined;
-    const to = new URL(address);
-    const path = `${to.pathname}${to.search}${to.hash}`;
-    return to.origin === this.origin && path.length <= 200 && this.shown(address) === path && !actsWhenOpened(path) ? path : undefined;
+    if (address === null || addressActs(address)) return undefined;
+    const path = this.shown(address);
+    return path.startsWith("/") && path.length <= 200 && new URL(path, this.origin).href === address ? path : undefined;
   }
 
   /** What the gate stopped of a press, in words for the agent: what the press would have landed on, or that it leads elsewhere by now. `spot`: where it was made, for where the gate cannot say. */
   private async instead(stopped: Stopped, spot?: { x: number; y: number }): Promise<string> {
     const on = stopped.on ?? (spot && (await this.at(spot.x, spot.y).catch(() => undefined))?.element);
     const named = on ? await this.asNamed(on) : "";
-    if (stopped.led?.submits) return `Where its form goes has changed since you looked${named}. That was not checked, so the press was stopped and sent no form. ${PRESS_IT_AGAIN}`;
+    if (stopped.led?.submits) return `Where or how its form is sent has changed since you looked${named}. That was not checked, so the press was stopped and sent no form. ${PRESS_IT_AGAIN}`;
     if (stopped.led) {
       const before = this.opensItself(stopped.led.to);
       return `The address it leads to has changed since you looked${named}. The new one was not checked, so the press was stopped and opened no link. ${before ? `To go where it led then, open that address yourself: navigate to ${this.told(before)}.` : PRESS_IT_AGAIN}`;
