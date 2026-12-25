@@ -1708,14 +1708,22 @@ export function writesToStranger(url: URL, body: string, mayReceive: (address: s
 }
 
 /** The names of mailboxes that nobody in particular reads. */
-const GENERAL_MAILBOX = /^(info|contact|support|sales|hello|hi|help|office|shops?|stores?|services?|enquir(y|ies)|inquir(y|ies)|no-?reply|do-?not-?reply|mail|team|care|feedback|bookings?|reservations?|newsletter)$/;
+const GENERAL_MAILBOX = /^(info|contact|support|sales|hello|hi|help|office|shops?|stores?|services?|enquir(y|ies)|inquir(y|ies)|no-?reply|do-?not-?reply|mail|team|care|feedback|bookings?|reservations?|newsletter|billing|accounts|returns|reception|customerservice)$/;
 /** What a website's name may have before it where the same website is meant, in its own test environment too. */
 const SAME_SITE = /^(www\d?|m|app|web|staging|stage|dev|test|testing|preview|qa|uat|beta|demo|sandbox)\./;
-/** Whether an address is a general mailbox of the website's own domain: where its own forms send what a visitor writes. */
+/** Whether a host lets a website be looked at under the website's own name ("mugs-git-main.hosting.test"), and that is the name of a domain. A name that many a website puts before its own ("help", "app") is nobody's. */
+function namedAfter(host: string, domain: string): boolean {
+  const [first = "", ...under] = host.split(".");
+  // The name of "mugs.example" and of "mugs.co.example".
+  const parts = domain.split(".");
+  const name = (parts.length > 2 && parts.at(-2)!.length <= 3 ? parts.at(-3) : parts.at(-2)) ?? "";
+  return under.length >= 2 && name.length >= 4 && !GENERAL_MAILBOX.test(name) && !SAME_SITE.test(`${name}.`) && (first === name || first.startsWith(`${name}-`) || first.endsWith(`-${name}`));
+}
+/** Whether an address is a general mailbox of the website itself, by its domain or by the name it is looked at under: where its own forms send what a visitor writes. */
 export function ofTheSite(address: string, host: string): boolean {
   const [name = "", domain = ""] = address.toLowerCase().split("@");
   const own = host.toLowerCase();
-  return GENERAL_MAILBOX.test(name) && [own, own.replace(SAME_SITE, "")].some((one) => domain === one || domain.endsWith(`.${one}`));
+  return GENERAL_MAILBOX.test(name) && ([own, own.replace(SAME_SITE, "")].some((one) => domain === one || domain.endsWith(`.${one}`)) || namedAfter(own, domain));
 }
 /**
  * What a control says or asks for that a rule of the safeguards speaks of (`checkControl`), out of what was read of it
