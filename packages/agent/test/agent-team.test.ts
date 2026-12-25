@@ -891,6 +891,20 @@ describe("putting the parts together", () => {
     assert.match(laneWords(single, 1), /Your part of it is the one told to choose in the notice's settings\. Carry out the items listed below, and nothing else\.\nThe others carry out the rest:\n- told to accept cookies: c1, c2\n/);
   });
 
+  test("a part that was told to give all three answers to a cookie notice is named by each of them, in one list", () => {
+    const brief = briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), { ...said("reject"), devices: ["d2"] }, { ...said("manage"), devices: ["d2"] }] });
+    const parts = lanesOf(brief, 2);
+    assert.deepEqual(shown(parts), ["d1 | accept | c1", "d2 | accept+reject+manage | c1"]);
+    const name = "on phone, 412×839, told to accept cookies, to refuse cookies and to choose in the notice's settings in turn";
+    assert.equal(laneWords(parts, 1).includes(`Your part of it is the one ${name}. Carry out`), true, laneWords(parts, 1));
+    const outcome = mergeOutcomes(brief, parts.map((lane) => {
+      const { id } = lane.brief.devices[0]!;
+      return { lane, outcome: outcomeOf(lane, { summary: "All done.", devices: [{ ...lane.brief.devices[0]!, sessions: id === "d1" ? [1] : [1, 2, 3] }], answers: [check("c1", "holds", "Fine.", { devices: [id] })] }) };
+    }));
+    assert.equal(outcome.checks[0]!.note, `On desktop, 1280×800, told to accept cookies: holds. Fine. O${name.slice(1)}: holds. Fine.`);
+    assert.equal(outcome.summary, `On desktop, 1280×800, told to accept cookies: All done.\n\nO${name.slice(1)}: All done.`);
+  });
+
   /** What is said of the cookie answers of a test whose parts looked at their devices in so many browser sessions each. */
   const cookiesSaid = (brief: Brief, most: number, looked: Record<string, number>[]): { untried: string[]; reason: string } => {
     const parts = lanesOf(brief, most).map((lane, index) => {
