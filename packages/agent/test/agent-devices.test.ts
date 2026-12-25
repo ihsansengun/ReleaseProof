@@ -825,6 +825,7 @@ describe("a test on the devices its brief names", () => {
       { name: "another answer that names no view", said: true, script: [...apart, () => [give(["c1", "does_not_hold"])]] },
       { name: "another answer that names no view, given with that of the other", said: true, script: [apart[0]!, (turn) => [give(["c1", "does_not_hold"], ["c2", "holds", [viewIn(turn)]])]] },
       { name: "another answer that names its view later", said: false, script: [...apart, () => [give(["c1", "does_not_hold"])], () => [give(["c1", "does_not_hold", [1]])]] },
+      { name: "an answer that names no view, and then another that does", said: true, script: [() => [next()], (turn) => [give(["c1", "holds"], ["c2", "holds", [viewIn(turn)]])], () => [give(["c1", "does_not_hold", [1]])]] },
       { name: "the same answer again, with no view", said: false, script: [...apart, () => [give(["c1", "holds"])]] },
       { name: "a view there is none of", said: true, script: [() => [next()], () => [give(["c1", "holds", [1]], ["c2", "holds", [99]])]] },
       // What a finding was seen in, its item was looked at in, and so it was in what the second look was had in.

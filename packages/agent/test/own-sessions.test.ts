@@ -121,6 +121,11 @@ describe("whether two things to check shared a browser", () => {
     assert.deepEqual(asked(), ["c3"]);
     own.found("c3", [3]);
     assert.deepEqual(asked(), [], "a finding says it");
+    // Of what was answered while there was one browser alone it is known, also where that was another's.
+    const one = new OwnSessions();
+    one.answered("c1", "holds", [], [1]);
+    one.answered("c2", "holds", [1], [1]);
+    assert.deepEqual([one.shared(), one.toBeNamed("c1")], [true, false]);
   });
 
   test("in any order of answers, views, findings and second looks, it is said where they did or may have, and only there", () => {
