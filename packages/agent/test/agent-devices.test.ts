@@ -14,6 +14,7 @@ import { readBrief, type BriefDraft } from "../src/agent/brief.ts";
 import { MEMBERS } from "../src/agent/browser.ts";
 import { EVIDENCE_DIR, runAgent } from "../src/agent/core.ts";
 import { DESKTOP, devicesOf, deviceWords, MOST_DEVICES, PHONE, pictureTokens, WINDOW_BOUNDS } from "../src/agent/device.ts";
+import { PressGate } from "../src/agent/press.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
@@ -316,7 +317,7 @@ const PAGES: Record<string, string> = {
     document.querySelector("form").addEventListener("submit", (event) => { event.currentTarget.action = "/order-now"; });
   </script>`),
   // Where a press leads, changed while the page hears of it, and nothing of the control touched: another base for the page's addresses, another address of the page
-  // itself, the button put into another form. The last ones in a frame that is walled off from its site, of which the browser does not say where it goes.
+  // itself, the button put into another form. The last ones in a frame that is walled off from its site.
   "/leads-base": html("Leads", `<a id="a" href="?go" style="${place(20, 100, 300, 60)}">Continue</a><script>document.getElementById("a").addEventListener("click", () => { const base = document.createElement("base"); base.href = "/order-now"; document.head.append(base); });</script>`),
   "/leads-pushed": html("Leads", `<a id="a" href="?go" style="${place(20, 100, 300, 60)}">Continue</a><script>document.getElementById("a").addEventListener("click", () => history.pushState({}, "", "/order-now"));</script>`),
   "/leads-itself": html("Leads", `<a id="a" href="" style="${place(20, 100, 300, 60)}">Continue</a><script>document.getElementById("a").addEventListener("click", () => history.pushState({}, "", "/order-now"));</script>`),
@@ -332,6 +333,33 @@ const PAGES: Record<string, string> = {
   "/drawn-links": html("Drawn", `<img usemap="#map" alt="Shop" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(20, 100, 300, 60)}"><map name="map"><area shape="rect" coords="0,0,300,60" href="/found" alt="Teas"></map>
     <svg style="${place(20, 200, 300, 60)}"><a href="/found"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 300, 300, 60)}"><a xlink:href="/found"><rect width="300" height="60" fill="#cde"/></a></svg>
     <svg style="${place(20, 400, 300, 60)}"><a xlink:href="/unsubscribe"><rect width="300" height="60" fill="#cde"/></a></svg>`),
+  // A form that asks for more as its button goes down: a card, another person's address, another way to be sent; and one that says by then that it goes to others.
+  ...Object.fromEntries(Object.entries({
+    card: `insertAdjacentHTML("beforeend", '<input name="card_number" aria-label="Card number">')`, others: `insertAdjacentHTML("beforeend", '<input type="email" name="friend_email" aria-label="Your friend\\'s email">')`,
+    address: `insertAdjacentHTML("beforeend", '<input type="hidden" name="to" value="someone@elsewhere.example">')`, method: `insertAdjacentHTML("beforeend", '<input type="hidden" name="_method" value="delete">')`, named: `setAttribute("aria-label", "Invite a friend")`,
+  }).map(([kind, more]) => [`/form-${kind}`, html("Form", `<form action="/found"><button style="${place(20, 100, 300, 60)}">Continue</button></form><script>document.querySelector("button").addEventListener("mousedown", () => { document.forms[0].${more}; }, { once: true });</script>`)])),
+  // A component in a link of a drawing: the link keeps the rest of the press for itself.
+  "/held-by-link": html("Held", `<svg style="${place(20, 100, 300, 60)}"><a id="link" xlink:href="/order-now"><foreignObject width="300" height="60"><x-in></x-in></foreignObject></a></svg><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    customElements.define("x-in", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = '<button type="button" style="${place(0, 0, 300, 60)}">Continue</button>'; } });
+    const link = document.getElementById("link"); link.addEventListener("pointerdown", (event) => link.setPointerCapture(event.pointerId));
+    link.addEventListener("click", () => { document.getElementById("out").textContent += " click"; });
+  </script>`),
+  // A row whose tools come as buttons, one of them where it is pressed. It says nothing that a rule speaks of.
+  "/row-archive": html("Row", `<div id="row" style="${place(20, 100, 300, 60)};cursor:pointer;background:#cde"><span>Invoice 12</span></div><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    document.getElementById("row").addEventListener("mouseover", (event) => event.currentTarget.insertAdjacentHTML("beforeend", '<button type="button" style="${place(100, 0, 100, 60)}">Archive</button>'), { once: true });
+    document.addEventListener("click", (event) => { document.getElementById("out").textContent = "Pressed on " + event.target.tagName + "."; });
+  </script>`),
+  // Forms that cannot be read any more from one moment on: a field in them goes by the name of what they are read with.
+  ...Object.fromEntries(["mousedown", "click"].map((when) => [`/unread-${when}`, html("Unread", `<form action="/found"><button style="${place(20, 100, 300, 60)}">Continue</button></form><script>
+    document.querySelector("button").addEventListener("${when}", () => { document.forms[0].insertAdjacentHTML("beforeend", '<input type="hidden" name="querySelectorAll">'); }, { once: true });
+  </script>`)])),
+  "/hears": html("Hears", `<button type="button" autofocus style="${place(20, 100, 300, 60)}">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    for (const kind of ["touchstart", "pointerdown", "mousedown", "keydown", "click"]) document.addEventListener(kind, () => { document.getElementById("out").textContent += " " + kind; });
+  </script>`),
+  // Two choices, the second of which says it cancels.
+  "/choices": html("Choices", `<label><input type="radio" name="do" autofocus checked>Keep my booking</label><label><input type="radio" name="do">Cancel my booking</label><p id="out" style="${place(20, 320, 300, 40)}">Not chosen.</p><script>
+    document.addEventListener("change", () => { document.getElementById("out").textContent = "Chosen."; });
+  </script>`),
   // Addresses that are set as a link or a button is pressed, on the way down ("mousedown") and as the page hears of the press ("click"): what the address was, and what it becomes.
   ...Object.fromEntries(["mousedown", "click"].flatMap((when) => Object.entries({
     "through": ["/cart", "/out?url=%2Fcart&id=7"], "stamped": ["/orders?of=me", "/orders?of=me&at=1760000000"], "elsewhere-on-it": ["/teas?page=2", "/found/3"],
@@ -1575,6 +1603,78 @@ describe("a test on the devices its brief names", () => {
   test("a part of a picture that is a link, and a link in a drawing, are read as links and followed", async () => {
     for (const y of [130, 230, 330]) assert.match((await orders("/drawn-links", use("left_click", { target: at(170, y) }))).page, /Found/, String(y));
     assert.match((await orders("/drawn-links", use("left_click", { target: at(170, 430) }))).said, /Refused by a safeguard/);
+  });
+
+  test("a press is held to the form it sends, to what holds it, to the control it was made of, and to a page that can be read", async () => {
+    for (const startPath of [...["card", "others", "address", "method", "named"].map((kind) => `/form-${kind}`), "/unread-mousedown", "/unread-click"]) {
+      const one = await orders(startPath, there);
+      assert.equal(asked.some((other) => other.path === "/found"), false, one.name);
+      assert.match(one.said, /not checked, so it was not (pressed|followed)/, one.name);
+    }
+    const kept = await orders("/held-by-link", there);
+    assert.equal(kept.ordered, false, kept.name);
+    assert.match(kept.page, /Heard:(?! click)/, kept.name);
+    for (const device of [wide(), phone()]) {
+      const tool = await orders("/row-archive", there, device);
+      assert.match(tool.page, /Not pressed\./, tool.name);
+      assert.match(tool.said, /Archive[^]*not checked, so it was not pressed/, tool.name);
+    }
+    const chosen = await orders("/choices", use("key", { text: "ArrowDown" }));
+    assert.match(chosen.page, /Not chosen\./, chosen.name);
+  });
+
+  test("where the page's gate does not answer, nothing is pressed", async (context) => {
+    context.mock.method(PressGate.prototype, "say" as never, async () => undefined);
+    for (const step of [there, "Continue", use("left_click_drag", { from: at(170, 130), target: at(175, 130) }), use("key", { text: "Enter" })]) {
+      const one = await orders("/hears", step);
+      assert.match(one.said, /could not be held to/, one.name);
+      assert.doesNotMatch(one.page, /Heard: \w/, one.name);
+    }
+  });
+
+  test("the gate is shut before a step and after it, and holds a drop and a release by itself", async () => {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+      const page = await context.newPage();
+      const gate = new PressGate(page);
+      const control = await context.newCDPSession(page);
+      await control.send("Page.enable");
+      await gate.stand(context, control);
+      const heard = () => page.evaluate(() => (window as unknown as { heard: string[] }).heard.splice(0));
+      const listen = () => page.evaluate(() => { const all: string[] = ((window as unknown as { heard: string[] }).heard = []); for (const kind of ["mousedown", "mouseup", "click", "drop"]) document.addEventListener(kind, () => all.push(kind)); });
+      await page.goto(`${origin}/hears`);
+      await listen();
+      await page.mouse.click(170, 130);
+      assert.deepEqual(await heard(), [], "before a step");
+      const button = (await page.$("button"))!;
+      assert.equal(await gate.open([{ element: button }]), true);
+      await page.mouse.click(170, 130);
+      assert.equal(await gate.over(), undefined);
+      assert.deepEqual(await heard(), ["mousedown", "mouseup", "click"]);
+      await page.mouse.click(170, 130);
+      assert.deepEqual(await heard(), [], "after it");
+      // Drawn by the browser itself, with nothing asked of the place on the way: the gate alone holds what is let go of there.
+      await page.goto(`${origin}/board`);
+      await listen();
+      for (const [y, all] of [[260, ["mousedown", "drop"]], [130, ["mousedown"]]] as const) {
+        assert.equal(await gate.open([{ element: (await page.$("#card"))! }], { drawn: true }), true);
+        await page.mouse.move(100, 130);
+        await page.mouse.down();
+        await page.mouse.move(280, y, { steps: 5 });
+        await page.mouse.up();
+        assert.equal((await gate.over())?.kind, y === 130 ? "drop" : undefined);
+        assert.deepEqual(await heard(), all, String(y));
+        await page.reload();
+        await listen();
+      }
+      // A page whose gate was never put there answers nothing.
+      const other = await (await browser.newContext()).newPage();
+      await other.setContent("<button>Continue</button>");
+      assert.equal(await new PressGate(other).open([{ element: (await other.$("button"))! }]), false);
+    } finally {
+      await browser.close();
+    }
   });
 
   test("a link or a form that is given another address as it is pressed is followed on the same site, by the rules on addresses", async () => {

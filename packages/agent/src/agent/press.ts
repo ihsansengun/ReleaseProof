@@ -143,8 +143,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     watching = new MutationObserver(again);
     for (let root = on.getRootNode(); root; root = root instanceof ShadowRoot ? root.host.getRootNode() : null) watching.observe(root, { subtree: true, childList: true, attributes: true });
   };
-  // And where the browser says itself that a press takes it somewhere, that is held to as well, also for a kind of link the reading knows
-  // nothing of. It says nothing in a frame that is walled off from its site, or that a script filled.
+  // Where the browser says itself that a press takes it somewhere, that is held to as well.
   navigation.addEventListener("navigate", (event) => {
     const by = event.sourceElement;
     if (!event.userInitiated || !by || led === null) return;

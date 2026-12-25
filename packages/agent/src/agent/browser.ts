@@ -2789,7 +2789,7 @@ export class AgentBrowser {
       if (against) {
         await this.gate.over();
         const done = this.session.phone ? "The page was told of a finger drawn there, and nothing was pressed." : "Nothing was done.";
-        throw new Failed(`Not dragged: the place it would be let go at${await this.asNamed(against)} says that it deletes, cancels, pays or sends something to someone, and this run does none of that. ${done}`, "refused", DECLINED.drop);
+        throw new Failed(`Not dragged: the place it would be let go at${await this.asNamed(against)} says that it deletes, cancels, pays or sends something to someone, and this run does none of that. ${done} If you meant the list it lies in, let go at an empty part of that.`, "refused", DECLINED.drop);
       }
       await this.page.mouse.move(from.x, from.y);
       await this.page.mouse.down();
