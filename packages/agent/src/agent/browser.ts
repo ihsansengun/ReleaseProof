@@ -16,7 +16,7 @@ import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_P
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
-import { OWN_WORLD, PressGate, type Stopped } from "./press.ts";
+import { ACTS, OWN_WORLD, PressGate, type Stopped } from "./press.ts";
 
 /**
  * The slot in which a component shows words of its own at a place in its page, or null. Of such words the browser tells
@@ -376,6 +376,18 @@ const addressActs = (address: string): boolean => {
     return true;
   }
   return DESTRUCTIVE_PATH.test(path) || CLEARS.test(path) || namesActionIn(decoded(path));
+};
+
+/** A path of letters, digits and "/ . _ -" alone, no longer than is told whole. */
+const PLAIN_PATH = /^\/(?!\/)[\w./-]{0,199}$/;
+/**
+ * The address a link had, as it can be told to the agent to be opened by itself: a plain path of the site under test that
+ * names nothing that acts. One that asks for something ("?page=2"), or that has anything in it written another way, is
+ * not told: whether it acts cannot be seen by its look.
+ */
+export const opensPlainly = (address: string | null, site: string): string | undefined => {
+  const path = address?.startsWith(`${site}/`) ? address.slice(site.length) : "";
+  return PLAIN_PATH.test(path) && !ACTS.test(path) && !addressActs(`${site}${path}`) ? path : undefined;
 };
 
 /**
@@ -2721,24 +2733,13 @@ export class AgentBrowser {
     return what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
   }
 
-  /**
-   * Where a link led when it was let through, as the agent can give it to `navigate` to open that: a page of this site, told
-   * whole, and one that does nothing. What leads off the site, off a page the test is to stay on, or to an address that
-   * acts when it is opened was refused before it was pressed.
-   */
-  private opensItself(address: string | null): string | undefined {
-    if (address === null || addressActs(address)) return undefined;
-    const path = this.shown(address);
-    return path.startsWith("/") && path.length <= 200 && new URL(path, this.origin).href === address ? path : undefined;
-  }
-
   /** What the gate stopped of a press, in words for the agent: what the press would have landed on, or that it leads elsewhere by now. `spot`: where it was made, for where the gate cannot say. */
   private async instead(stopped: Stopped, spot?: { x: number; y: number }): Promise<string> {
     const on = stopped.on ?? (spot && (await this.at(spot.x, spot.y).catch(() => undefined))?.element);
     const named = on ? await this.asNamed(on) : "";
     if (stopped.led?.submits) return `Where or how its form is sent has changed since you looked${named}. That was not checked, so the press was stopped and sent no form. ${PRESS_IT_AGAIN}`;
     if (stopped.led) {
-      const before = this.opensItself(stopped.led.to);
+      const before = opensPlainly(stopped.led.to, this.origin);
       return `The address it leads to has changed since you looked${named}. The new one was not checked, so the press was stopped and opened no link. ${before ? `To go where it led then, open that address yourself: navigate to ${this.told(before)}.` : PRESS_IT_AGAIN}`;
     }
     if (stopped.kind === "leads") return `It leads elsewhere now, or sends its form elsewhere${named}. That was not checked, so it was not followed.`;

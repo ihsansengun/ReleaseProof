@@ -17,8 +17,8 @@ import { ALARMS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.t
  */
 export const OWN_WORLD = "releaseproof";
 
-/** What an address says that orders, pays, takes away or asks for something to be done, as the name or the value of what it asks for ("?add-to-cart=12", "?do=confirm"). */
-const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|remov|cancel|confirm|submit|action|(^|&)(do|op|cmd|act)=/i;
+/** What an address says that orders, pays, takes away or asks for something to be done: the name or the value of what it asks for ("?add-to-cart=12", "?do=confirm"), or a part of its path. */
+export const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|remov|cancel|confirm|submit|action|(^|&)(do|op|cmd|act)=/i;
 
 /**
  * The gate. Runs in the engine's own world of every document, before any script of the page. It listens at the window, on
