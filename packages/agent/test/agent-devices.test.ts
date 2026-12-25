@@ -373,6 +373,7 @@ const PAGES: Record<string, string> = {
   "/set-named": html("Set", `<a id="one" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.href = "/found/3"; one.textContent = "Go on"; });</script>`),
   "/set-posted": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.form.method = "post"; one.form.action = "/found/3"; });</script>`),
   "/set-other": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><form id="other" action="/found/3"></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.setAttribute("form", "other"); });</script>`),
+  "/set-runs-more": html("Set", `<a href="javascript:void 0" style="${place(20, 100, 300, 60)}">Continue</a><script>const go = () => void fetch("/out"); document.querySelector("a").addEventListener("mousedown", (event) => { event.currentTarget.href = "javascript:go()"; });</script>`),
   "/set-another": html("Set", `<a href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>document.querySelector("a").addEventListener("mousedown", (event) => { event.currentTarget.outerHTML = '<a href="/found/3" style="${place(20, 100, 300, 60)}">Continue</a>'; });</script>`),
   // A list that is made longer by script: its first listener gives the link its next address, and the second takes the press for the page. And a page that names itself anew before it does so.
   "/set-twice": html("Set", `<a id="one" href="/teas?page=2" style="${place(20, 100, 300, 60)}">More teas</a><p id="out" style="${place(20, 320, 300, 40)}">Not heard.</p><script>
@@ -399,11 +400,13 @@ const PAGES: Record<string, string> = {
     "/shows-as-own-words": `<button id="one" type="button" style="BOX" onmouseover="if (this.childNodes.length === 1) this.append(' Delete')">Invoice 12</button>`,
     "/shows-over": `<button id="one" type="button" style="BOX"><b style="${place(0, 0, 300, 20)}">Options</b><span class="more" style="${place(0, 24, 300, 30)}">Edit, share or delete</span></button>`,
     "/shows-rest": `<button id="one" type="button" style="BOX">Place<span class="more"> order</span></button>`,
+    "/shows-rest-beside": `<button id="one" type="button" style="BOX;text-align:left">Place<span class="more"> order</span></button>`,
     "/shows-first": `<button id="one" type="button" style="BOX"><span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
     "/shows-instead": `<style>#one:hover s{display:none}</style><button id="one" type="button" style="BOX"><s>Continue</s><span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
+    "/shows-another": `<button id="one" type="button" aria-label="Options" style="BOX" onmouseover="const other = this.cloneNode(true); other.removeAttribute('onmouseover'); other.insertAdjacentHTML('beforeend', '<span style=&quot;${place(0, 64, 300, 20)}&quot;>Delete</span>'); this.replaceWith(other)">Options</button>`,
     "/shows-as-named": `<button id="one" type="button" aria-label="Continue" style="BOX" onmouseover="this.ariaLabel = 'Send'">Continue<span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
   }).map(([page, one]) => [page, html("Shows", `<style>.more{display:none} #one:hover .more{display:revert}</style>${one.replace("BOX", place(20, 100, 300, 60))}<p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
-    document.getElementById("one").addEventListener("click", (event) => { event.preventDefault(); document.getElementById("out").textContent = "Pressed on " + event.target.tagName + "."; });
+    document.addEventListener("click", (event) => { if (!event.target.closest("#one")) return; event.preventDefault(); document.getElementById("out").textContent = "Pressed on " + event.target.tagName + "."; });
   </script>`)])),
   // A layer that lies over a button for a moment as the pointer comes to it.
   "/passing": html("Passing", `<button id="one" type="button" style="${place(20, 100, 300, 60)}">Open</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
@@ -422,6 +425,12 @@ const PAGES: Record<string, string> = {
     const out = document.getElementById("out"), done = document.getElementById("done");
     document.getElementById("card").addEventListener("dragstart", () => { out.textContent += " Held."; }); document.addEventListener("dragend", () => { out.textContent += " Let go."; });
     done.addEventListener("dragover", (event) => event.preventDefault()); done.addEventListener("drop", (event) => { event.preventDefault(); done.append(document.getElementById("card")); out.textContent += " Moved."; });
+  </script>`),
+  // A column that deletes by the time something is drawn over it, where the browser itself does the drawing.
+  "/board-deletes": html("Board", `<div id="card" draggable="true" style="${place(20, 100, 160, 60)};background:#eef">Write the notes</div><div id="done" style="${place(200, 100, 160, 200)};background:#ddd">Done</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const out = document.getElementById("out"), done = document.getElementById("done");
+    document.getElementById("card").addEventListener("dragstart", () => { out.textContent += " Held."; }); document.addEventListener("dragend", () => { out.textContent += " Let go."; });
+    done.addEventListener("dragover", (event) => { event.preventDefault(); done.textContent = "Delete"; }); done.addEventListener("drop", () => { out.textContent += " Deleted."; });
   </script>`),
   "/sorted": html("Sorted", `<div id="list" style="${place(20, 100, 300, 180)}">${["Write the notes", "Call the vet", "Cancel old contract"].map((name) => `<div style="height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
     const out = document.getElementById("out"); let held = null;
@@ -1490,7 +1499,7 @@ describe("a test on the devices its brief names", () => {
       const one = await orders(`/shows-${kind}`, there, device);
       assert.match(one.page, /Pressed on (DIV|A|BUTTON|B|I|svg|circle)\./, `${one.name} ${one.page}`);
     }
-    for (const device of [wide(), phone()]) for (const startPath of [...["under", "under-icon", "under-image", "under-pieces", "as-own-words", "over", "rest", "first", "instead", "as-named"].map((kind) => `/shows-${kind}`), "/adds-pointerdown", "/adds-mousedown"]) {
+    for (const device of [wide(), phone()]) for (const startPath of [...["under", "under-icon", "under-image", "under-pieces", "as-own-words", "over", "rest", "rest-beside", "first", "instead", "another", "as-named"].map((kind) => `/shows-${kind}`), "/adds-pointerdown", "/adds-mousedown"]) {
       const one = await orders(startPath, there, device);
       assert.match(one.page, /Not pressed\./, `${one.name} ${one.page}`);
       assert.match(one.said, /not pressed/, one.name);
@@ -1531,6 +1540,11 @@ describe("a test on the devices its brief names", () => {
         assert.match(one.page, /Let go on Photo 1/, one.name);
         assert.match(one.said, /"Delete"[^]*back to where it began[^]*let go there/, one.name);
       }
+    }
+    for (const device of [wide(), phone()]) {
+      const one = await orders("/board-deletes", use("left_click_drag", { from: at(100, 130), target: at(280, 260) }), device);
+      assert.match(one.page, /Heard: Held\. Let go\.(?! \w)/, one.name);
+      assert.match(one.said, /"Delete"[^]*back to where it began[^]*let go there/, one.name);
     }
   });
 
@@ -1735,7 +1749,7 @@ describe("a test on the devices its brief names", () => {
     };
     const all = (kinds: readonly string[]) => kinds.flatMap((kind) => ["link", "form"].flatMap((what) => ["mousedown", "click"].map((when) => `/set-${what}-${kind}-${when}`)));
     for (const one of await outcomes(all(["through", "stamped", "elsewhere-on-it"]))) assert.ok(one.asked.some((path) => /^\/(out|orders|found)/.test(path)), `${one.name} ${one.asked}`);
-    for (const one of await outcomes([...all(["orders", "off", "runs"]), ...all(["asks", "written", "leaves-out", "ends"]).filter((startPath) => startPath.includes("-link-")), "/set-named", "/set-posted", "/set-other"], [wide()])) {
+    for (const one of await outcomes([...all(["orders", "off", "runs"]), ...all(["asks", "written", "leaves-out", "ends"]).filter((startPath) => startPath.includes("-link-")), "/set-named", "/set-posted", "/set-other", "/set-runs-more"], [wide()])) {
       assert.deepEqual(one.asked.filter((path) => path !== "/favicon.ico"), [], one.name);
       assert.match(one.said, /not checked, so it was not (pressed|followed)/, one.name);
     }
