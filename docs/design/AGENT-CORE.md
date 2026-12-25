@@ -251,18 +251,38 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
 
    *A press is made on what was checked.* A click names a place or an element, and the safeguards look at it before
    anything is done: at what was named, at what the press lands on where that is another thing (a button in the middle of
-   an item, the one a component draws around words given to it), and at what a label is for. A page may change between
-   that look and the press: a notice closes, a button is drawn under the pointer as it arrives. So for a click at a
-   place, and for every one of two or three clicks at once, what lies there is looked at once more with the pointer there
-   already, right before the button goes down. If it is not the same control, or the same part of the page where there is
-   none, it is not pressed, and the agent is told what is there now. One click on an element by its reference on a
-   desktop is the browser's own, which looks for what covers the element itself.
+   an item, the one a component draws around words given to it), and at what the browser presses for it: what a label is
+   for, or the button that sends a form when Enter is pressed in one of its fields. A page may change between that look
+   and the press, and while the press is under way: a notice closes, a button is drawn under the pointer as it arrives,
+   the same button says something else once the pointer goes down.
+
+   So the press is judged in the page itself, in the instant it is made (`src/agent/press.ts`, the gate). A script of the
+   engine's own is in every page and every frame before any script of the page. It hears each part of a press first: the
+   button going down, coming up, the click, a key. It reads what that is about to land on with the safeguards' own
+   reading, and nothing of the page runs in between. What still reads as what was let through goes on:
+
+   - it is the same control, or one that reads the same, as in a list drawn anew, or the part of the page around it;
+   - it does the same: it sends its form the same way to the same address, or leads to the same page. A link may take a
+     note along as it is pressed ("?from=menu"), as sites do to count visits, if nothing in the note orders, pays or acts;
+   - it says nothing a rule of the safeguards speaks of that it did not say before. A button that goes from "Show more" to
+     "Loading" is still pressed. One that comes to say "Place order" is not.
+
+   Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
+   there now and that it was not pressed. Each of two or three clicks is judged by itself, and so are a drag, a box that is
+   ticked, and the keys that press what has the focus. The browser follows a link, or sends a form, only once the page has
+   heard of the click. So where it leads is looked at after each thing the page changes meanwhile, and once more as the
+   browser says where it is going.
+
+   The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
+   frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. What a page's script presses by
+   itself is no press of the run: it is held by the request rules, as all a page sends is.
 
    A phone is the same browser in a window of a phone's size, which tells the website it has a touch screen and nothing
    hovers. It is pressed and scrolled as with a mouse. A finger's own press is not used: the browser moves it to what can
    be pressed close by, and looks for what to press only once the finger has lifted, which may be something nobody looked
    at. What a page listens to a finger for is told to it all the same: the element that was checked, and no other, is sent
-   the events of a touch before it is pressed, and of a finger drawn over it for a drag. Where the page takes those for
+   the events of a touch before it is pressed, and of a finger drawn over it for a drag, for as long as it still reads as
+   what was checked; if it comes to be something else, it is told that the touch was broken off. Where the page takes those for
    itself, no press or scroll follows, as on a phone. A drag it leaves alone scrolls what a finger there would scroll. A
    scroll tells of no finger, for what a touch there would set off was not checked. What this does not show: a page that
    asks whether an event is the browser's own, and one that throws away what is pressed the moment the pointer goes down,
@@ -646,6 +666,15 @@ for this.
 - A control whose element cannot be established is refused, not tried: one in a frame that cannot be read, or
   Enter and Space on a component that holds the focus and shows nothing of its inside. Typing into a field
   inside such a component is not possible.
+- A press is held to what can be read of the page in the instant it is made: words, kind, address, form. What a page's own
+  script then does with a press that was let through cannot be read, and is held by the request rules alone. The words are
+  the safeguards' own lists; a control that says something none of them knows reads as harmless, there and here.
+- What the page changes in a control as it is pressed can keep the press from it although a visitor's would have gone
+  through: a link that leads elsewhere each time it is touched, a part of the page that is another part by the time the
+  button comes up. The agent is told so each time, and may look again and press what is there now.
+- On the phone, a menu that opens as a mouse comes near and closes at a click ends closed, for the pointer comes near
+  before it clicks. Two or three clicks at once tell the page of no finger there. "Phone" is a window of a phone's size:
+  no real phone was tried, and not Safari.
 - A request a page's script sends to another website is refused when it is a write, as in every run. Many
   commercial pages search or load their catalogue that way, so on those the report will carry the "may differ
   from what a visitor sees" line. That is the standing policy, not a choice of this core.
@@ -802,7 +831,7 @@ has tested the new core and said otherwise.
 ### What this branch changes in code every run shares
 
 The changes this core needed outside `src/agent/`, file by file. Each is an addition, or acts only in an agent
-session, except the last three:
+session, except the last five:
 
 - `cli.ts`: the switch (`--core pipeline|agent`); with `agent` it runs the agent core and writes `run.json`
   and `report.md`. Without it, nothing else runs.
@@ -822,7 +851,8 @@ session, except the last three:
   is refused and the session is not over; the refused requests, the declined actions and the website's 403
   answers to requests for data are kept for the report; an element handle can be given where a planned
   scenario gives a locator; an element that lies in no control is named by its own words, unless the page
-  draws it as something to press.
+  draws it as something to press; what was read of each control a step was let through on is kept for the
+  gate, with every line written on it, and the reading and its patterns are exported for the gate to use.
 - `execute/safeguards.ts`: four lists of words, for deleting, for an address that deletes, for paying and for
   sending to others, are exported, unchanged (the one for paying under a second name, `PAYS_WORDS`), so that
   the agent core reads a form by the same words.
@@ -840,6 +870,10 @@ session, except the last three:
   inside the word is refused there as "Delete" is. It can only refuse a name that reads as one a rule
   refuses, or let through a name that reads as one a rule lets through ("Cancel" with such a character at
   its end is the "Cancel" that closes a dialog).
+- `execute/safeguards.ts`, for every session: at Enter in a field of a form, the button the browser presses for
+  it is read and judged as well, by the same rules as at a click on it. This changes the default pipeline too.
+- `execute/safeguards.ts`, for every session: a link in a drawing (SVG) and a part of a picture that is a link
+  (an image map) are read as links, with their address. This changes the default pipeline too.
 
 ## The switch
 
