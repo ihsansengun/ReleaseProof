@@ -1607,7 +1607,9 @@ const ADDRESS_FIELD = /\be-?mail\b/i;
 // ---- to whom something goes: an agent's own test that may change the website (`SessionGuard.mayChange`) ------------
 
 /** The page an address is of: without its query, and without a place on it, but with the page that a site's own script draws ("#/ask/5"). */
-const pageOf = (address: string): string => address.replace(/\?[^#]*/, "").replace(/#(?!!?\/).*$/, "");
+const pageOf = (address: string): string => withQuery(address).replace(/\?[^#]*/, "");
+/** The same with its query, for a website that has all its pages under one address. */
+const withQuery = (address: string): string => address.replace(/#(?!!?\/).*$/, "");
 /** Whether a write carries something that was typed, in its address or its body, however either writes it. A word or two of a few letters counts only where it is all a field holds. */
 function carriesTyped(url: URL, body: string, typed: readonly string[]): boolean {
   const even = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
@@ -2121,7 +2123,7 @@ export class SessionGuard {
   /** Every page such a link leads to: it is one whenever the window is on it. */
   private readonly somebodys = new Set<string>();
   /** The page such a link opened, by the addresses it may have, with what was typed there, until the window leaves it: none of that is sent. `from`: the page the link stands on, where that is another. `told`: whether the agent has heard so. */
-  private toSomebody?: { pages: ReadonlySet<string>; from?: string | undefined; typed: string[]; told: boolean };
+  private toSomebody?: { pages: Set<string>; from?: string | undefined; typed: string[]; told: boolean };
   /** Whether a write of the current action went on to the website. */
   private went = false;
   /** The submission the current action is making, once it has been counted. */
@@ -2964,8 +2966,12 @@ export class SessionGuard {
     this.submitting = false;
     this.leadsToSomebody = undefined;
     if (!this.onPageToSomebody()) {
-      const page = pageOf(this.session.page.url());
-      this.toSomebody = this.somebodys.has(page) ? { pages: new Set([page]), typed: [], told: true } : undefined;
+      const page = this.pagesHere().find((one) => this.somebodys.has(one));
+      this.toSomebody = page === undefined ? undefined : { pages: new Set([page]), typed: [], told: true };
+    } else if (this.toSomebody!.from !== undefined && !this.pagesHere().includes(this.toSomebody!.from)) {
+      // The link has opened its page: the one it stands on is what it was.
+      this.toSomebody!.pages.delete(this.toSomebody!.from);
+      this.toSomebody!.from = undefined;
     }
     this.went = false;
     this.passed = [];
@@ -3008,7 +3014,9 @@ export class SessionGuard {
     if (this.leadsToSomebody !== undefined) {
       const { to, from } = this.leadsToSomebody;
       // The page may answer with another address, or show its form on the page the link is on: then only what is stopped says so.
-      this.toSomebody = { pages: new Set([to, from, pageOf(this.session.page.url())]), from: to === from ? undefined : from, typed: [], told: false };
+      const [here, exactly] = this.pagesHere();
+      const opened = here === from || exactly === from ? [] : [here === pageOf(from) ? exactly : here];
+      this.toSomebody = { pages: new Set([to, from, ...opened]), from: to === from ? undefined : from, typed: [], told: false };
       if (to !== from) this.somebodys.add(to);
     }
     const pending = this.pending;
@@ -3064,12 +3072,18 @@ export class SessionGuard {
 
   /** Whether the window is on a page that a link which names somebody to write to has opened. */
   private onPageToSomebody(): boolean {
-    return this.toSomebody !== undefined && this.toSomebody.pages.has(pageOf(this.session.page.url()));
+    return this.toSomebody !== undefined && this.pagesHere().some((one) => this.toSomebody!.pages.has(one));
+  }
+
+  /** The page the window is on, by its address without its query and with it. */
+  private pagesHere(): [string, string] {
+    const address = this.session.page.url();
+    return [pageOf(address), withQuery(address)];
   }
 
   /** The same, to be told: true once for each such page. */
   opensToSomebody(): boolean {
-    if (!this.onPageToSomebody() || this.toSomebody!.told || this.toSomebody!.from === pageOf(this.session.page.url())) return false;
+    if (!this.onPageToSomebody() || this.toSomebody!.told || (this.toSomebody!.from !== undefined && this.pagesHere().includes(this.toSomebody!.from))) return false;
     this.toSomebody!.told = true;
     return true;
   }
@@ -3303,7 +3317,12 @@ export class SessionGuard {
     // none: in an agent's functional test it is held to the rules as the button it is.
     const plainLink = facts.href !== null && !facts.submits && !(this.mayChange && facts.leadsNowhere);
     const namesSomebody = says.some((name) => TO_OTHERS.test(name));
-    if (this.mayChange && plainLink && namesSomebody) this.leadsToSomebody = { to: pageOf(facts.href!), from: pageOf(this.session.page.url()) };
+    if (this.mayChange && plainLink && namesSomebody) {
+      const [here, exactly] = this.pagesHere();
+      // Under the same address, with another query, it is another page.
+      const sameAddress = pageOf(facts.href!) === here && withQuery(facts.href!) !== exactly;
+      this.leadsToSomebody = sameAddress ? { to: withQuery(facts.href!), from: exactly } : { to: pageOf(facts.href!), from: here };
+    }
     if ((namesSomebody && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }

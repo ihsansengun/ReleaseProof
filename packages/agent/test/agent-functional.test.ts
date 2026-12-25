@@ -746,6 +746,38 @@ test("on a page that a link to write to somebody opened, nothing typed there is 
   }
 });
 
+test("the page a link to write to somebody stands on is as it was once the window is back, and one address may be many pages", async () => {
+  const ask = `<form method="post" action="/enquiry"><label>Message <textarea name="message"></textarea></label><button>Send</button></form>`;
+  const find = `<form method="post" action="/find"><label>Search <input name="q"></label><button>Look</button></form>`;
+  const shop = await site((hit, response) => {
+    const which = new URLSearchParams(hit.query).get("page");
+    if (hit.method === "POST") return page(response, "<h1>Done</h1>");
+    if (hit.path === "/ask" || which === "ask") return page(response, `<h1>Ask Anna</h1>${ask}`);
+    return page(response, `<h1>Mug</h1>${find}<a href="/ask">Contact seller</a> <a href="/index?page=ask&amp;of=5">Message the owner</a>`);
+  });
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  const fill = async (name: string, value: string) => assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(name, new RegExp(`textbox "${name}`)) }, value })).error, false, name);
+  const sent = () => shop.writes().map(({ path }) => path);
+  try {
+    for (const [index, [start, link]] of ([["/", "Contact seller"], ["/index?page=mug", "Message the owner"]] as const).entries()) {
+      await at.browser.run("navigate", { url: start });
+      await at.click(link, "link");
+      await fill("Message", "Is it still there?");
+      assert.equal((await at.click("Send")).error, true, link);
+      // Back on the page with the link, a search is a search.
+      await at.browser.run("navigate", { url: start });
+      await fill("Search", "blue mugs");
+      const looked = await at.click("Look");
+      assert.equal(looked.error, false, `${link}: ${wordsOf(looked)}`);
+      await at.session.page.waitForTimeout(100);
+      assert.deepEqual(sent(), Array(index + 1).fill("/find"));
+    }
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 // ---- made-up accounts ---------------------------------------------------------------------------------------------
 
 /** A website with members: it signs up, signs in and signs out, and greets whoever is signed in by e-mail address. */
