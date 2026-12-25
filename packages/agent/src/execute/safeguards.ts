@@ -1908,6 +1908,8 @@ export class SessionGuard {
   passed: { readonly element: ElementHandle<Element>; readonly facts: ControlFacts }[] = [];
   /** Whether the current action pressed a control that names somebody to write to, for the form it may open (`checkControl`): it sends nothing. */
   private opensOnly = false;
+  /** Whether a write of the current action went on to the website. */
+  private went = false;
   /** The submission the current action is making, once it has been counted. */
   private current?: { action: number; submission: Submission };
   /** The run's own request, sent by `api_request`: its method and its path as recorded. */
@@ -2517,6 +2519,7 @@ export class SessionGuard {
     if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, method, type, sent);
     // An agent's run counts an account once something is sent: a limit met after this has the website given none.
     const counts = (): void => {
+      this.went ||= acted || loads;
       for (const one of given) this.admitAccount(one);
       if (this.mayChange) this.run.knows(url, body);
     };
@@ -2706,6 +2709,7 @@ export class SessionGuard {
     this.committed = false;
     this.submitting = false;
     this.opensOnly = false;
+    this.went = false;
     this.passed = [];
     this.keptBack = undefined;
     this.own = undefined;
@@ -2742,7 +2746,10 @@ export class SessionGuard {
     const pending = this.pending;
     this.pending = undefined;
     if (pending) this.raise(pending);
-    if (this.keptBack) throw new ActionRefused(`Not sent: ${LIMIT_REACHED[this.keptBack.kind]}. The website was not sent this one, and the test goes on without it.`);
+    if (this.keptBack) {
+      const limit = LIMIT_REACHED[this.keptBack.kind];
+      throw new ActionRefused(this.went ? `Not all sent: ${limit}. A part of what this action sends went to the website before that, and the rest did not. The test goes on.` : `Not sent: ${limit}. The website was not sent this one, and the test goes on without it.`);
+    }
     if (PAGE_ACTIONS.has(tool)) {
       this.unlooked = false;
       await this.lookForChallenge();

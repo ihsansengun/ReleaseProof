@@ -1968,7 +1968,7 @@ export class AgentBrowser {
     const from = { page: this.pressedOn?.passed === passed ? this.pressedOn.page : pathWords(this.page.url()), pressed: passed.flatMap(({ facts }) => [facts.name, ...facts.also]).filter((words) => words !== ""), opens: request.resourceType() === "document" };
     const what = sentFor(request.method(), request.url(), request.postDataBuffer()?.toString("latin1") ?? "", out, from);
     if (what === undefined) return false;
-    this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what)}. Nothing was sent. Do not try that again.`, DECLINED.ruledOut);
+    this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what)}. It was not sent. Do not try that again.`, DECLINED.ruledOut);
     return true;
   }
 
@@ -1981,6 +1981,8 @@ export class AgentBrowser {
    */
   async open(): Promise<Outcome> {
     await this.listen();
+    // One that the browser really opened, and the run did not close.
+    if (this.limits.functional) this.page.on("websocket", () => this.notKnown.add("live connection"));
     // Armed before the first address is asked for: what the start address does as it loads is held to the same rules
     // as everything after it. Until the test has a page (`landed`) only the rule to stay on it has nothing to hold to.
     await this.session.context.route("**/*", async (route: Route) => {
