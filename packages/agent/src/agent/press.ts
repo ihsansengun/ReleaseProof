@@ -64,7 +64,7 @@ const gate = (channel: string, bell: string): string => `(() => {
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
   // nothing of themselves: an event names only the component.
-  let step = null, stopped = null, clicks = 0, watching = null, again = null, led = null, last = null;
+  let step = null, stopped = null, clicks = 0, heard = false, watching = null, again = null, led = null, last = null;
   const closed = new WeakMap();
   // What the page heard go down and has not heard come up: it waits for that.
   const held = new Set();
@@ -166,15 +166,17 @@ const gate = (channel: string, bell: string): string => `(() => {
     try {
       on = landing(event);
       const now = look(on, key);
-      // Held to the rules alone: what a button or a key comes up on, where the page heard it go down, for a click is still judged;
-      // where a drag ends, which is no press; and what an arrow key chooses among several.
-      const ruled = up || (step !== null && (step.keys ? !key : step.drawn && ["pointerup", "mouseup", "drop"].includes(event.type)));
+      // Held to the rules alone: what a button or a key comes up on where that is no other control but a layer or the like, for a page
+      // that heard it go down waits for it; where a drag ends, which is no press; and what an arrow key chooses among several.
+      const ruled = (up && (!now.thing || step.drawn)) || (step !== null && !stopped && (step.keys ? !key : step.drawn && ["pointerup", "mouseup", "drop"].includes(event.type)));
       const was = fits(now, event.type === "pointerdown" && clicks === 0);
       if (!was && !(ruled && quiet(now))) {
         // These come after the press was made, on whatever is there by then: the page is not told, and there is nothing to say of it.
         const after = event.type === "dblclick" || (event.type === "keyup" && (event.key === "Enter" || step === null || !step.allowed.some((was) => was.el === on)));
-        return after ? halt(event) : stop(event, on);
+        // One that begins once the page has heard of another is a part of the same step, and no longer the pointer coming to it.
+        return after ? halt(event) : stop(event, on, heard && event.type === "pointerdown" ? "next" : event.type);
       }
+      heard = true;
       // What it shows while the pointer is on it, it may go on showing. Anything more is new again.
       if (was && event.type === "pointerdown") was.alarms.own = [...was.alarms.own, ...now.alarms.own];
       if (up) held.delete(comesUp[event.type]);
@@ -205,7 +207,7 @@ const gate = (channel: string, bell: string): string => `(() => {
 
   /** Opens it for a step, which may let through more than one thing. */
   const begin = (number, drawn, keys) => {
-    if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; }
+    if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; heard = false; }
     listen();
   };
   const answers = {

@@ -448,6 +448,19 @@ const PAGES: Record<string, string> = {
       addEventListener("${by}up", () => { layer.remove(); out.textContent += " Let go."; }, { once: true });
     });
   </script>`)])),
+  // A button of another name that comes in the place of what is pressed, and takes the button coming up for a press.
+  "/layer-control": html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    document.getElementById("card").addEventListener("pointerdown", () => { document.body.insertAdjacentHTML("beforeend", '<button type="button" style="${place(20, 100, 300, 60)}">Next</button>'); document.querySelector("button").addEventListener("pointerup", () => { document.getElementById("out").textContent += " Next."; }); });
+  </script>`),
+  // A card that is another as it is lifted, drawn to a place that is a control.
+  "/lifted": html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><button type="button" style="${place(20, 200, 300, 60)}">Done</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const out = document.getElementById("out"); for (const kind of ["down", "up"]) document.addEventListener("pointer" + kind, () => { out.textContent += " " + kind; });
+    document.getElementById("card").addEventListener("pointerdown", (event) => { event.target.outerHTML = '<div style="${place(20, 100, 300, 60)}">Lifted</div>'; });
+  </script>`),
+  "/card-goes": html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const out = document.getElementById("out"); for (const kind of ["down", "up"]) document.addEventListener("mouse" + kind, () => { out.textContent += " " + kind; });
+    document.getElementById("card").addEventListener("mousedown", (event) => { event.target.outerHTML = '<div style="${place(20, 100, 300, 60)}">Noted</div>'; });
+  </script>`),
   // Such a layer that is an order button by the time the button comes up.
   "/layer-turns": html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><script>
     document.getElementById("card").addEventListener("mousedown", () => { document.body.insertAdjacentHTML("beforeend", '<button style="${place(20, 100, 300, 60)}" onmouseup="fetch(\\'/order-now\\')">Place order</button>'); });
@@ -1454,6 +1467,16 @@ describe("a test on the devices its brief names", () => {
       const both = await several(startPath, [there, "Next step"], device);
       assert.match(both.page, /Heard: Held\. Let go\. Next\./, both.name);
     }
+    const control = await orders("/layer-control", there);
+    assert.match(control.page, /Heard:(?! Next)/, control.name);
+    assert.match(control.said, /"Next"[^]*not pressed/, control.name);
+    // Where what is pressed is gone at once, the browser makes no click of it. The first of two was a press all the same, and the second is not made.
+    const twice = await orders("/card-goes", use("double_click", { target: at(170, 130) }));
+    assert.match(twice.page, /Heard: down up(?! \w)/, twice.name);
+    assert.match(twice.said, /^Pressed [^]*not pressed/, twice.name);
+    // Such a drag is let go of where it ends, also on a control: that is no press of it.
+    const lifted = await orders("/lifted", use("left_click_drag", { from: at(170, 130), target: at(170, 230) }));
+    assert.match(lifted.page, /Heard: down up(?! \w)/, lifted.name);
     const turned = await orders("/layer-turns", there);
     assert.equal(turned.ordered, false, turned.name);
     assert.match(turned.said, /Place order[^]*not pressed/, turned.name);

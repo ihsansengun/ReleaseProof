@@ -275,8 +275,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
    there now and that it was not pressed. Each of two or three clicks is judged by itself, and so are a drag, a box that is
    ticked, and the keys that press what has the focus. A page that heard the button go down is told that it came up, also
-   where the rest was stopped: a layer it laid over what is pressed goes away by it. Only a place that says something the
-   rules speak of is not told. Where the page heard no click of a press, for it took away what was pressed, the agent
+   where the rest was stopped: a layer it laid over what is pressed goes away by it. It is not where
+   the button comes up on another control, or on something that the rules speak of. Where the page heard no click of a press, for it took away what was pressed, the agent
    is told that as well. The browser follows a link, or sends a form, only once the page has
    heard of the click. So where it leads is looked at after each thing the page changes meanwhile, and once more as the
    browser says where it is going.
