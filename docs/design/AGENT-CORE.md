@@ -265,16 +265,39 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    - it does the same: it sends its form the same way to the same address, or leads to the same page. A link may take a
      note along as it is pressed ("?from=menu"), as sites do to count visits, if nothing in the note orders, pays or acts;
    - it says nothing a rule of the safeguards speaks of that it did not say before. A button that goes from "Show more" to
-     "Loading" is still pressed. One that comes to say "Place order" is not.
+     "Loading" is still pressed. One that comes to say "Place order" is not, wherever on it that stands.
 
    Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
-   there now and that it was not pressed. Each of two or three clicks is judged by itself, and so are a drag, a box that is
-   ticked, and the keys that press what has the focus. The browser follows a link, or sends a form, only once the page has
-   heard of the click. So where it leads is looked at after each thing the page changes meanwhile, and once more as the
-   browser says where it is going.
+   there now and that it was not pressed. The run does not press again by itself. Each of two or three clicks is judged
+   by itself, and so are a drag, a box that is ticked, and the keys that press what has the focus. A page that heard the
+   button go down is told that it came up, also where the rest was stopped: a layer it laid over what is pressed goes
+   away by it. It is not told where the button, or a key, comes up on another control or on something that the rules
+   speak of: nobody checked that one. Where the page heard no click of a press, for it took away what was pressed, the
+   agent is told that as well. The browser follows a link, or sends a form, only once the page has heard of the click.
+   So where it leads is looked at after each thing the page changes meanwhile, and once more as the browser says where
+   it is going.
+
+   This costs a turn on some ordinary pages, and a few presses for good. A button of its own that a row or a card shows
+   while the pointer is on it is no part of what the row says, and changes nothing. Plain words do. A card that comes to
+   say "Buy now" is stopped at the first press. The agent then looks again, and a second press is judged on what the
+   card says by then. A row that comes to say "Delete", or a button with the hint "Edit, share or delete" in it, is
+   stopped at the first press, and the safeguards refuse each one after it. A control that a layer covers for a moment
+   as the pointer comes is stopped once.
+
+   A link that a site gives another address as it is pressed ("/out?url=/teas") is stopped as well, each time it is
+   given another one. The agent is told the address the link had, where it can open that by itself. A form that is given
+   another address is stopped the first time, and a second press sends it where it goes by then. Where a list grows by a
+   link that is given its next address before the page takes the press for itself, it does not grow for the agent.
+
+   A drag is judged where it begins as a press is, and where it is to end by what that place says of itself, not by the area
+   around it or by what else lies there. A place that says it deletes, pays or the like is refused before anything is held.
+   Where it comes to say so while something is drawn to it, that is taken back to where it began and let go there, and the
+   agent is told: the page is never left holding it.
 
    The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
-   frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. What a page's script presses by
+   frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. The run speaks to the gate from
+   outside the page's own world of script, so the page hears nothing of it, and what the page has done to its own events is
+   not in the way. What a page's script presses by
    itself is no press of the run: it is held by the request rules, as all a page sends is.
 
    A phone is the same browser in a window of a phone's size, which tells the website it has a touch screen and nothing

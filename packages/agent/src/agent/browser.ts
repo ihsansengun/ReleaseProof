@@ -138,6 +138,8 @@ class Failed extends Error {
   }
 }
 
+/** What the agent is told of a press that leads elsewhere by now, where it has no address to open by itself. */
+const PRESS_IT_AGAIN = "Press it again only if you mean where that goes now.";
 /** What the report lists a refused step as. Fixed words: nothing of the page, and no address. */
 const DECLINED = {
   otherSite: "A link or an address of another website was not opened: this test stays on the website under test.",
@@ -151,6 +153,7 @@ const DECLINED = {
   write: "A step was not carried out: it would have sent a write, and this test only reads.",
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
   window: "The page opened another window. Nothing was loaded in it, and it was closed: this test stays in one window.",
+  drop: "Something was not dragged to where it was to go: that place says that it deletes, cancels, pays or sends something to someone, and this run does none of that.",
   paste: "A paste from the clipboard was not carried out: what it would have put into the page could not be checked first.",
 } as const;
 
@@ -2347,7 +2350,7 @@ export class AgentBrowser {
     // A frame that has the focus as a whole is what the key goes to, and with nothing in focus the page is.
     const frame = element ? await element.contentFrame().catch(() => null) : this.page.mainFrame();
     if (enters || (base === "Space" && !focus.editable)) {
-      const whole = (await frame?.evaluateHandle(() => document.body).catch(() => undefined))?.asElement();
+      const whole = await frame?.$(":root > :is(body, frameset)").catch(() => null);
       await this.opened("Not pressed", {}, whole ? [whole] : []);
     } else await this.gate.openForKeys([...new Set([this.page.mainFrame(), ...(frame ? [frame] : []), ...(element ? [await element.ownerFrame().catch(() => null)] : [])])].filter((one) => one !== null));
     this.session.acting = "press";
@@ -2703,11 +2706,39 @@ export class AgentBrowser {
     throw new Failed(`${not}: what was checked could not be held to until it was pressed (the page may be changing). Look again, then retry.`, "browser");
   }
 
-  /** What the gate stopped of a press, in words for the agent: what the press would have landed on. `spot`: where it was made, for where the gate cannot say. */
+  /** What is at a place in the window, where what is drawn may not be let go of on it by what it says of itself (`press.ts`). What cannot be told now is judged as it is let go. */
+  private async against({ x, y }: { x: number; y: number }): Promise<ElementHandle<Element> | undefined> {
+    const found = await this.at(x, y).catch(() => undefined);
+    const on = found?.slot ?? found?.element;
+    return on && !(await this.gate.rests(on)) ? on : undefined;
+  }
+
+  /** An element in brackets, as the page names it. Empty where it has no name. */
+  private async asNamed(on: ElementHandle<Element>): Promise<string> {
+    const what = await this.describe(on);
+    return what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
+  }
+
+  /**
+   * Where a link led when it was let through, as the agent can give it to `navigate` to open that: a page of this site, told
+   * whole, and one that does nothing. What leads off the site, off a page the test is to stay on, or to an address that
+   * acts when it is opened was refused before it was pressed.
+   */
+  private opensItself(address: string | null): string | undefined {
+    if (address === null || addressActs(address)) return undefined;
+    const path = this.shown(address);
+    return path.startsWith("/") && path.length <= 200 && new URL(path, this.origin).href === address ? path : undefined;
+  }
+
+  /** What the gate stopped of a press, in words for the agent: what the press would have landed on, or that it leads elsewhere by now. `spot`: where it was made, for where the gate cannot say. */
   private async instead(stopped: Stopped, spot?: { x: number; y: number }): Promise<string> {
     const on = stopped.on ?? (spot && (await this.at(spot.x, spot.y).catch(() => undefined))?.element);
-    const what = on ? await this.describe(on) : "";
-    const named = what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
+    const named = on ? await this.asNamed(on) : "";
+    if (stopped.led?.submits) return `Where or how its form is sent has changed since you looked${named}. That was not checked, so the press was stopped and sent no form. ${PRESS_IT_AGAIN}`;
+    if (stopped.led) {
+      const before = this.opensItself(stopped.led.to);
+      return `The address it leads to has changed since you looked${named}. The new one was not checked, so the press was stopped and opened no link. ${before ? `To go where it led then, open that address yourself: navigate to ${this.told(before)}.` : PRESS_IT_AGAIN}`;
+    }
     if (stopped.kind === "leads") return `It leads elsewhere now, or sends its form elsewhere${named}. That was not checked, so it was not followed.`;
     return `Something else is there now${named}, which was not checked, so it was not pressed.`;
   }
@@ -2724,28 +2755,33 @@ export class AgentBrowser {
     if (touched) for (const kind of ["touchstart", "touchend"] as const) if (!heard.includes("changed")) heard.push(await this.gate.finger(on, kind, place));
     const changed = heard.includes("changed");
     // All of it is sent at once, as each part is judged where it lands: a page that draws itself anew all the time gets few chances to do so in between.
-    if (!changed && !heard.includes("taken")) await this.page.mouse.click(spot.x, spot.y, { clickCount: count });
-    const done = await this.struck(count, spot, touched);
+    const clicks = !changed && !heard.includes("taken");
+    if (clicks) await this.page.mouse.click(spot.x, spot.y, { clickCount: count });
+    const done = await this.struck(count, spot, touched, clicks);
     return changed && done.words === "" ? { verb: "Touched", words: " The page went away as it was touched, or could not be told of the touch: nothing was pressed. See what it did." } : done;
   }
 
-  /** What came of a press once it is over, by what the gate stopped of it. Where the page heard nothing of it, the step has failed. */
-  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean): Promise<Struck> {
+  /** What came of a press once it is over, by what the gate stopped of it. Where no page heard anything of it, the step has failed. */
+  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean): Promise<Struck> {
     const stopped = await this.gate.over();
+    if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The page heard no click of it, as where what is pressed is switched off, goes away or is covered meanwhile, or is a part that the browser works by itself. See what came of it." };
     if (!stopped) return { verb: "Clicked", words: "" };
     const other = await this.instead(stopped, spot);
-    const see = "See what the page did, and click that by itself if you mean to.";
+    const see = stopped.led ? "" : " See what the page did, and click that by itself if you mean to.";
     const made = stopped.clicks - (stopped.kind === "leads" ? 1 : 0);
     if (count > 1 && (made > 0 || stopped.elsewhere)) return { verb: "Clicked", words: ` The page changed after ${made > 1 ? "two clicks" : "the first click"}. ${other}` };
-    if (stopped.kind === "touch" || (stopped.kind === "pointerdown" && touched)) return { verb: "Touched", words: ` What lay there changed as it was touched, before it was pressed. ${other} ${see}` };
+    if (stopped.kind === "touch" || (stopped.kind === "pointerdown" && touched)) return { verb: "Touched", words: `${stopped.led ? "" : " What lay there changed as it was touched, before it was pressed."} ${other}${see}` };
     if (stopped.kind === "pointerdown") throw new Failed(`Not clicked: what lay there changed as the pointer came to it. ${other} Look again, then click what you mean to.`, "browser");
-    return { verb: "Pressed", words: ` What lay there changed as it was pressed. ${other} ${see}` };
+    return { verb: "Pressed", words: `${stopped.led ? "" : " What lay there changed as it was pressed."} ${other}${see}` };
   }
 
   /**
    * Draws the pointer from one place in the window to another. On a phone what was checked where it begins, and nothing
    * else, is told of a finger drawn so. Where the page takes that for itself, that is all, as the browser has it. Where it
-   * does not, what a finger there would scroll is scrolled as far. Answers with what is to be said of it, if anything.
+   * does not, what a finger there would scroll is scrolled as far. Where the place it is to end at says of itself that it
+   * deletes, pays or the like, nothing is drawn there; and where it has come to say so by then, what is drawn is taken
+   * back to where it began and let go there: the page is never left holding it. Answers with what is to be said of it,
+   * if anything.
    */
   private async draw(from: { x: number; y: number }, to: { x: number; y: number }, { element, slot, place }: Found): Promise<string> {
     const [across, down] = [to.x - from.x, to.y - from.y];
@@ -2765,15 +2801,34 @@ export class AgentBrowser {
         taken = true;
       }
     }
+    let back: ElementHandle<Element> | undefined;
     if (!taken && !changed) {
+      const against = await this.against(to);
+      if (against) {
+        await this.gate.over();
+        const done = this.session.phone ? "The page was told of a finger drawn there, and nothing was pressed." : "Nothing was done.";
+        throw new Failed(`Not dragged: the place it would be let go at${await this.asNamed(against)} says that it deletes, cancels, pays or sends something to someone, and this run does none of that. ${done} If you meant the list it lies in, let go at an empty part of that.`, "refused", DECLINED.drop);
+      }
       await this.page.mouse.move(from.x, from.y);
       await this.page.mouse.down();
       await this.page.mouse.move(to.x, to.y, { steps: 10 });
+      back = await this.against(to);
+      if (back) await this.page.mouse.move(from.x, from.y, { steps: 10 });
       await this.page.mouse.up();
     }
-    const stopped = await this.gate.over();
-    if (!stopped) return "";
-    if (["pointerup", "mouseup", "drop"].includes(stopped.kind)) return ` The page was not told that it was let go. ${await this.instead(stopped, to)}`;
+    let stopped = await this.gate.over();
+    if (!back && (stopped?.kind === "pointerup" || stopped?.kind === "mouseup")) {
+      // It came to say so as it was let go there, and the page has not heard that it was: it is told so where the drag began.
+      back = stopped.on ?? (await this.at(to.x, to.y).catch(() => undefined))?.element;
+      await this.opened("Not let go", { drawn: true });
+      await this.page.mouse.move(from.x, from.y, { steps: 10 });
+      await this.page.mouse.up();
+      stopped = await this.gate.over();
+    }
+    if (back) this.list(DECLINED.drop);
+    const turned = back ? ` By then something else was at the place it was drawn to${await this.asNamed(back)}, which was not checked.` : "";
+    if (!stopped) return back ? `${turned} So it was drawn back to where it began, and let go there.` : "";
+    if (["pointerup", "mouseup", "drop"].includes(stopped.kind)) return `${turned} The page was not told that it was let go${back ? ", there or where it began" : ""}. ${await this.instead(stopped, back ? from : to)}`;
     const words = await this.instead(stopped, from);
     if (stopped.kind === "pointerdown" && !this.session.phone) throw new Failed(`Not dragged: what lay where the drag begins changed before the pointer went down. ${words} Look again, then retry.`, "browser");
     return ` What lay where the drag begins changed as it was ${stopped.kind === "touch" || stopped.kind === "pointerdown" ? "touched" : "pressed"}. ${words}`;
@@ -2931,7 +2986,7 @@ export class AgentBrowser {
       // By reference the browser checks first that the click would reach the element: one covered by another is not clicked, and the model is told what covers it.
       else if (target.type === "ref") {
         const clicked = await this.locator(target.ref).click({ timeout: 4_000 }).catch((error: unknown) => ({ error }));
-        done = await this.struck(count, undefined, false);
+        done = await this.struck(count, undefined, false, clicked === undefined);
         if (clicked && done.words === "") throw clicked.error;
       }
     } catch (error) {
