@@ -1454,7 +1454,7 @@ test("a change made by an address, a picture or a script that reads is said to b
 });
 
 test("that nothing was changed is said only where it is known", async () => {
-  const shop = await site((_, response) => page(response, `<h1>Shop</h1><a href="/?add-to-cart=12">Take one</a><form action="/vote"><label>Choice <input name="choice"></label><button>Vote</button></form><form action="/find" role="search"><label>Search <input name="q"></label><button>Search</button></form>`));
+  const shop = await site((_, response) => page(response, `<h1>Shop</h1><img src="/img/add-to-cart.svg" alt=""><a href="/?add-to-cart=12">Take one</a><form action="/vote"><label>Choice <input name="choice"></label><button>Vote</button></form><form action="/find" role="search"><label>Search <input name="q"></label><button>Search</button></form>`));
   const noisy = await site((hit, response) => page(response, hit.method === "POST" ? "ok" : `<h1>Shop</h1><script>fetch("/visits", { method: "POST" }); setTimeout(() => fetch("/visits", { method: "POST" }), 300);</script>`));
   try {
     const search = await play(shop.baseUrl, "Search the shop.", [look, press("Search"), () => end()]);
