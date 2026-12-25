@@ -9,7 +9,7 @@ import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
-import { answersOn, casesOn, MOST_CHECKS, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
+import { answersOn, askedAfter, casesOn, MOST_CHECKS, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
@@ -110,13 +110,30 @@ function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devic
 
 const AFTER: Record<CookieAnswer["answer"], string> = { accept: "accepting cookies", reject: "refusing cookies", manage: "choosing in the settings of the cookie notice" };
 
-/** The places that something was read as asked for in alone, in words: "on a phone", "on a desktop after accepting cookies". */
-function placeWords({ devices: ids, cookies }: AskedOnly, devices: AgentSection["devices"]): string {
-  const on = devices.filter(({ id }) => ids?.includes(id));
-  const kinds = new Set(on.map(({ kind }) => kind));
-  const wholeKind = kinds.size === 1 && devices.every((one) => !kinds.has(one.kind) || on.includes(one));
-  return [on.length === 0 ? "" : `on ${wholeKind ? `a ${on[0]!.kind}` : on.map(deviceWords).join(" and ")}`, cookies ? `after ${cookies.map((answer) => AFTER[answer]).join(" or ")}` : ""].filter(Boolean).join(" ");
+/** Devices of a test, in words: by the kind where it has no other of that, and by the size where it has. */
+function onWords(on: readonly AgentSection["devices"][number][], devices: AgentSection["devices"]): string {
+  const [one] = on;
+  return `on ${on.length === 1 && devices.every((other) => other === one || other.kind !== one!.kind) ? `a ${one!.kind}` : on.map(deviceWords).join(" and ")}`;
 }
+
+type AskedCheck = Pick<Check, "askedOnly">;
+/**
+ * The places that a check was read as asked for in alone, in words: "on a phone", "on a desktop after accepting cookies".
+ * Its devices are those that are left once the answers to a cookie notice it is asked for after are put to them: no other
+ * was it given to.
+ */
+function placeWords(check: AskedCheck, cookies: Brief["cookies"], devices: AgentSection["devices"]): string {
+  const on = devices.filter(({ id }) => askedAfter(check, cookies, id).length > 0);
+  const after = check.askedOnly?.cookies;
+  return [on.length < devices.length ? onWords(on, devices) : "", after ? `after ${after.map((answer) => AFTER[answer]).join(" or ")}` : ""].filter(Boolean).join(" ");
+}
+
+/** The answers to a cookie notice that a check is asked for after alone and that are not asked for on every device it is asked for on: each with the devices it is missing on, in words. */
+const gapsOf = ({ askedOnly }: AskedCheck, cookies: Brief["cookies"], devices: AgentSection["devices"]): { answer: CookieAnswer["answer"]; on: string }[] =>
+  (askedOnly?.cookies ?? []).flatMap((answer) => {
+    const without = devices.filter(({ id }) => (askedOnly?.devices?.includes(id) ?? true) && !answersOn(cookies, id).includes(answer));
+    return without.length === 0 ? [] : [{ answer, on: onWords(without, devices) }];
+  });
 
 /**
  * How the instructions were read where they ask for something in some places alone, a sentence each. It is a reading, and
@@ -129,18 +146,25 @@ function readingWords({ brief, checks, devices }: { brief: Pick<AgentSection["br
     for (const [place, what] of some) places.set(place, (places.get(place) ?? new Set()).add(what));
     return [...places].map(([place, what]) => `${place} alone: ${[...what].join(", ")}`).join("; ");
   };
-  const only = byPlace(checks.flatMap((check) => (check.askedOnly ? [[placeWords(check.askedOnly, devices), check.id] as const] : [])));
+  const only = byPlace(checks.flatMap((check) => (check.askedOnly ? [[placeWords(check, brief.cookies, devices), check.id] as const] : [])));
   // The same answer can be named for several devices, once for each.
   const ways = byPlace(
     [...new Set(brief.cookies?.map((one) => one.answer))].flatMap((answer) => {
-      const on = devices.map((one) => one.id).filter((id) => answersOn(brief.cookies, id).includes(answer));
-      return on.length === devices.length ? [] : [[placeWords({ devices: on }, devices), COOKIE_WORDS[answer]] as const];
+      const on = devices.filter(({ id }) => answersOn(brief.cookies, id).includes(answer));
+      return on.length === devices.length ? [] : [[onWords(on, devices), COOKIE_WORDS[answer]] as const];
     }),
   );
+  const gaps = new Map<string, string[]>();
+  for (const check of checks)
+    for (const { answer, on } of gapsOf(check, brief.cookies, devices)) {
+      const gap = `${AFTER[answer][0]!.toUpperCase()}${AFTER[answer].slice(1)} was not read as asked for ${on}`;
+      gaps.set(gap, [...(gaps.get(gap) ?? []), check.id]);
+    }
   const { checks: lost = [], cookies: lostWays = [] } = brief.placesDropped ?? {};
   return [
     only === "" ? "" : `Read from the instructions as asked for ${only}.`,
     ways === "" ? "" : `Read from the instructions as the way to answer a cookie notice ${ways}.`,
+    ...[...gaps].map(([gap, ids]) => `${gap}, so ${ids.join(", ")} ${ids.length === 1 ? "was" : "were"} taken as not asked for after it there.`),
     lost.length === 0 ? "" : `${lost.join(", ")} ${lost.length === 1 ? "was" : "were"} read as asked for in some places alone, and that reading does not fit the devices and the cookie answers of this test. So ${lost.length === 1 ? "it was" : "they were"} taken as asked for on every device and after every answer.`,
     lostWays.length === 0 ? "" : `A way to answer a cookie notice was read as asked for on some devices alone, and that reading does not fit the devices of this test: ${lostWays.map((answer) => COOKIE_WORDS[answer]).join("; ")}. So it was taken as asked for on every device.`,
   ].filter(Boolean);
@@ -403,7 +427,8 @@ export function renderAgentReport(report: AgentRunReport): string {
     // One browser of several may have met a problem with an item that another was to answer and did not get to.
     const met = agent.browsers ? site.filter((finding) => finding.checkId === check.id || check.findings.includes(finding.id)).map((finding) => finding.id) : [];
     const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
-    const read = check.askedOnly ? ` (Read from the instructions as asked for ${placeWords(check.askedOnly, agent.devices)} alone.)` : "";
+    const gaps = gapsOf(check, agent.brief.cookies, agent.devices).map(({ answer, on }) => `, and ${AFTER[answer]} as not asked for ${on}`).join("");
+    const read = check.askedOnly ? ` (Read from the instructions as asked for ${placeWords(check, agent.brief.cookies, agent.devices)} alone${gaps}.)` : "";
     lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw} |`);
   }
   lines.push("");

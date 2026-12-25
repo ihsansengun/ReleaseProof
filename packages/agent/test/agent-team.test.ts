@@ -879,7 +879,11 @@ describe("the report of a test that several browsers shared", () => {
       const read = "Read from the instructions as asked for on a phone alone: c2, c5; after refusing cookies alone: c3; on a desktop after accepting cookies alone: c4; after accepting cookies or choosing in the settings of the cookie notice alone: c6.";
       const ways = "Read from the instructions as the way to answer a cookie notice on a desktop alone: accept it.";
       for (const words of [read, ways]) assert.deepEqual([reason.split(words).length, text.split(`\n${words}\n`).length], [2, 2], `${words} ${reason}`);
-      assert.equal(reason, `The agent finished. What it reports are AI observations, not independently verified. ${read} ${ways}`);
+      // One of the answers that c6 is asked for after is not asked for on the phone.
+      const gap = "Accepting cookies was not read as asked for on a phone, so c6 was taken as not asked for after it there.";
+      assert.equal(text.split(`\n${gap}\n`).length, 2);
+      assert.equal(reason, `The agent finished. What it reports are AI observations, not independently verified. ${read} ${ways} ${gap}`);
+      assert.match(rowOf(text, "c6"), /\(Read from the instructions as asked for after accepting cookies or choosing in the settings of the cookie notice alone, and accepting cookies as not asked for on a phone\.\) \| Observed/);
       assert.match(rowOf(text, "c2"), /^\| c2 \| Item 2\. \(Read from the instructions as asked for on a phone alone\.\) \| Observed/);
       assert.match(rowOf(text, "c4"), /^\| c4 \| Item 4\. \(Read from the instructions as asked for on a desktop after accepting cookies alone\.\) \| Observed/);
       assert.match(rowOf(text, "c1"), /^\| c1 \| Item 1\. \| Observed/);
@@ -902,7 +906,29 @@ describe("the report of a test that several browsers shared", () => {
 
   test("names the device itself where it is not every one of its kind", () => {
     const { report } = allHold(narrowed(briefOf(4, 0, { on: [wide, phone, small] }), { c1: { devices: ["d2", "d3"] }, c2: { devices: ["d3"] }, c3: { devices: ["d1", "d2"] } }), 3);
-    assert.match(report.results[0]!.reason, / Read from the instructions as asked for on a phone alone: c1; on phone, 360×700 alone: c2; on desktop, 1280×800 and phone, 412×839 alone: c3\.$/);
+    assert.match(report.results[0]!.reason, / Read from the instructions as asked for on phone, 412×839 and phone, 360×700 alone: c1; on phone, 360×700 alone: c2; on desktop, 1280×800 and phone, 412×839 alone: c3\.$/);
+  });
+
+  test("names no device that a check is not asked for on once its cookie answers are put to it", () => {
+    // Accepting is asked for on the larger desktop alone. The first check names both desktops, the second names none, and the third the phone as well.
+    const whole = narrowed(briefOf(4, 0, { on: [wide, phone, { ...wide, width: 1920, height: 1080 }], cookies: [{ ...said("accept"), devices: ["d3"] }, said("reject")] }), {
+      c1: { devices: ["d1", "d3"], cookies: ["accept"] },
+      c2: { cookies: ["accept"] },
+      c3: { devices: ["d2", "d3"], cookies: ["accept", "reject"] },
+    });
+    const { report, text } = allHold(whole, 8);
+    for (const words of [
+      "Read from the instructions as asked for on desktop, 1920×1080 after accepting cookies alone: c1, c2; on phone, 412×839 and desktop, 1920×1080 after accepting cookies or refusing cookies alone: c3.",
+      "Accepting cookies was not read as asked for on desktop, 1280×800, so c1 was taken as not asked for after it there.",
+      "Accepting cookies was not read as asked for on desktop, 1280×800 and phone, 412×839, so c2 was taken as not asked for after it there.",
+      "Accepting cookies was not read as asked for on a phone, so c3 was taken as not asked for after it there.",
+    ])
+      assert.deepEqual([report.results[0]!.reason.split(words).length, text.includes(words)], [2, true], `${words} ${report.results[0]!.reason}`);
+    assert.match(rowOf(text, "c1"), /^\| c1 \| Item 1\. \(Read from the instructions as asked for on desktop, 1920×1080 after accepting cookies alone, and accepting cookies as not asked for on desktop, 1280×800\.\) \|/);
+    assert.doesNotMatch(text, /on a desktop/);
+    // Nothing of the kind where every answer it names is asked for on every device it names.
+    const plain = allHold(narrowed(whole, { c1: { devices: ["d3"], cookies: ["accept"] }, c2: { cookies: ["reject"] }, c3: { devices: ["d2"] } }), 8).text;
+    assert.doesNotMatch(plain, /not read as asked for|as not asked for/);
   });
 
   test("says of a check whose places did not fit the test that it was taken as asked for everywhere", () => {
