@@ -277,10 +277,17 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    So where it leads is looked at after each thing the page changes meanwhile, and once more as the browser says where
    it is going.
 
-   This costs a turn on some ordinary pages. A row or a card that shows "Delete" or "Buy now" while the pointer is on it is
-   stopped at the first press, and so is a control that a layer covers for a moment as the pointer comes. The agent then
-   looks again, and a second press is judged on what it says by then. A link that a site gives another address as it is
-   pressed ("/out?url=/teas") is stopped as well. The agent is told the address it had, where it can open that by itself.
+   This costs a turn on some ordinary pages, and a few presses for good. A button of its own that a row or a card shows
+   while the pointer is on it is no part of what the row says, and changes nothing. Plain words do. A card that comes to
+   say "Buy now" is stopped at the first press. The agent then looks again, and a second press is judged on what the
+   card says by then. A row that comes to say "Delete", or a button with the hint "Edit, share or delete" in it, is
+   stopped at the first press, and the safeguards refuse each one after it. A control that a layer covers for a moment
+   as the pointer comes is stopped once.
+
+   A link that a site gives another address as it is pressed ("/out?url=/teas") is stopped as well, each time it is
+   given another one. The agent is told the address the link had, where it can open that by itself. A form that is given
+   another address is stopped the first time, and a second press sends it where it goes by then. Where a list grows by a
+   link that is given its next address before the page takes the press for itself, it does not grow for the agent.
 
    A drag is judged where it begins as a press is, and where it is to end by what that place says of itself, not by the area
    around it or by what else lies there. A place that says it deletes, pays or the like is refused before anything is held.
