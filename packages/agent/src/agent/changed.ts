@@ -32,7 +32,7 @@ export type NotKnown = keyof typeof NOT_KNOWN;
 
 /** Words for a doing that an address may carry, beside those the instructions' limits know. */
 const DOINGS: ReadonlySet<string> = new Set(
-  "add like unlike dislike follow unfollow vote upvote downvote subscribe unsubscribe join leave buy reserve claim redeem accept approve decline reject confirm activate deactivate enable disable toggle save update submit send publish favorite favourite bookmark pin unpin enroll react increment decrement create insert archive restore reset".split(" "),
+  "add like unlike dislike follow unfollow vote upvote downvote subscribe unsubscribe join leave buy reserve claim redeem accept approve decline reject confirm activate deactivate enable disable toggle save update submit send publish favorite favourite bookmark pin unpin enroll react increment decrement increase decrease create insert archive restore reset".split(" "),
 );
 /**
  * Whether an address says that asking for it does something ("/add/12"). `opened`: as a page, and there a word that

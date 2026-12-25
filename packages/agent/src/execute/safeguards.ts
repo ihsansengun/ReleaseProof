@@ -1310,16 +1310,19 @@ const saysDeletes = (name: string): boolean => {
 /** A field that says what is to be done. */
 export const TO_DO_FIELD = /^_?(action|intent|op|operation|method|do|act|cmd|command|task|verb|operation_?name|action_?(name|type))$/i;
 /** Whether a field, by its name and what is sent for it, asks for a deletion: "action" with "trash", or "delete" with "1". */
-function asksByField(key: string, value: unknown): boolean {
+function asksByField(written: string, value: unknown): boolean {
+  const key = innermost(written);
   if (TO_DO_FIELD.test(key) && typeof value === "string") return value.length <= 80 && saysDeletes(value);
   const last = key.split(/[-_.]/).pop()!.toLowerCase();
   if (key.toLowerCase() === "type" && typeof value === "string") return DESTRUCTIVE_VERBS.has(value.trim().toLowerCase());
-  return last !== "cancel" && DESTRUCTIVE_VERBS.has(last) && value !== null && typeof value !== "object" && !/^\s*(false|0|no|off|)\s*$/i.test(String(value));
+  if (last === "cancel" || !DESTRUCTIVE_VERBS.has(last) || value === null || typeof value === "object") return false;
+  // A button of that name alone sends no value; a field of one line among several has none where it was not ticked.
+  return value === "" ? written.toLowerCase() === last : !/^\s*(false|0|no|off|)\s*$/i.test(String(value));
 }
 /** "list[action]" is judged as "action". */
 const innermost = (key: string): string => key.replace(/\]$/, "").split("[").pop() ?? key;
 
-/** Every field a body holds, at any depth, by its innermost name: of JSON, of a multipart body or of a form's. Read in memory to decide, and never kept. */
+/** Every field a body holds, at any depth, by its name as written: of JSON, of a multipart body or of a form's. Read in memory to decide, and never kept. */
 function fieldsIn(body: string): [key: string, value: unknown][] {
   const found: [string, unknown][] = [];
   const walk = (key: string, value: unknown, depth: number): void => {
@@ -1333,7 +1336,7 @@ function fieldsIn(body: string): [key: string, value: unknown][] {
   } catch {
     // Not JSON: a multipart or a form body.
   }
-  return (/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)]).map(([key, value]) => [innermost(key), value]);
+  return (/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)]);
 }
 
 /**
@@ -1387,7 +1390,7 @@ export function mutationsIn(body: string): string[] {
  */
 export function asksToDelete(url: URL, body: string): boolean {
   if (url.pathname.split("/").some((part) => saysDeletes(decoded(part)))) return true;
-  if ([...url.searchParams].some(([key, value]) => asksByField(innermost(key), value))) return true;
+  if ([...url.searchParams].some(([key, value]) => asksByField(key, value))) return true;
   if (mutationsIn(body).some(saysDeletes)) return true;
   return fieldsIn(body).some(([key, value]) => asksByField(key, value));
 }
@@ -1397,7 +1400,7 @@ const USER_NAME_FIELD = /^(user([-_ ]?(name|login))?|login([-_ ]?name)?|log|unam
 const PASSWORD_FIELD = /pass(word|wd|phrase|code)?$|^pass|pwd/i;
 /** The user name that is sent together with a password: what a website that asks for no e-mail address knows an account by. `isPassword`: whether a value is one the run entered as a password. */
 export function userNameIn(url: URL, body: string, isPassword: (value: string) => boolean): string | undefined {
-  const fields = [...[...url.searchParams].map(([key, value]): [string, unknown] => [innermost(key), value]), ...fieldsIn(body)].filter((field): field is [string, string] => typeof field[1] === "string" && field[1].trim() !== "");
+  const fields = [...url.searchParams, ...fieldsIn(body)].flatMap(([key, value]): [string, string][] => (typeof value === "string" && value.trim() !== "" ? [[innermost(key), value]] : []));
   if (!fields.some(([key, value]) => isPassword(value) || PASSWORD_FIELD.test(key))) return undefined;
   const named = fields.find(([key]) => USER_NAME_FIELD.test(key)) ?? fields.find(([key]) => key.toLowerCase() === "name");
   return named?.[1].trim().toLowerCase();
@@ -1409,6 +1412,8 @@ const TAKES_AWAY: ReadonlySet<string> = new Set(["delete", "remove", "destroy", 
 const TO_READ = /^(blogs?|help|docs?|documentation|articles?|news|guides?|faqs?|support|kb|learn|wiki|tutorials?|stories|story|tips|how-?to|knowledge(-?base)?|resources)$/i;
 /** A part of an address that stands for one thing: a number, or a long key with digits in it. */
 const ONE_THING = /^(\d+|(?=[^\d]*\d)[\w-]{8,})$/;
+/** A field of an address that says which thing is meant. */
+const ONE_ASKED_FOR = /(^|[-_[])(id|item|key|token|nonce|hash|uid)\]?$|[a-z](Id|Key|Token)$/;
 /** A file the page is made of, whatever it is called: "delete.svg". */
 const A_FILE = /\.(m?js|css|map|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|wasm|mp4|webm|pdf)$/i;
 
@@ -1432,25 +1437,34 @@ export function namesDoing(address: string, verbs: ReadonlySet<string>): "of one
   const url = pageAddress(address);
   if (url === undefined) return undefined;
   const parts = url.pathname.split("/").map(decoded).filter((part) => part !== "");
-  const which = parts.some((part) => ONE_THING.test(part));
   const read = parts.some((part) => TO_READ.test(part));
-  const named = parts.some((part) => {
+  const asked = [...url.searchParams].some(([key, value]) => value !== "" && ONE_ASKED_FOR.test(key));
+  const found = parts.flatMap((part, at) => {
+    const which = asked || parts.some((other, place) => place !== at && ONE_THING.test(other));
     const words = wordsIn(part.replace(/\.[a-z]{2,5}$/i, ""));
-    if (words.length === 0 || words.length > 4 || !(verbs.has(words[0]!) || verbs.has(words[words.length - 1]!)) || words.some((word) => ONLY_SHOWN.test(word))) return false;
-    if (read && !which) return false;
-    return words.length === 1 || !part.includes("-") || (!read && (which || url.search !== "" || words.some((word) => /^(accounts?|profile|membership)$/.test(word))));
+    const slug = words.length > 1 && part.includes("-");
+    // "trash-can" is called after a thing, and not after a doing.
+    const leads = verbs.has(words[0] ?? "") && !(slug && words[0] === "trash");
+    if (words.length > 4 || !(leads || verbs.has(words[words.length - 1] ?? "")) || words.some((word) => ONLY_SHOWN.test(word)) || (read && !which)) return [];
+    if (slug && (read || !(which || words.some((word) => /^(accounts?|profile|membership)$/.test(word))))) return [];
+    return [which];
   });
-  return named ? (which || url.search !== "" ? "of one thing" : "alone") : undefined;
+  return found.length === 0 ? undefined : found.includes(true) ? "of one thing" : "alone";
 }
 
-/** Whether an address says that opening it deletes something, by its path (`namesDoing`) or by a field that asks for that. */
-export function deletesWhenOpened(address: string): boolean {
-  if (namesDoing(address, TAKES_AWAY) !== undefined) return true;
+/**
+ * Whether an address says that opening it deletes something, by its path (`namesDoing`) or by a field that asks for that.
+ * `opened`: as a page. What a script only reads may be the list of what was thrown away: there "trash" says a doing only
+ * with the thing it is done to.
+ */
+export function deletesWhenOpened(address: string, opened = true): boolean {
+  const named = namesDoing(address, TAKES_AWAY);
+  if (named === "of one thing" || (named === "alone" && (opened || namesDoing(address, new Set([...TAKES_AWAY].filter((verb) => verb !== "trash"))) !== undefined))) return true;
   return [...(pageAddress(address)?.searchParams ?? [])].some(([key, value]) => {
     if (/^(q|s|query|search|keywords?|term|text)$/i.test(key) || /^(false|0|no|off)$/i.test(value)) return false;
     const words = wordsIn(key);
     const takes = (name: string[]) => TAKES_AWAY.has(name[0] ?? "") || TAKES_AWAY.has(name[name.length - 1] ?? "");
-    return saysDeletes(key) ? takes(words) : TO_DO_FIELD.test(key) ? value.length <= 80 && saysDeletes(value) && wordsIn(value).some((word) => TAKES_AWAY.has(word)) : TAKES_AWAY.has(value.trim().toLowerCase());
+    return saysDeletes(key) ? takes(words) : TO_DO_FIELD.test(key) ? value.length <= 80 && saysDeletes(value) && wordsIn(value).some((word) => TAKES_AWAY.has(word)) : opened && TAKES_AWAY.has(value.trim().toLowerCase());
   });
 }
 
@@ -2473,7 +2487,7 @@ export class SessionGuard {
     const sent = this.sentOf(url, method);
     if (READ_METHODS.has(method)) {
       // A GraphQL operation sent with GET that deletes is a write for all its method says, wherever it goes.
-      if (graphqlAddressDeletes(url) || (this.mayChange && url.origin === this.origin && deletesWhenOpened(url.href))) {
+      if (graphqlAddressDeletes(url) || (this.mayChange && url.origin === this.origin && deletesWhenOpened(url.href, request.isNavigationRequest()))) {
         this.noteRefused(url, method, type, "would delete or cancel");
         this.interfere("deletes-or-cancels", sent, type);
         return route.abort("blockedbyclient");

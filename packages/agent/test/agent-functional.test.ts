@@ -350,6 +350,7 @@ test("a write whose own words say that something is deleted is read as that, in 
     ["/projects", '--x\r\ncontent-disposition: form-data; name="action"\r\n\r\nmove_to_trash\r\n--x--'],
     ["/projects/5", "delete=1"],
     ["/projects", "form-0-DELETE=on"],
+    ["/projects/5", "id=5&delete="],
     ["/graphql", JSON_BODY({ query: "mutation { itemDelete(id: 5) { id } }" })],
     ["/graphql", JSON_BODY({ operationName: "LinesRemove", query: "mutation LinesRemove { ok }" })],
   ] as const) assert.equal(asks(address, body), true, `${address} ${body}`);
@@ -362,12 +363,15 @@ test("a write whose own words say that something is deleted is read as that, in 
     ["/filters", "action=remove_filter"],
     ["/graphql", JSON_BODY({ query: "query { deletedItems { id } }" })],
     ["/projects/5", "delete=0"],
+    ["/projects", "form-0-DELETE=&form[1][delete]="],
   ] as const) assert.equal(asks(address, body), false, `${address} ${body}`);
 });
 
 test("an address that says it deletes is told from one that is only called so", () => {
-  for (const address of ["/items/5/delete", "/delete/5", "/items/delete?id=5", "/trash", "/items/5/removeItem", "/remove_item/5", "/delete.php?id=5", "/remove-from-list/5", "/delete-account", "/account/delete", "/?remove_item=abc", "/items/5?action=delete", "/items?do=trash", "/items/5/%64elete", "/items/5/purge", "/blog/5/delete", "/items/item-delete/5"]) assert.equal(deletesWhenOpened(address), true, address);
-  for (const address of ["/blog/how-to-delete-photos", "/help/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/items/5/cancel", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0"]) assert.equal(deletesWhenOpened(address), false, address);
+  for (const address of ["/items/5/delete", "/delete/5", "/items/delete?id=5", "/trash", "/items/5/removeItem", "/remove_item/5", "/delete.php?id=5", "/remove-from-list/5", "/delete-account", "/account/delete", "/?remove_item=abc", "/items/5?action=delete", "/items?do=trash", "/items/5/%64elete", "/items/5/purge", "/blog/5/delete", "/items/item-delete/5", "/remove-from-list?item_id=5", "/items/5/move-to-trash"]) assert.equal(deletesWhenOpened(address), true, address);
+  for (const address of ["/blog/how-to-delete-photos", "/help/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/items/5/cancel", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0", "/items/remove-stains-500ml", "/items/remove-stains?colour=5", "/p/12345/trash-can-50l", "/tools/remove-background-2026"]) assert.equal(deletesWhenOpened(address), false, address);
+  // What a page's script only reads: a list of what was thrown away is one.
+  for (const [address, deletes] of [["/api/trash", false], ["/api/list?folder=trash", false], ["/items/5/trash", true], ["/items/5/delete", true], ["/items?action=trash&id=5", true]] as const) assert.equal(deletesWhenOpened(address, false), deletes, address);
 });
 
 test("nothing is deleted behind a harmless word, by a write or by an address that is opened, and a page about it opens", async () => {
@@ -396,6 +400,19 @@ test("nothing is deleted behind a harmless word, by a write or by an address tha
     assert.equal((await at.click("Yes K")).error, false);
     assert.equal((await at.browser.run("navigate", { url: "/blog/how-to-delete-photos" })).error, false);
     assert.deepEqual(reached(), ["POST /projects/5", "GET /blog/how-to-delete-photos"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("a page that sends the window on to an address that deletes is not followed there", async () => {
+  const shop = await site((hit, response) => (hit.path === "/go" ? sendTo(response, "/items/5/delete") : page(response, `<h1>Shop</h1><a href="/go">Go on</a>`)));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  try {
+    const pressed = await at.click("Go on", "link");
+    assert.match(`${wordsOf(pressed)}\n${at.browser.takeNotes().join("\n")}`, /The site answered with a redirect to an address that says it deletes or removes something\. The run did not follow it and nothing was opened: this run removes and cancels nothing\. Do not try that again\./);
+    assert.deepEqual(shop.hits.map(({ path }) => path).filter((path) => path !== "/" && path !== "/favicon.ico"), ["/go"]);
   } finally {
     await at.close();
     await shop.close();
@@ -1407,7 +1424,7 @@ test("a live connection is closed, the page works otherwise, and the agent and t
 /** What the report says where its record is empty: of the record, and not of the website. */
 const NOTHING_RECORDED = /^Nothing was recorded: the record of what was sent to the website holds no account, no form and no other change\.$/m;
 test("an address says by its own words that it does something, to a page that is opened and to what a script asks for", () => {
-  for (const [address, opens] of [["/add/12", true], ["/like/5", true], ["/items/5/vote", true], ["/list/addItem?id=5", true], ["/add-to-list/5", true], ["/items/red-mug/like", false], ["/api/follow", false], ["/items/5?do=like", true], ["/unsubscribe-me/5", true]] as const) assert.equal(doesSomething(`http://x${address}`, opens), true, address);
+  for (const [address, opens] of [["/add/12", true], ["/like/5", true], ["/items/5/vote", true], ["/list/addItem?id=5", true], ["/basket/increase/3", true], ["/add-to-list/5", true], ["/items/red-mug/like", false], ["/api/follow", false], ["/items/5?do=like", true], ["/unsubscribe-me/5", true]] as const) assert.equal(doesSomething(`http://x${address}`, opens), true, address);
   for (const [address, opens] of [["/", true], ["/items/5", true], ["/submit", true], ["/blog/like-a-rolling-stone", true], ["/blog/add-a-room-to-your-house", false], ["/icons/like.svg", false], ["/js/add-to-list.js", false], ["/api/items?page=2", false], ["/search?q=add", true], ["/address/5", true], ["/likes/5", false]] as const) assert.equal(doesSomething(`http://x${address}`, opens), false, address);
 });
 
