@@ -22,7 +22,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { addressesIn, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -142,18 +142,36 @@ test("a query sent with POST is a read, and what cannot be told to be one is a c
   for (const body of ["", "query=mugs", "[]", "{}", JSON.stringify([{ query: "{ a }" }, { query: "mutation { b }" }]), JSON.stringify({ operationName: "List", extensions: { persistedQuery: {} } })]) assert.equal(asksToRead(body), false, body);
 });
 
+test("a question that is sent by its number is known as one that cannot be read, unless its name speaks of a change", () => {
+  const sent = (operation: object) => JSON.stringify({ extensions: { persistedQuery: { sha256Hash: "0a" } }, ...operation });
+  for (const body of [sent({ operationName: "ItemList" }), sent({ operationName: "SettingsPage" }), sent({}), `[${sent({ operationName: "ItemList" })},${sent({ operationName: "Menu" })}]`, JSON.stringify({ doc_id: "5", variables: {} })]) assert.equal(askedByNumber(body), true, body);
+  for (const body of [sent({ operationName: "ItemAdd" }), sent({ operationName: "UpdateProfile" }), sent({ operationName: "SaveItemMutation" }), sent({ operationName: "ItemList", query: "mutation { a }" }), `[${sent({ operationName: "ItemList" })},${sent({ operationName: "ItemAdd" })}]`, "id=5", "", "[]", JSON.stringify({ query: "{ a }" }), JSON.stringify({ id: 5 })]) assert.equal(askedByNumber(body), false, body);
+});
+
 test("queries sent with POST use up none of what a test may send, and are no change in its record", async () => {
-  const ask = (name: string, query: string) => `<button onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: '${query}' }) })">${name}</button>`;
-  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "{}" : `<h1>Shop</h1>${ask("List", "query List { items { id } }")}${ask("Rename", "mutation { itemRename(id: 5) { id } }")}`));
+  const ask = (name: string, body: object) => `<button onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '${JSON.stringify(body).replace(/"/g, "&quot;")}' })">${name}</button>`;
+  const byNumber = { extensions: { persistedQuery: { sha256Hash: "0a" } } };
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "{}" : `<h1>Shop</h1>${ask("List", { query: "query List { items { id } }" })}${ask("Reasons", { operationName: "CancelReasons", query: "query CancelReasons { deleteReasons { id } }", variables: { action: "delete" } })}${ask("Rename", { query: "mutation { itemRename(id: 5) { id } }" })}
+    ${ask("Next", { operationName: "ItemList", ...byNumber })}${ask("Keep", { operationName: "ItemSave", ...byNumber })}`));
   const safeguards = quick();
   const at = await browserOn(shop.baseUrl, { safeguards, limits: functional() });
+  const used = () => [WRITE_LIMITS.submissions - safeguards.submissionsLeft, safeguards.record.created.writes.length];
   try {
-    for (let n = 0; n < 3; n += 1) assert.equal((await at.click("List")).error, false);
+    for (const name of ["List", "List", "Reasons"]) assert.equal((await at.click(name)).error, false);
     await at.session.page.waitForTimeout(150);
     assert.equal(shop.writes().length, 3);
-    assert.deepEqual([safeguards.submissionsLeft, safeguards.record.created.writes.length], [WRITE_LIMITS.submissions, 0]);
-    assert.equal((await at.click("Rename")).error, false);
-    assert.deepEqual([safeguards.submissionsLeft, safeguards.record.created.writes.length], [WRITE_LIMITS.submissions - 1, 1]);
+    assert.deepEqual(used(), [0, 0]);
+    assert.deepEqual([...at.browser.notKnown], []);
+    // By a number it is a question that cannot be read: it uses up nothing, and nobody says that nothing was changed.
+    assert.equal((await at.click("Next")).error, false);
+    await at.session.page.waitForTimeout(150);
+    assert.deepEqual([shop.writes().length, ...used()], [4, 0, 0]);
+    assert.deepEqual([...at.browser.notKnown], ["question by number"]);
+    for (const [index, name] of ["Rename", "Keep"].entries()) {
+      assert.equal((await at.click(name)).error, false);
+      await at.session.page.waitForTimeout(150);
+      assert.deepEqual(used(), [index + 1, index + 1], name);
+    }
   } finally {
     await at.close();
     await shop.close();

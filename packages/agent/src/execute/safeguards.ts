@@ -1400,6 +1400,30 @@ export function asksToRead(body: string): boolean {
   });
 }
 
+/** Words for a doing: those of an address that says what asking for it does, and those of a change by its name. */
+export const DOINGS: ReadonlySet<string> = new Set(
+  "add like unlike dislike follow unfollow vote upvote downvote subscribe unsubscribe join leave buy reserve claim redeem accept approve decline reject confirm activate deactivate enable disable toggle save update submit send publish favorite favourite bookmark pin unpin enroll react increment decrement increase decrease create insert archive restore reset".split(" "),
+);
+const CHANGES: ReadonlySet<string> = new Set([...DOINGS, ..."mutation set edit change replace merge put patch upsert register sign signin signup signout log login logout place complete upload apply start begin post make pay finish move assign".split(" ")]);
+/**
+ * Whether a body is GraphQL that is sent by a number in place of its text, and that says by no name that it changes
+ * anything: what it asks for cannot be read. Most are questions, and one that is a change by its name is none of these.
+ */
+export function askedByNumber(body: string): boolean {
+  if (!/persistedQuery|"doc_id"/.test(body)) return false;
+  try {
+    const read: unknown = JSON.parse(body);
+    const operations = (Array.isArray(read) ? read : [read]) as ({ query?: unknown; operationName?: unknown; extensions?: { persistedQuery?: unknown } | null; doc_id?: unknown } | null)[];
+    return operations.length > 0 && operations.every((one) => {
+      if (one === null || typeof one !== "object" || typeof one.query === "string" || (one.extensions?.persistedQuery === undefined && one.doc_id === undefined)) return false;
+      const named = typeof one.operationName === "string" ? wordsIn(one.operationName) : [];
+      return ![named[0], named[named.length - 1]].some((word) => word !== undefined && (CHANGES.has(word) || takesAway(word)));
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** What the GraphQL mutations a body carries are called: each operation's name, and the fields it selects first. */
 export function mutationsIn(body: string): string[] {
   if (!/mutation/i.test(body)) return [];
@@ -2662,8 +2686,11 @@ export class SessionGuard {
     if (url.origin !== this.origin) return route.fallback();
     // Read in memory to decide, never kept, recorded or reported.
     const body = request.postDataBuffer()?.toString("latin1") ?? "";
+    // What only asks deletes nothing, whatever it is about: of it, only the address and the headers are read for that.
+    const asks = this.mayChange && asksToRead(body);
+    const sends = asks ? "" : body;
     // Deleting and cancelling, under any name: this run cannot tell that what is deleted is its own, so nothing is.
-    if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), body) || setsEndedState(body) || (this.mayChange && asksToDelete(url, body))) {
+    if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), sends) || setsEndedState(sends) || (this.mayChange && asksToDelete(url, sends))) {
       this.noteRefused(url, method, type, "would delete or cancel");
       if (!this.refusedQuietly(request, url, method)) this.interfere("deletes-or-cancels", sent, type);
       return route.abort("blockedbyclient");
@@ -2675,7 +2702,7 @@ export class SessionGuard {
     const acted = this.acted.has(request);
     const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
     // Many websites send with POST what they only ask for.
-    if (this.mayChange && !loads && asksToRead(body)) return this.read(route, request, url, body, sent);
+    if (asks && !loads) return this.read(route, request, url, body, sent);
     // On a page for writing to somebody, whichever control or script sends it. To sign in there first is no message.
     if (this.onPageToSomebody() && !this.run.holdsPassword(url, body) && carriesTyped(url, body, this.toSomebody!.typed)) {
       this.noteRefused(url, method, type, "would send something to another person");
@@ -2688,6 +2715,8 @@ export class SessionGuard {
       this.interfere("foreign-address", sent, type);
       return route.abort("blockedbyclient");
     }
+    // Sent by its number, a question uses up nothing. That it was one is not known, and is said as that (`agent/changed.ts`).
+    if (this.mayChange && !loads && askedByNumber(body)) return this.read(route, request, url, body, sent);
     const uncounted = this.run.uncountedIn(body);
     const given = this.mayChange ? this.run.accountsIn(url, body) : uncounted === undefined ? [] : [{ by: "address", value: uncounted } as const];
     if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, method, type, sent);

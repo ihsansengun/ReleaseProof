@@ -15,7 +15,7 @@ import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
 import { doesSomething, type NotKnown } from "./changed.ts";
 import { actsAsOpened, doneBy, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
-import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
+import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, askedByNumber, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
@@ -1992,6 +1992,7 @@ export class AgentBrowser {
       const request = route.request();
       if (this.ruledOut(request)) return route.abort("aborted").catch(() => undefined);
       if (this.limits.functional && request.method() === "GET" && this.onSite(request.url()) && !isFile(request.url()) && (actsAsOpened(request.url()) || doesSomething(request.url(), request.resourceType() === "document"))) this.notKnown.add("address that acts");
+      if (this.limits.functional && request.method() === "POST" && this.onSite(request.url()) && askedByNumber(request.postData() ?? "")) this.notKnown.add("question by number");
       if (!request.isNavigationRequest()) return route.fallback();
       let top: boolean;
       let own: boolean;

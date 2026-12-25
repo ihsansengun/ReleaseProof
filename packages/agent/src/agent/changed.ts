@@ -3,7 +3,7 @@
 // with how the website took it, and never a value that was typed. A request is known by its method and path alone.
 //
 // That the website answered says that it was reached, never that it did what was asked: that is for the agent to look at.
-import { namesDoing, TO_DO_FIELD, WRITE_LIMITS, type ActionWrite, type Created } from "../execute/safeguards.ts";
+import { DOINGS, namesDoing, TO_DO_FIELD, WRITE_LIMITS, type ActionWrite, type Created } from "../execute/safeguards.ts";
 
 /** How the website took something: it answered, it answered with an error, or no answer was seen, and it may have arrived all the same. */
 export type Taken = "answered" | "error" | "tried";
@@ -26,14 +26,11 @@ export type Changed = {
 export const NOT_KNOWN = {
   "address that acts": "An address was asked for whose own words say that it does something, such as adding to a basket. What it did is not recorded.",
   "form as an address": "A form that does not read as a search was sent as an address (with GET). What it did is not recorded.",
+  "question by number": "A page sent the website a request by a number in place of its words, and its name speaks of no change. What it did is not recorded.",
   "live connection": "A page held a live connection to the website open. What went over it is not recorded.",
 } as const;
 export type NotKnown = keyof typeof NOT_KNOWN;
 
-/** Words for a doing that an address may carry, beside those the instructions' limits know. */
-const DOINGS: ReadonlySet<string> = new Set(
-  "add like unlike dislike follow unfollow vote upvote downvote subscribe unsubscribe join leave buy reserve claim redeem accept approve decline reject confirm activate deactivate enable disable toggle save update submit send publish favorite favourite bookmark pin unpin enroll react increment decrement increase decrease create insert archive restore reset".split(" "),
-);
 /**
  * Whether an address says that asking for it does something ("/add/12"). `opened`: as a page, and there a word that
  * stands alone most often only shows a form ("/submit"). For the report, which then does not say that nothing was done.
