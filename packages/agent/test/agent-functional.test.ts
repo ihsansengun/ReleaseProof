@@ -654,8 +654,8 @@ test("on a page that a link to write to somebody opened, nothing typed there is 
   const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
   const sent = () => shop.hits.filter(({ method }) => method === "POST").map(({ path }) => path);
   const fill = async (name: string, value: string) => assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(name, new RegExp(`textbox "${name}`)) }, value })).error, false, name);
-  const TOLD = /This page is there for writing to somebody else\. What is typed on it is not sent for as long as the window is on it: look at it, and go on from there\./;
-  const NOT_SENT = /^Refused by a safeguard: this form is on a page for writing to somebody else, and it would send them a message\. This run sends nothing to anyone\. Nothing was done\.$/m;
+  const TOLD = /That link is there for writing to somebody else\. What is typed on the page it led to is not sent for as long as the window is on that page: look at it, and go on from there\./;
+  const NOT_SENT = /^Refused by a safeguard: a link for writing to somebody else led to this page, and this form holds a message\. This run sends nothing to anyone\. Nothing was done\.$/m;
   try {
     assert.match(wordsOf(await at.click("Contact seller", "link")), TOLD);
     await fill("Message", "Does it hold half a litre?");
@@ -1316,15 +1316,11 @@ test("a link that leads nowhere of its own and acts by a script is a button for 
   const shop = await site((_, response) => page(response, SCRIPT_LINKS));
   const at = await browserOn(shop.baseUrl);
   try {
-    for (const [name, why] of [["Place order", /the step would pay, and/], ["Buy now", /the step would pay, and/], ["Invite Anna", /would send something to another person/], ["Share by e-mail", /would send something to another person/]] as const) {
+    for (const [name, why] of [["Place order", /the step would pay, and/], ["Buy now", /the step would pay, and/], ["Invite Anna", /would send something to another person/], ["Share by e-mail", /would send something to another person/], ["Contact the seller", /would send something to another person/]] as const) {
       const pressed = await at.click(name, "link");
       assert.equal(pressed.error, true, name);
       assert.match(wordsOf(pressed), why, name);
     }
-    // One that names somebody to write to may only open the website's form, and is pressed: what it sends by itself is stopped.
-    assert.equal((await at.click("Contact the seller", "link")).error, false);
-    await at.session.page.waitForTimeout(150);
-    assert.deepEqual(at.session.guard!.refusedRequests().kept.map(({ why }) => why), ["would send something to another person"]);
     assert.deepEqual(shop.writes(), []);
     // A place on the page, a link to a page, and what nothing rules out are pressed as ever.
     for (const name of ["More", "Add to basket"]) assert.equal((await at.click(name, "link")).error, false, name);

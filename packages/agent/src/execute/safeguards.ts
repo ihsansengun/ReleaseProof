@@ -2958,7 +2958,7 @@ export class SessionGuard {
       const { to, from } = this.leadsToSomebody;
       // The page may answer with another address, or show its form on the page the link is on: then only what is stopped says so.
       this.toSomebody = { pages: new Set([to, from, pageOf(this.session.page.url())]), from: to === from ? undefined : from, typed: [], told: false };
-      this.somebodys.add(to);
+      if (to !== from) this.somebodys.add(to);
     }
     const pending = this.pending;
     this.pending = undefined;
@@ -3263,7 +3263,7 @@ export class SessionGuard {
       const ours = (value: string): boolean => this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase());
       if (this.mayChange && goesToSomebody(facts.fields, ours)) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
       const message = facts.fields.some(({ type, text, value }) => value.trim() !== "" && !["hidden", "submit", "button", "image", "reset", "checkbox", "radio", "select"].includes(type) && (type === "textarea" || MESSAGE_FIELD.test(words(text)) || this.toSomebody?.typed.includes(value)));
-      if (this.onPageToSomebody() && message && !facts.fields.some(({ type }) => type === "password")) this.refuse("sends-to-others", "this form is on a page for writing to somebody else, and it would send them a message. This run sends nothing to anyone.");
+      if (this.onPageToSomebody() && message && !facts.fields.some(({ type }) => type === "password")) this.refuse("sends-to-others", "a link for writing to somebody else led to this page, and this form holds a message. This run sends nothing to anyone.");
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
     // In a dialog that asks only for a visitor's preferences, the step is refused and nothing is done, and the
