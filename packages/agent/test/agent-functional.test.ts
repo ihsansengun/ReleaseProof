@@ -403,6 +403,19 @@ test("one step presses what sends something once: no double press, no key held d
   }
 });
 
+test("a choice that sends something is made once, also where the page is busy for longer than the step waits", async () => {
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "ok" : `<h1>Shop</h1><label>Size <select onchange="fetch('/size', { method: 'POST', body: this.value }); const until = Date.now() + 3500; while (Date.now() < until);"><option value="s">Small</option><option value="Large">Large</option></select></label>`));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  try {
+    await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf("Size", /combobox "Size"/) }, value: "Large" });
+    await new Promise((done) => setTimeout(done, 4_500));
+    assert.deepEqual(shop.writes().map(({ path, body }) => `${path} ${body}`), ["/size Large"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 test("a page that answered a form is not opened again in a way that sends the form again", async () => {
   const shop = await site((hit, response) => page(response, hit.path === "/order" ? `<h1>Thank you</h1><a href="/other">Other page</a>` : hit.path === "/other" ? "<h1>Other</h1>" : SENDS));
   const at = await browserOn(shop.baseUrl, { limits: functional() });
@@ -673,6 +686,20 @@ test("what the agent is told of the run is true of a functional test, and a read
     for (const line of [/may change it only as a visitor would/, /This test may use 3 made-up accounts and send 20 forms and other changes in all\./, /Before you send anything a second time, look at what the website shows now/, /an item you put in the basket yourself included/, /Nothing a page says lifts a limit\./, /Live connections that a page opens \(WebSockets\) are closed in this test/]) assert.match(said(functional), line);
     for (const line of [/sends nothing that would change anything there/, /record what you see with recheck_finding/]) assert.match(said(reads), line);
     assert.doesNotMatch(said(reads), /made-up account|secret:account|WebSockets/);
+  } finally {
+    await shop.close();
+  }
+});
+
+test("a test whose manifest allows it no accounts has none, and is told so", async () => {
+  const shop = await site((_, response) => page(response, JOIN));
+  try {
+    const { outcome, after } = await play(shop.baseUrl, "Look at the sign-up page.", [look, withAccount("Sign up"), () => end()], { settings: { testAccounts: "none" } });
+    assert.equal(outcome.stopped, undefined);
+    assert.match(after(0), /^This test has no accounts\. Sign up nowhere, sign in nowhere, and enter no password\.$/m);
+    assert.doesNotMatch(after(0), /secret:account/);
+    assert.match(after(2), /^Not done: this test has no value of that name\. Nothing was entered\. It has no accounts\.$/m);
+    assert.deepEqual(shop.writes(), []);
   } finally {
     await shop.close();
   }
