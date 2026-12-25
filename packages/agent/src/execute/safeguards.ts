@@ -1007,6 +1007,7 @@ export const READ_CONTROL = `
       ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
       : attr(control, "aria-label") || wordsOf(control) || control.value || attr(control, "title") || attr(control, "alt")
   );
+  let pictured = [];
   const also = (() => {
     if (el.matches('textarea, select, option, input:not([type="button"], [type="submit"], [type="reset"], [type="image"])')) return [];
     let drawing = el;
@@ -1057,6 +1058,7 @@ export const READ_CONTROL = `
     const deletes = (text) => /^(delete|erase|discard|destroy|purge)\\b|^(trash|bin)$/i.test(squash(text));
     const names = [shown, ...own.filter((text) => (silent && !worded(name)) || brief(text))];
     if (silent || !opens) names.push(...inner.flatMap(notes).filter(!unnamed ? deletes : opens ? begins : brief));
+    pictured = inner.flatMap(notes).map(squash).filter((text) => (silent ? brief(text) : /^(add|put)\\b/i.test(text) && brief(text)) && !tells(text));
     if (unnamed) names.push(...[byId(lead, "aria-describedby"), attr(lead, "aria-description"), attr(lead, "uk-tooltip")].filter(brief));
     // Around a control that nothing names, as long as nothing else is in there: a note is often put on what holds it.
     for (let node = holder(lead), left = 3; unnamed && node && !wholePage(node) && left > 0; node = holder(node), left--) {
@@ -1114,6 +1116,7 @@ export const READ_CONTROL = `
   const facts = {
     name,
     also,
+    pictured,
     href: anchor ? leadsTo(anchor) : null,
     leadsNowhere,
     submits,
@@ -1136,6 +1139,11 @@ export type ControlFacts = {
    * and the page calls its picture so. Not what `name` says in full already, and never of a field.
    */
   also: string[];
+  /**
+   * What the pictures and parts inside it are called, where it shows no word itself, and an "add" or "put" of theirs
+   * where it does. Only for what the instructions rule out: no safeguard reads these, as a picture may be of anything.
+   */
+  pictured: string[];
   href: string | null;
   /** Whether it is written as a link and has no address of its own ("#", "javascript:", none): it acts by a script, as a button does. */
   leadsNowhere: boolean;
