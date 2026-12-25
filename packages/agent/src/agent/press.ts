@@ -57,7 +57,7 @@ const gate = (channel: string, bell: string): string => `(() => {
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
   // nothing of themselves: an event names only the component.
-  let step = null, stopped = null, clicks = 0, heard = false, watching = null, again = null, led = null, last = null;
+  let step = null, stopped = null, clicks = 0, watching = null, again = null, led = null, last = null;
   const closed = new WeakMap();
 
   /** Which of the things the step was let through on something still reads as, if any. */
@@ -123,7 +123,6 @@ const gate = (channel: string, bell: string): string => `(() => {
     const key = event.type.startsWith("key");
     // Any other key presses nothing by itself, and a space in a field is a space.
     if (key && event.key !== "Enter" && !(event.key === " " && !takesText(event.composedPath()[0]))) return;
-    heard = true;
     forget();
     if (stopped) return halt(event);
     let on = null;
@@ -165,7 +164,7 @@ const gate = (channel: string, bell: string): string => `(() => {
 
   const answers = {
     allow: ({ number, facts, drawn, keys }, on) => {
-      if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; heard = false; }
+      if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; }
       listen();
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
@@ -178,12 +177,11 @@ const gate = (channel: string, bell: string): string => `(() => {
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
-      const said = { stopped: was && was.kind, clicks, heard };
+      const said = { stopped: was && was.kind, clicks };
       forget();
       // Asked once for each thing the step was let through on: the first answer stands.
       if (was) last = was.on;
       step = stopped = null;
-      heard = false;
       return said;
     },
     which: () => {
@@ -298,7 +296,7 @@ function voiced(): Promise<void> {
  */
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element> };
 type Passed = { readonly element: ElementHandle<Element>; readonly facts?: ControlFacts };
-type Said = { answered?: boolean; stopped?: string | null; clicks?: number; heard?: boolean };
+type Said = { answered?: boolean; stopped?: string | null; clicks?: number };
 
 /** The run's side of the gate. */
 export class PressGate {
@@ -360,21 +358,19 @@ export class PressGate {
 
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */
   async over(): Promise<Stopped | undefined> {
-    const over = { do: "over", began: this.began };
-    const answers: { said: Said; by: ElementHandle<Element> }[] = [];
+    const asked = async (by: ElementHandle<Element> | undefined) => {
+      const said = by && (await this.say(by, { do: "over", began: this.began }));
+      return by && said?.stopped ? { said, by } : undefined;
+    };
+    let found: Awaited<ReturnType<typeof asked>>;
+    // Each is asked, for that shuts it; the first that was stopped is what is told of.
     for (const by of this.opened.splice(0)) {
-      const said = await this.say(by, over);
-      if (said) answers.push({ said, by });
+      const one = await asked(by);
+      found ??= one;
     }
-    const elsewhere = !answers.some(({ said }) => said.heard || said.stopped);
-    if (elsewhere) {
-      for (const frame of this.page.frames()) {
-        const by = await rootOf(frame);
-        const said = by && (await this.say(by, over));
-        if (by && said) answers.push({ said, by });
-      }
-    }
-    const found = answers.find(({ said }) => said.stopped);
+    // What the page it began in heard of it says nothing of the rest: another frame may lie under the pointer by then.
+    const elsewhere = found === undefined;
+    if (elsewhere) found = (await Promise.all(this.page.frames().map(async (frame) => asked(await rootOf(frame))))).find((one) => one !== undefined);
     if (!found) return undefined;
     const on = await found.by.$(this.voice({ do: "which" })).catch(() => null);
     return { kind: found.said.stopped!, clicks: found.said.clicks ?? 0, elsewhere, ...(on ? { on } : {}) };

@@ -344,6 +344,11 @@ const PAGES: Record<string, string> = {
   "/layer-turns": html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><script>
     document.getElementById("card").addEventListener("mousedown", () => { document.body.insertAdjacentHTML("beforeend", '<button style="${place(20, 100, 300, 60)}" onmouseup="fetch(\\'/order-now\\')">Place order</button>'); });
   </script>`),
+  // A notice over a page of another frame, gone once the pointer is down on it.
+  "/over-frame": html("Notice", `<iframe src="/order-button" style="${place(0, 0, 400, 300)}"></iframe><div id="notice" style="${place(0, 80, 400, 200)};background:#eee"><button id="one" style="${place(20, 20, 300, 60)}">Close notice</button></div><script>
+    document.getElementById("one").addEventListener("mousedown", () => { document.getElementById("notice").remove(); });
+  </script>`),
+  "/order-button": html("Order", `<button style="${place(20, 100, 300, 60)}" onclick="fetch('/order-now')">Place order</button>`),
   // A page that takes no plain words for markup, and writes another document with words it has vouched for.
   "/vouched": html("Vouched", `<button style="${place(20, 100, 300, 60)}" onclick="show()">Print view</button><iframe id="view" style="${place(0, 200, 400, 100)}"></iframe><p id="out" style="${place(20, 320, 300, 40)}">Not written.</p><script>
     const vouch = trustedTypes.createPolicy("own", { createHTML: (words) => words });
@@ -1344,6 +1349,14 @@ describe("a test on the devices its brief names", () => {
     const turned = await orders("/layer-turns", there);
     assert.equal(turned.ordered, false, turned.name);
     assert.match(turned.said, /Place order[^]*not pressed/, turned.name);
+  });
+
+  test("a press that a frame would have had, and that was stopped there, is said to be stopped", async () => {
+    for (const device of [wide(), phone()]) {
+      const one = await orders("/over-frame", there, device);
+      assert.equal(one.ordered, false, one.name);
+      assert.match(one.said, /^Pressed [^]*changed as it was pressed[^]*Place order[^]*not pressed/, one.name);
+    }
   });
 
   test("a page that takes no plain words for markup writes its documents as ever", async () => {
