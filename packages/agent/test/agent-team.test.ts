@@ -15,6 +15,7 @@ import { AT_ODDS, EVIDENCE_DIR, OWN_DOING, runAgent, type AgentOptions, type Age
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { aheadOf, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
+import { MOST_BYTES, Views } from "../src/agent/views.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
 import { LiveLog } from "../src/live.ts";
@@ -839,6 +840,64 @@ describe("a test in several browsers at the same time", () => {
     assert.deepEqual(boxed.map((one) => [one.browser, one.tool, one.box]), [[1, "click", { x: 20, y: 100, width: 200, height: 40 }]]);
   });
 
+  test("parts that record a finding at the same moment each keep their own picture, page and steps, in the report and in the live log", async () => {
+    const parts = [1, 2, 3, 4].map((part) => ({ part, name: `for ${[2, 1, 0].map((back) => `c${part * 3 - back}`).join(", ")}`, page: `/own-${part}` }));
+    for (const { part, page } of parts) PAGES[page] = html(`Page ${part}`, `<h1 style="${place(20, 0, 300, 40)}">Page ${part}</h1><div style="${place(0, 60, 1280, 600)};background:hsl(${part * 80},80%,50%)"></div>`);
+    const all = gate("all four have looked");
+    let looked = 0;
+    /** The last picture each agent was shown: the one its finding is seen in. */
+    const shownTo = new Map<number, Buffer>();
+    const scripts = Object.fromEntries(parts.map(({ part, name, page }) => [name, [
+      () => [use("navigate", { url: page })],
+      async (turn: Turn) => {
+        shownTo.set(part, Buffer.from([...JSON.stringify(turn.messages).matchAll(/"type":"image","source":\{[^}]*"data":"([^"]+)"/g)].at(-1)![1]!, "base64"));
+        if ((looked += 1) === parts.length) all.open();
+        await all.passed();
+        return [use("report_finding", { title: `Seen on page ${part}`, what_was_seen: `This is page ${part}.`, kind: "other", view: viewIn(turn) })];
+      },
+      () => [use("scroll", { coordinate: at(300, 300), direction: "down", amount: 1 })],
+      () => [...[2, 1, 0].map((back) => answered(`c${part * 3 - back}`)), finish()],
+    ] as Line[]]));
+    const { outcome, events, picture, files } = await ran({ checks: checksOf(12) }, scripts, { browsers: 4 });
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.findings.map((one) => one.title).sort(), parts.map(({ part }) => `Seen on page ${part}`));
+    assert.equal(new Set(outcome.findings.map((one) => one.picture)).size, 4);
+    assert.equal((await files()).filter((name) => name.endsWith(".jpg")).length, 4);
+    assert.equal(new Set([...shownTo.values()].map((one) => one.toString("base64"))).size, 4);
+    for (const one of outcome.findings) {
+      const part = Number(one.title.at(-1));
+      assert.equal((await picture(one.picture!)).equals(shownTo.get(part)!), true, `the picture of page ${part} is what its own agent was shown`);
+      const [recorded, seen] = [outcome.steps[one.step - 1]!, outcome.steps[one.seenAt! - 1]!];
+      assert.deepEqual([recorded.tool, recorded.browser, seen.tool, seen.browser, one.where.includes(`/own-${part}`)], ["report_finding", part, "navigate", part, true], one.title);
+      assert.equal(outcome.devices[0]!.sessions.includes(one.session), true);
+    }
+    // What the live log told of a step is what the report has under that number: the same browser, and one of that browser's own pages.
+    const steps = (await events()).filter((one) => one.kind === "step");
+    assert.deepEqual([...new Set(steps.map((one) => one.step as number))], outcome.steps.map((_step, index) => index + 1));
+    for (const one of steps) {
+      const step = outcome.steps[(one.step as number) - 1]!;
+      assert.equal(one.browser, step.browser, `step ${one.step}`);
+      assert.equal(["/", `/own-${step.browser}`].includes(String(one.path ?? "/")), true, `step ${one.step} of browser ${step.browser} is told on ${one.path}`);
+    }
+    for (const { part } of parts) assert.deepEqual(outcome.steps.filter((one) => one.browser === part).map((one) => one.tool), ["navigate", "navigate", "report_finding", "scroll", "update_checklist", "update_checklist", "update_checklist", "finish"]);
+  });
+
+  test("the parts share what the pictures of one test may take of memory", async (t) => {
+    const most = new Map<Views, number>();
+    const add = Views.prototype.add;
+    t.mock.method(Views.prototype, "add", function (this: Views, view: Parameters<typeof add>[0]) {
+      most.set(this, (this as unknown as { most: number }).most);
+      return add.call(this, view);
+    });
+    const done = (): Line[] => [() => [answered("c1"), finish()]];
+    const devices = [{ kind: "desktop" as const, width: null, height: null, model: null }, { kind: "phone" as const, width: null, height: null, model: null }];
+    await ran({ checks: checksOf(1), devices }, { [ON_DESKTOP]: done(), [ON_PHONE]: done() }, { browsers: 2 });
+    assert.deepEqual([...most.values()], [MOST_BYTES / 2, MOST_BYTES / 2]);
+    most.clear();
+    await ran({ checks: checksOf(1) }, { "": done() }, { browsers: 2 });
+    assert.deepEqual([...most.values()], [MOST_BYTES]);
+  });
+
   test("with no live log the report has the same form", async () => {
     const { outcome } = await ran({ checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] }, { [ON_DESKTOP]: [() => [answered("c1"), finish()]], [ON_PHONE]: [() => [answered("c1"), finish()]] }, { browsers: 2, live: false });
     assert.deepEqual([outcome.checks[0]!.status, outcome.checks[0]!.devices, outcome.steps.length, outcome.steps.every((step) => step !== undefined)], ["holds", ["d1", "d2"], 6, true]);
@@ -1146,6 +1205,31 @@ describe("a test in several browsers at the same time", () => {
     assert.doesNotMatch(outcome.stopped!, /This was the part/);
     assert.equal(refused < 7, true, "the part that was refused went no further");
     assert.equal(driver.of(ON_PHONE).length < 400, true, "nor did the other");
+    assert.equal(outcome.checks[0]!.status, "not checked");
+  });
+
+  test("a part whose agent was being asked as another met the end of the run asks nothing more", async () => {
+    const asking = gate("the phone's agent is being asked");
+    instead = (at) => (at.startsWith("/busy") ? 503 : undefined);
+    const busy = () => asked.filter((one) => one.path.startsWith("/busy")).length;
+    const { outcome, driver } = await ran(
+      { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] },
+      {
+        [ON_DESKTOP]: Array.from({ length: 8 }, (_, index) => async () => { if (index === 0) await asking.passed(); return [use("navigate", { url: `/busy-${index}` })]; }),
+        [ON_PHONE]: [
+          // It answers in words alone, so no step of its own can notice the stop, and only once the website is asked for nothing more.
+          async () => {
+            asking.open();
+            for (let [before, still] = [-1, 0]; still < 10; still = busy() === before && before > 0 ? still + 1 : 0, before = busy()) await new Promise((resolve) => setTimeout(resolve, 100));
+            return [{ type: "text", text: "I will look at the menu now." }];
+          },
+          () => [answered("c1"), finish()],
+        ],
+      },
+      { browsers: 2 },
+    );
+    assert.equal(outcome.safeguards!.stop!.kind, "website-refused");
+    assert.equal(driver.of(ON_PHONE).length, 1);
     assert.equal(outcome.checks[0]!.status, "not checked");
   });
 
