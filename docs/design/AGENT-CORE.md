@@ -898,17 +898,18 @@ Anything else is "could not tell", or "not checked" where nobody got to it. An i
 or one cookie answer alone: the agent of another part says that it was not asked there, and that part does not count.
 Code accepts that only for an item of one plain shape: a sentence that says one thing of a part of the page, with one
 device or one answer at its very start ("On mobile, the menu opens.") or at its very end ("The basket works with cookies
-refused."). Every word of it has to be one that code knows. One word more, whichever it is, and the item is every part's
-to look at: the agent is told so at once, and its answer counts as "could not tell". That loses plain items in other
-words ("The menu opens on a phone."), which is the safer of the two mistakes. What was left out is said at the top of the
-result, whatever the item's words are: which item, where it was not looked at, and that this is how the agent there read
-the instructions. A problem counts against the item it belongs to, whichever part
-met it: an item answered as holding is then "could not tell", as with one browser. Two findings are joined only where
-code can be sure that they are one (the same page, kind and title, for the same item, on two devices): the finding then
-keeps both devices, places and pictures. Otherwise both stay.
+refused."). Every word of it has to be one that code knows. With any other word in it, whichever that is, the item is every
+part's to look at: the agent is told so at once, and its answer counts as "could not tell". That loses plain items in
+other words ("The menu opens on a phone."), which is the safer of the two mistakes. What was left out is said at the top
+of the result, whatever the item's words are: which item, where it was not looked at, and that this is how the agent
+there read the instructions. A problem counts against the item it belongs to, whichever part met it: an item answered as
+holding is then "could not tell", as with one browser. Two findings are joined only where code can be sure that they are
+one (the same page, kind and title, for the same item, on two devices): the finding then keeps both devices, places and
+pictures. Otherwise both stay.
 A part that fails or runs out ends no other. What it had is kept, what it did not get to is not checked, and the
-report says which part ended early and why. Where another part met a problem with such an item, its row names the finding.
-A note that is too long for the report is cut in the agents' words, never in what code says. The run as a whole then did not finish.
+report says which part ended early and why. The run as a whole then did not finish. Where another part met a problem
+with an item that nobody got to, its row names the finding. A note that is too long for the report is cut in the agents'
+words, never in what code says.
 
 *For whoever watches.* The live log stays one log of one scenario. A step has the number it has in the report, and
 `browser` says which browser took it. A reader that does not know the field can leave it out: each step names its own
