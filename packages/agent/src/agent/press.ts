@@ -130,8 +130,9 @@ const gate = (channel: string, bell: string): string => `(() => {
     try {
       on = landing(event);
       const now = look(on, key);
-      // Held to the rules alone: where a drag ends, which is no press, and what an arrow key chooses among several.
-      const ruled = step !== null && (step.keys ? !key : step.drawn && ["pointerup", "mouseup", "drop"].includes(event.type));
+      // Held to the rules alone: what a button or a key comes up on, for a page that heard it go down waits for that, and a click is
+      // still judged; where a drag ends, which is no press; and what an arrow key chooses among several.
+      const ruled = step !== null && (["pointerup", "mouseup", "keyup"].includes(event.type) || (step.keys ? !key : step.drawn && event.type === "drop"));
       const was = fits(now);
       if (!was && !(ruled && quiet(now))) {
         // These come after the press was made, on whatever is there by then: the page is not told, and there is nothing to say of it.

@@ -332,6 +332,18 @@ const PAGES: Record<string, string> = {
   "/drawn-links": html("Drawn", `<img usemap="#map" alt="Shop" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(20, 100, 300, 60)}"><map name="map"><area shape="rect" coords="0,0,300,60" href="/found" alt="Teas"></map>
     <svg style="${place(20, 200, 300, 60)}"><a href="/found"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 300, 300, 60)}"><a xlink:href="/found"><rect width="300" height="60" fill="#cde"/></a></svg>
     <svg style="${place(20, 400, 300, 60)}"><a xlink:href="/unsubscribe"><rect width="300" height="60" fill="#cde"/></a></svg>`),
+  // What lies under a layer is held until it lifts: the layer is laid over the page as the button goes down, and taken away as it comes up. And a card that is drawn once more over itself.
+  ...Object.fromEntries([["/layer", "position:fixed;inset:0"], ["/ghost", place(20, 100, 300, 60)]].map(([page, over]) => [page!, html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><button style="${place(20, 200, 300, 60)}" onclick="document.getElementById('out').textContent += ' Next.'">Next step</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const out = document.getElementById("out");
+    document.getElementById("card").addEventListener("mousedown", () => {
+      const layer = document.createElement("div"); layer.style.cssText = "${over};z-index:9"; document.body.append(layer); out.textContent += " Held.";
+      addEventListener("mouseup", () => { layer.remove(); out.textContent += " Let go."; }, { once: true });
+    });
+  </script>`)])),
+  // Such a layer that is an order button by the time the button comes up.
+  "/layer-turns": html("Layer", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Write the notes</div><script>
+    document.getElementById("card").addEventListener("mousedown", () => { document.body.insertAdjacentHTML("beforeend", '<button style="${place(20, 100, 300, 60)}" onmouseup="fetch(\\'/order-now\\')">Place order</button>'); });
+  </script>`),
   // A page that takes no plain words for markup, and writes another document with words it has vouched for.
   "/vouched": html("Vouched", `<button style="${place(20, 100, 300, 60)}" onclick="show()">Print view</button><iframe id="view" style="${place(0, 200, 400, 100)}"></iframe><p id="out" style="${place(20, 320, 300, 40)}">Not written.</p><script>
     const vouch = trustedTypes.createPolicy("own", { createHTML: (words) => words });
@@ -1308,6 +1320,31 @@ describe("a test on the devices its brief names", () => {
     return { ...pressed, name: `${device.kind}, ${startPath}, ${typeof step === "string" ? step : `${step.name} ${JSON.stringify(step.input)}`}: ${pressed.said.slice(0, 400)}` };
   };
   const there = use("left_click", { target: at(170, 130) });
+
+  /** Several steps on one page: what each of them was told, and what the page says at the end. */
+  const several = async (startPath: string, steps: (Block | string)[], device: BriefDraft["devices"][number] = wide()) => {
+    const said: string[] = [];
+    let page = "";
+    await run({ devices: [device] }, [
+      ...steps.flatMap((step): Line[] => [
+        () => [use("read_page", { filter: "all" })],
+        (turn) => [typeof step === "string" ? use("left_click", { target: { type: "ref", ref: refOf(turn, step) } }) : step],
+        (turn) => { said.push(wordsOf(turn)); return [use("get_page_text")]; },
+      ]),
+      (turn) => { page = wordsOf(turn); return [answered(), finish()]; },
+    ], { startPath });
+    return { said, page, ordered: asked.some((one) => one.path === "/order-now"), name: `${device.kind}, ${startPath}: ${said.map((one) => one.slice(0, 300)).join(" | ")}` };
+  };
+
+  test("a page that lays something over what is pressed hears the button come up, and is not left half pressed", async () => {
+    for (const device of [wide(), phone()]) for (const startPath of ["/layer", "/ghost"]) {
+      const both = await several(startPath, [there, "Next step"], device);
+      assert.match(both.page, /Heard: Held\. Let go\. Next\./, both.name);
+    }
+    const turned = await orders("/layer-turns", there);
+    assert.equal(turned.ordered, false, turned.name);
+    assert.match(turned.said, /Place order[^]*not pressed/, turned.name);
+  });
 
   test("a page that takes no plain words for markup writes its documents as ever", async () => {
     assert.match((await orders("/vouched", there)).page, /Written: Print\./);
