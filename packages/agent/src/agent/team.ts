@@ -228,8 +228,14 @@ function fairly(lengths: readonly number[], total: number): number[] {
 /** Words that are to stand before others: a bracket they open and do not close would take in what follows, and could make it read as a note of the run's own. */
 const closed = (words: string): string => words.replace(/[[【［](?=[^\]】］]*$)/gu, "(");
 
-/** What the parts carried out. `numbers`: for each step of the part, its number in the whole test; where one part has none, the parts' steps follow each other. */
-export type Carried = { lane: Lane; outcome: AgentOutcome; numbers?: readonly number[] };
+/** A limit of the run, or of one conversation of it (its turns). */
+export type Limit = "turns" | "cost" | "tokens" | "time";
+
+/**
+ * What the parts carried out. `numbers`: for each step of the part, its number in the whole test; where one part has none,
+ * the parts' steps follow each other. `near`: the limit that was near when the part was told to end. Absent where it was not.
+ */
+export type Carried = { lane: Lane; outcome: AgentOutcome; numbers?: readonly number[]; near?: Limit };
 
 /** The longest a check's note put together of several may be, without a sentence of the run's own after it, and the longest closing words. */
 const NOTE_MOST = 2_000;
@@ -356,7 +362,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       steps[numbers[part]![at]! - 1] = { ...step, input, summary: step.tool.endsWith("_finding") ? retold(part, step.summary) : step.summary, browser: part + 1 };
     }
 
-  const untried = cookiesSaid(brief, parts);
+  const untried = [...cookiesSaid(brief, parts), ...endedInTime(parts, names)];
   const environments = outcomes.flatMap(({ environment }) => environment ?? []);
   const environment = Object.fromEntries(Object.entries(environments[0] ?? {}).filter(([key, value]) => environments.every((one) => one[key as keyof typeof one] === value)));
   const stopped = whyStopped(parts, names);
@@ -440,6 +446,14 @@ function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
   return [...asRead, `The instructions name ${named.length} ways to answer a cookie notice (${named.map((answer) => COOKIE_WORDS[answer]).join("; ")}). Not each is known to have been tried from a clean start: ${gaps.join("; ")}.`];
 }
 
+/** Which parts were told to end before all of their items had an answer, in a sentence or two. None where there are none. */
+function endedInTime(parts: readonly Carried[], names: readonly string[]): string[] {
+  const short = parts.flatMap(({ near, outcome }, part) => (near !== undefined && outcome.checks.some((check) => check.status === "could not tell" || check.status === "not checked") ? [{ near, name: names[part]! }] : []));
+  if (short.length === 0) return [];
+  const limits = [...new Set(short.map(({ near }) => near))];
+  return [`The test came near its ${limits.length === 1 ? "limit" : "limits"} on ${limits.join(" and ")} before all of it was done. ${short.length === 1 ? "This part was" : "These parts were"} asked to end there, with what ${short.length === 1 ? "it" : "they"} had seen: ${short.map(({ name }) => name).join("; ")}.`];
+}
+
 /**
  * Why the test ended early, where a part of it did: that part's own words first, as whoever reads them knows them, then
  * which part it was. Said once where the same ended them all. What a safeguard stopped comes before anything else.
@@ -490,6 +504,7 @@ export function laneWords(lanes: readonly Lane[], part: number): string {
     ...others,
     "Do not do their part, and do not write that it was not done: what they record is put together with what you record. A problem you come upon that belongs to an item of theirs is still yours to record, with that item's id. Say what you saw, never what another part may show. Every limit in the instructions holds for you as well.",
     "An item can ask for something on a device, or after an answer to a cookie notice, that is in another part alone. Answer it could_not_tell with not_asked_here set to true, and say so in its note. Only an item whose own words name that device or that answer is one: any other is yours as well. Never use that for something you could have looked at and did not.",
+    "What the test may cost and how long it may take is shared by all of you, and can run out while you are at work. So give an item its answer with update_checklist as soon as you have it, in the same reply as your next step. When you are told to end, end.",
     "Findings are numbered across all parts, so your numbers may have gaps. Fresh sessions are few, and shared: open one only for what your part calls for, or to look again at a finding of yours.",
   ].join("\n");
 }
@@ -538,9 +553,55 @@ export function freshOf(lanes: readonly Lane[], given?: number): { own: number[]
   return { own, common: left };
 }
 
+/** Room for this many more turns of each part still going is left when they are told to end: for the one it may be in the middle of, one for its last answers, and one to spare. */
+const LAST_TURNS = 3;
+/** The last answers of a part are many at once: about so many tokens more than a step has, and so many minutes. Of a short test's time never more than a tenth. */
+const LAST_ANSWERS = 2_000;
+const LAST_MINUTES = 1;
+
+/** One call of a part's conversation: how long the conversation was with its answer, and what it cost. */
+export type Called = { tokens: number; usd: number };
+/** What the last turns of a part take, all together. `dearerUsd`: how much dearer its last call could be than one now, as the conversation grows until then. */
+export type Ahead = { tokens: number; usd: number; dearerUsd: number; minutes: number };
+
+/** What the last turns of a part will take, going by its calls so far: two at least. `written` and `answered`: the price of so many tokens as new words of a conversation, and as an answer. Pure. */
+export function aheadOf(calls: readonly Called[], minutesEach: number, written: (tokens: number) => number, answered: (tokens: number) => number): Ahead {
+  // The first call writes to the cache all that the later ones read there: it says nothing of what a turn costs.
+  const last = calls.slice(1).slice(-LAST_TURNS);
+  const now = calls.at(-1)!.tokens;
+  const grows = Math.max(0, now - calls.at(-1 - last.length)!.tokens) / last.length;
+  return {
+    tokens: LAST_TURNS * now + grows * ((LAST_TURNS * (LAST_TURNS + 1)) / 2),
+    usd: (LAST_TURNS * last.reduce((sum, one) => sum + one.usd, 0)) / last.length + answered(LAST_ANSWERS),
+    dearerUsd: written(LAST_TURNS * grows),
+    minutes: LAST_TURNS * minutesEach,
+  };
+}
+
+/**
+ * Which limit of the run is so near that the parts still going have to end now. An agent may keep its answers for the
+ * end: one that is stopped at a limit then leaves none, whatever it has seen. Pure.
+ */
+export function nearing(left: { usd: number; tokens: number; minutes: number; dearest: number }, going: readonly Ahead[], maxMinutes: number): Limit | undefined {
+  const all = (of: (ahead: Ahead) => number): number => going.reduce((sum, one) => sum + of(one), 0);
+  const most = (of: (ahead: Ahead) => number): number => Math.max(0, ...going.map(of));
+  if (left.tokens <= all((one) => one.tokens)) return "tokens";
+  // The last of their calls, too, is only let through with room for the dearest answer it could get.
+  if (left.usd <= left.dearest + most((one) => one.dearerUsd) + all((one) => one.usd)) return "cost";
+  // They work at the same time: the slowest of them counts.
+  if (left.minutes <= Math.max(most((one) => one.minutes), Math.min(LAST_MINUTES, maxMinutes / 10))) return "time";
+  return undefined;
+}
+
+/** What the agent of a part is told then. Nothing in it may read as leave to answer for what was not looked at. */
+function lastCall(near: Limit): string {
+  const why = { turns: "few turns are left", cost: "what the whole test may cost is nearly used up", tokens: "what the whole test may take of tokens is nearly used up", time: "the time of the whole test is nearly up" }[near];
+  return `This part of the test has to end now: ${why}. Look at nothing more. In your next reply give every item of yours its answer with update_checklist: for one you have looked at, what you saw; for one you have not, could_not_tell, with a note that you did not get to it. What you expect of an item is no answer. Record with report_finding any problem you have seen and not recorded yet. Then call finish in that same reply.`;
+}
+
 /** Carries out a test in several browsers at the same time, one for each part, and gives back one outcome. */
 export async function runTeam(options: AgentOptions, begun: Begun, lanes: readonly Lane[]): Promise<AgentOutcome> {
-  const { live } = options;
+  const { live, budget } = options;
   const began = Date.now();
   const safeguards = Safeguards.of(options.manifest);
   // What one part learns of a secret, every part is told of: its pictures so far are let go too, and the log withholds it.
@@ -549,7 +610,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
     for (const learned of toldOfSecrets) learned(values);
   });
   const fresh = freshOf(lanes, options.maxFresh);
-  const parts = lanes.map(() => ({ ended: false, freshOpened: 0, numbers: [] as number[], outcome: undefined as AgentOutcome | undefined, error: undefined as unknown, failed: false }));
+  const parts = lanes.map(() => ({ ended: false, freshOpened: 0, numbers: [] as number[], outcome: undefined as AgentOutcome | undefined, error: undefined as unknown, failed: false, began: 0, calls: [] as Called[], near: undefined as Limit | undefined }));
   let findings = 0;
   let steps = 0;
   /** The number a part's step has in the whole test: given as it is first told of, so that the log's own order is that of the numbers. */
@@ -569,6 +630,15 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
     const taken = parts.reduce((sum, one, index) => sum + Math.max(0, one.freshOpened - fresh.own[index]!), 0);
     return Math.max(parts[part]!.freshOpened, fresh.own[part]!) + Math.max(0, fresh.common - taken);
   };
+  /** What the last turns of each part still going will take. One that has not taken two yet is counted as the others are on average. */
+  const ahead = (model: string): Ahead[] => {
+    const going = parts.filter(({ ended }) => !ended);
+    const known = going.flatMap(({ calls, began: since }) =>
+      calls.length < 2 ? [] : [aheadOf(calls, (Date.now() - since) / 60_000 / calls.length, (tokens) => budget.billOf({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: tokens }, model), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model))],
+    );
+    const usual = (of: (one: Ahead) => number): number => known.reduce((sum, one) => sum + of(one), 0) / Math.max(1, known.length);
+    return [...known, ...going.slice(known.length).map(() => ({ tokens: usual((one) => one.tokens), usd: usual((one) => one.usd), dearerUsd: usual((one) => one.dearerUsd), minutes: usual((one) => one.minutes) }))];
+  };
 
   const carry = async (lane: Lane, part: number): Promise<void> => {
     const own = parts[part]!;
@@ -579,6 +649,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         own.outcome = begun.notBegun(safeguards.stop.words, lane.brief);
         return;
       }
+      own.began = Date.now();
       const share: Share = {
         words: laneWords(lanes, part),
         safeguards,
@@ -591,6 +662,12 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         asksAnother: (text) => asksAnother(text, lane, lanes),
         isItem: (id) => begun.brief.checks.some((check) => check.id === id),
         nextFinding: () => (findings += 1),
+        hasToEnd: ({ usage, model }, turnsLeft) => {
+          own.calls.push({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model) });
+          if (own.near !== undefined) return undefined;
+          own.near = turnsLeft <= LAST_TURNS ? "turns" : nearing(budget.left(), ahead(model), budget.limits.maxMinutes);
+          return own.near && lastCall(own.near);
+        },
         mostFresh: () => freshFor(part),
         opensFresh: () => void (own.freshOpened += 1),
         stepped: (step) => void numbered(part, step),
@@ -614,7 +691,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
     lanes.map((lane, part) => {
       const { outcome } = parts[part]!;
       numbered(part, outcome!.steps.length);
-      return { lane, outcome: outcome!, numbers: parts[part]!.numbers };
+      return { lane, outcome: outcome!, numbers: parts[part]!.numbers, near: parts[part]!.near };
     }),
   );
   // A part may have ended before another learned of a secret: all that any of them wrote goes once more through all that is known by now.

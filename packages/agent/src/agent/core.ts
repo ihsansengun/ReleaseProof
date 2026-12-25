@@ -208,6 +208,8 @@ export type Share = {
   isItem: (id: string) => boolean;
   /** The parts count their findings together, so that no two of them, and no two pictures, have the same number. */
   nextFinding: () => number;
+  /** Told of each turn that another is to follow, with the turns that are left. Gives back what the agent is told, once, when this part has to end for the limits to leave room for its last answers. */
+  hasToEnd: (response: Pick<Anthropic.Beta.BetaMessage, "usage" | "model">, turnsLeft: number) => string | undefined;
   /** The most fresh sessions this part may open as things stand, those it has opened included. */
   mostFresh: () => number;
   /** Told when a fresh session is about to be opened. */
@@ -899,6 +901,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   /** The summary given when finish waited for a look over the rest of the site within reach. */
   let heldSummary: string | undefined;
   let warnedFew = false;
+  /** Set when this part of a test was told to end (`Share.hasToEnd`): finish waits for nothing more to be looked at then. */
+  let toEnd = false;
   /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), the agent's stopping without a call, a reply cut off, or a model that could not be asked. */
   let stoppedByRun = false;
   /** The most turns this conversation may take. */
@@ -1352,8 +1356,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const left = checks.filter((check) => check.status === "not checked");
       // A device the instructions name and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
       const unlooked = outcome.devices.filter((one) => one.sessions.length === 0);
-      const justOpened = browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
-      const noneLeft = outcome.sessions > mostFresh();
+      const justOpened = !toEnd && browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
+      const noneLeft = toEnd || outcome.sessions > mostFresh();
       const unseenOn = noneLeft ? [] : unlooked.filter((one) => one !== justOpened);
       const answersLeft = noneLeft ? undefined : cookiesUntriedWords(brief, outcome.devices);
       const partly = noneLeft ? [] : notOnEach(checks, outcome.devices);
@@ -1371,10 +1375,10 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       }
       if (left.length > 0 && !finishRefused) {
         finishRefused = true;
-        return { parts: [said(`Not finished: ${unseenWords === "" ? "" : `${unseenWords} And `}${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you, then call finish again.`)], error: true, held: "unnoted" };
+        return { parts: [said(`Not finished: ${unseenWords === "" ? "" : `${unseenWords} And `}${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. ${toEnd ? "Answer could_not_tell for what you have not looked at" : `Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you`}, then call finish again.`)], error: true, held: "unnoted" };
       }
       // Only once every item has an answer: a finish let through with items left is the end, as it always was.
-      const within = looksOver && reachHeld < 2 && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
+      const within = looksOver && !toEnd && reachHeld < 2 && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
       // The second time, only for a form that was used in one way at most, as far as code can tell, whether or not the
       // agent was told of it before: a form that could be used once can usually be used again. What the agent says of why
       // it was not is not read by code. A page or a form it was told of before, and that nothing says it opened or used,
@@ -1652,7 +1656,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         if (away) extra.push(said(`[${away}]`));
         for (const note of browser.takeNotes()) extra.push(said(`[${note}]`));
         const turnsLeft = mostTurns - outcome.turns;
-        if (heldSummary !== undefined && !finished && !warnedFew && turnsLeft <= FEW_TURNS_LEFT) {
+        if (!share && heldSummary !== undefined && !finished && !warnedFew && turnsLeft <= FEW_TURNS_LEFT) {
           warnedFew = true;
           extra.push(said(`[${turnsLeft} ${turnsLeft === 1 ? "turn is" : "turns are"} left in this test. Call finish soon, with your summary brought up to date: the test ends at its limit whether or not you have.]`));
         }
@@ -1668,6 +1672,12 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
               pictures += 1;
             } else extra.push(said(`[${told} No picture is attached from here on: take a screenshot when you need one.]${number}`));
           } else await endView(false);
+          // Said last, after the window: it is what the next turn is to go by.
+          const lastCall = share?.hasToEnd(response, turnsLeft);
+          if (lastCall !== undefined) {
+            toEnd = true;
+            extra.push(said(`[${lastCall}]`));
+          }
         }
         shown = undefined;
         // A result marked as an error takes text only (the model API refuses a picture in one), so what the run adds to

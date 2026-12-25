@@ -14,7 +14,7 @@ import { MEMBERS } from "../src/agent/browser.ts";
 import { AT_ODDS, EVIDENCE_DIR, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { freshOf, lanesOf, mergeOutcomes, type Lane } from "../src/agent/team.ts";
+import { aheadOf, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
 import { LiveLog } from "../src/live.ts";
@@ -174,6 +174,37 @@ describe("what each part may take", () => {
       assert.equal(parts.length + own.reduce((sum, one) => sum + one, 0) + common <= 9, true, `${browsers} browsers`);
     }
     assert.deepEqual(freshOf(lanes(briefOf(6, 0, { on: [wide, phone] }), 2), 0), { own: [0, 0], common: 0 }, "none, where the run is given none");
+  });
+});
+
+describe("when the parts are told to end", () => {
+  const plenty = { usd: 2, tokens: 3_000_000, minutes: 25, dearest: 0.2 };
+  /** Two parts whose last turns take 90,000 tokens, five cents and three quarters of a minute each, and one cent more as they grow. */
+  const two = [{ tokens: 90_000, usd: 0.05, dearerUsd: 0.01, minutes: 0.75 }, { tokens: 90_000, usd: 0.05, dearerUsd: 0.01, minutes: 0.75 }];
+  const near = (left: Partial<typeof plenty>, going = two) => nearing({ ...plenty, ...left }, going, 25);
+
+  test("while there is room for the last turns of every part still going, and for the dearest answer to the last of them", () => {
+    assert.equal(near({}), undefined);
+    assert.deepEqual([near({ tokens: 180_001 }), near({ tokens: 180_000 })], [undefined, "tokens"]);
+    assert.deepEqual([near({ usd: 0.32 }), near({ usd: 0.3 })], [undefined, "cost"]);
+    // They work at the same time, so the slowest of them counts, and the last answers may take a minute.
+    assert.deepEqual([near({ minutes: 1.1 }), near({ minutes: 1 })], [undefined, "time"]);
+    assert.deepEqual([near({ minutes: 1.6 }, [two[0]!, { ...two[1]!, minutes: 1.5 }]), near({ minutes: 1.5 }, [two[0]!, { ...two[1]!, minutes: 1.5 }])], [undefined, "time"]);
+  });
+
+  test("so later the fewer of them are left, and in a short test not from its start", () => {
+    assert.deepEqual([near({ tokens: 180_000 }, two.slice(1)), near({ tokens: 90_000 }, two.slice(1))], [undefined, "tokens"]);
+    const quick = two.map((one) => ({ ...one, minutes: 0.05 }));
+    assert.deepEqual([nearing({ ...plenty, minutes: 0.9 }, quick, 1), nearing({ ...plenty, minutes: 0.1 }, quick, 1)], [undefined, "time"]);
+  });
+
+  test("the last turns of a part are three as long as its conversation has become by then, and an answer to every item", () => {
+    const of = (...calls: [number, number][]) => aheadOf(calls.map(([tokens, usd]) => ({ tokens, usd })), 0.2, (tokens) => tokens / 1_000_000, (tokens) => tokens / 100_000);
+    // Growing by 2,000 a turn: 26, 28 and 30 thousand. The first call, which costs most, is not counted for what a turn costs.
+    const grown = of([18_000, 0.5], [20_000, 0.01], [22_000, 0.02], [24_000, 0.03]);
+    assert.deepEqual({ ...grown, usd: Math.round(grown.usd * 1_000) / 1_000, minutes: Math.round(grown.minutes * 1_000) / 1_000 }, { tokens: 84_000, usd: 0.08, dearerUsd: 0.006, minutes: 0.6 });
+    // One that became shorter is not taken to go on so.
+    assert.equal(of([20_000, 0.5], [10_000, 0.01]).tokens, 30_000);
   });
 });
 
@@ -441,6 +472,18 @@ describe("putting the parts together", () => {
     assert.deepEqual(plain.environment, { commitEstablished: "x" });
   });
 
+  test("parts that were told to end before they were done are named, with the limit that was near", () => {
+    const told = (one: Partial<Parameters<typeof mergeOutcomes>[1][number]>, other: Partial<Parameters<typeof mergeOutcomes>[1][number]>, status: Check["status"] = "could not tell") =>
+      mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { answers: [check("c1", "holds"), check("c2", status)] }), ...one }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { answers: [check("c1", "holds"), check("c2", status)] }), ...other }]);
+    const both = told({ near: "tokens" }, { near: "tokens" });
+    assert.deepEqual(both.untried, [`The test came near its limit on tokens before all of it was done. These parts were asked to end there, with what they had seen: ${ON_DESKTOP}; ${ON_PHONE}.`]);
+    assert.equal(reported(both).report.results[0]!.reason.includes(both.untried![0]!), true);
+    assert.deepEqual(told({ near: "turns" }, {}).untried, [`The test came near its limit on turns before all of it was done. This part was asked to end there, with what it had seen: ${ON_DESKTOP}.`]);
+    assert.deepEqual(told({ near: "cost" }, { near: "time" }).untried, [`The test came near its limits on cost and time before all of it was done. These parts were asked to end there, with what they had seen: ${ON_DESKTOP}; ${ON_PHONE}.`]);
+    // One that had an answer to all of its items by then lost nothing.
+    assert.equal(told({ near: "tokens" }, {}, "holds").untried, undefined);
+  });
+
   test("closing words are put together, each named by what it covered, and a part without any is said to have none", () => {
     const outcome = mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { summary: "All fine." }) }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { summary: undefined, stopped: "The model declined to continue." }) }]);
     assert.equal(outcome.summary, `On ${DESKTOP_WORDS}: All fine.\n\nOn ${PHONE_WORDS}: no closing words, for that part did not finish.`);
@@ -627,7 +670,7 @@ const ON_DESKTOP = "on desktop, 1280×800";
 const ON_PHONE = "on phone, 412×839";
 
 /** A stand-in for the model API on this machine: it gives the brief for nothing, and what `reply` says for each turn of a conversation. */
-async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ content: Block[]; outputTokens: number }>) {
+async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ content: Block[]; outputTokens: number; cached?: number; written?: number }>) {
   const server = createServer((request, response) => {
     let raw = "";
     request.on("data", (piece) => (raw += piece));
@@ -635,8 +678,8 @@ async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ conte
       const body = JSON.parse(raw) as Turn & { stream?: boolean };
       const message = { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", stop_sequence: null };
       if (!body.stream) {
-        const { content, outputTokens } = await reply(body);
-        return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...message, content, stop_reason: "tool_use", usage: { input_tokens: 0, output_tokens: outputTokens } }));
+        const { content, outputTokens, cached = 0, written = 0 } = await reply(body);
+        return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...message, content, stop_reason: "tool_use", usage: { input_tokens: 0, output_tokens: outputTokens, cache_read_input_tokens: cached, cache_creation_input_tokens: written } }));
       }
       const events: [string, unknown][] = [
         ["message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 } } }],
@@ -924,6 +967,92 @@ describe("a test in several browsers at the same time", () => {
     } finally {
       await api.close();
     }
+  });
+
+  /** What an agent is told, once, when the test has room for a few more turns of each part alone. */
+  const LAST_CALL = /This part of the test has to end now:/;
+  /** How often a part was told so, and with how many turns after it. */
+  const toldIn = (turns: readonly Turn[]): { times: number; after: number } => {
+    const times = turns.length === 0 ? 0 : wordsIn({ role: "user", content: turns.at(-1)!.messages.flatMap((one) => (Array.isArray(one.content) ? one.content : [])) as never }).split(LAST_CALL).length - 1;
+    const first = turns.findIndex((turn) => LAST_CALL.test(lastWords(turn)));
+    return { times, after: first === -1 ? 0 : turns.length - first };
+  };
+
+  for (const { limit, limits, words } of [
+    { limit: "tokens", limits: { maxTokens: 700_000 }, words: /what the whole test may take of tokens is nearly used up/ },
+    { limit: "cost", limits: { maxUsd: 0.75 }, words: /what the whole test may cost is nearly used up/ },
+  ])
+    test(`near the limit on ${limit} every part is told once to end, and there is room for the last answer of each`, async () => {
+      const brief = draftOf({ checks: checksOf(12) });
+      const turns = new Map<string, Turn[]>();
+      const api = await standIn(brief, async (body) => {
+        const part = partIn(body);
+        const own = [...(turns.get(part) ?? []), body];
+        turns.set(part, own);
+        const items = [...part.matchAll(/c\d+/g)].map(([id]) => id);
+        // A conversation as it grows: what was there is read from the cache, and what is new is written to it.
+        const usage = own.length === 1 ? { written: 15_000 } : { cached: 12_000 + (own.length - 1) * 3_000, written: 3_000 };
+        const told = own.findIndex((turn) => LAST_CALL.test(lastWords(turn)));
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        // It looks on until it is told, and then answers in one reply and ends in the next: the first item alone has it seen.
+        if (told === -1) return { content: [use("find", { query: "Menu" })], outputTokens: 300, ...usage };
+        if (told === own.length - 1) return { content: [use("update_checklist", { items: items.map((id, index) => ({ id, status: index === 0 ? "holds" : "could_not_tell", note: index === 0 ? "Seen." : "Not got to." })) })], outputTokens: 1_500, ...usage };
+        return { content: [finish("What I saw.")], outputTokens: 300, ...usage };
+      });
+      try {
+        const budget = new Budget({ ...DEFAULT_LIMITS, ...limits }, DEFAULT_PRICES);
+        const driver = new ApiDriver({ routing: DEFAULT_ROUTING, budget, agent: { model: "claude-sonnet-5-5", effort: "medium" }, client: { baseURL: api.url, apiKey: "test-key" } });
+        const { outcome, report } = await ran({}, {}, { browsers: 4, budget, driver });
+        assert.equal(outcome.stopped, undefined);
+        assert.equal(turns.size, 4);
+        for (const [part, own] of turns) {
+          assert.deepEqual(toldIn(own), { times: 1, after: 2 }, part);
+          assert.match(lastWords(own.at(-2)!), words);
+        }
+        assert.deepEqual(outcome.checks.map((one) => one.status), Array.from({ length: 12 }, (_, index) => (index % 3 === 0 ? "holds" : "could not tell")));
+        assert.match(report.results[0]!.reason, new RegExp(`The test came near its limit on ${limit} before all of it was done\\.`));
+        const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = budget.summary().total;
+        assert.equal(inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens < budget.limits.maxTokens && budget.costUsd() < budget.limits.maxUsd, true);
+        // Not told long before it was needed either: most of it was used.
+        const used = limit === "tokens" ? (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens) / budget.limits.maxTokens : budget.costUsd() / budget.limits.maxUsd;
+        assert.equal(used > 0.5, true, `${Math.round(used * 100)}% of the limit was used`);
+      } finally {
+        await api.close();
+      }
+    });
+
+  test("near its limit of turns a part is told to end, and so is every part as the time runs out; with one browser nobody is", async () => {
+    const looks = (count: number): Line[] => Array.from({ length: count }, () => async () => { await new Promise((resolve) => setTimeout(resolve, 200)); return [use("find", { query: "Menu" })]; });
+    const few = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(9), "for c4, c5, c6": [() => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, maxTurns: 7 });
+    assert.deepEqual(toldIn(few.driver.of("for c1, c2, c3")), { times: 1, after: 3 });
+    assert.match(lastWords(few.driver.of("for c1, c2, c3")[4]!), /\[This part of the test has to end now: few turns are left\. Look at nothing more\. In your next reply give every item of yours its answer[^]*for one you have not, could_not_tell[^]*What you expect of an item is no answer\.[^]*call finish in that same reply\.\]/);
+    assert.deepEqual(toldIn(few.driver.of("for c4, c5, c6")), { times: 0, after: 0 });
+
+    const late = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(200), "for c4, c5, c6": looks(200) }, { browsers: 2, maxTurns: 200, budget: new Budget({ ...DEFAULT_LIMITS, maxMinutes: 0.2 }, DEFAULT_PRICES) });
+    for (const part of ["for c1, c2, c3", "for c4, c5, c6"]) {
+      const { times, after } = toldIn(late.driver.of(part));
+      assert.equal(times === 1 && after >= 2, true, `${part}: told ${times} times, ${after} turns before the end`);
+    }
+
+    const alone = await ran({ checks: checksOf(1) }, { "": looks(9) }, { browsers: 8, maxTurns: 5, budget: new Budget({ ...DEFAULT_LIMITS, maxTokens: 1_000_000 }, DEFAULT_PRICES) });
+    assert.deepEqual([toldIn(alone.driver.of("")).times, alone.driver.of("").length], [0, 5]);
+  });
+
+  test("a part that was told to end is not sent to look at more, and is asked once for the items it left out", async () => {
+    // It was given two devices and two answers, has opened one browser, and the site has pages it has not seen: each of these would hold finish.
+    const { outcome, driver } = await ran(
+      { checks: [...checksOf(1), { text: "Any problem.", kind: "report" }], devices: [wide, tablet, phone, small], cookies: [{ answer: "accept", words: "accept" }, { answer: "reject", words: "refuse" }] },
+      {
+        "on desktop, 1280×800 and desktop, 800×1000": [...Array.from({ length: 3 }, (): Line => () => [use("find", { query: "Menu" })]), () => [answered("c1"), finish("Early.")], () => [answered("c2", "could_not_tell"), finish("Now.")]],
+        "on phone, 412×839 and phone, 360×700": [...Array.from({ length: 3 }, (): Line => () => [use("find", { query: "Menu" })]), () => [answered("c1"), answered("c2"), finish("At once.")]],
+      },
+      { browsers: 2, maxTurns: 6 },
+    );
+    assert.equal(outcome.stopped, undefined);
+    const [wideTurns, phoneTurns] = ["on desktop, 1280×800 and desktop, 800×1000", "on phone, 412×839 and phone, 360×700"].map((part) => driver.of(part));
+    assert.deepEqual([wideTurns!.length, phoneTurns!.length], [5, 4]);
+    assert.match(lastWords(wideTurns![4]!), /Not finished: an item has no answer yet: c2 \(Any problem\.\)\. Answer could_not_tell for what you have not looked at, then call finish again\./);
+    assert.doesNotMatch(lastWords(wideTurns![4]!), /fresh_session|ways to answer|Pages the site/);
   });
 
   test("each part has as many turns as a test with one browser, whatever the others take", async () => {
