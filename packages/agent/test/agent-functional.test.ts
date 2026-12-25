@@ -351,3 +351,87 @@ test("the accounts are the run's: one signed up in one browser signs in in the n
     await shop.close();
   }
 });
+
+// ---- nothing is sent twice by the run itself ----------------------------------------------------------------------
+
+/** A page whose every control sends something, and whose answer to a form is a page of its own. */
+const SENDS = `<h1>Shop</h1><form method="post" action="/order"><label>Name <input name="name"></label><button>Order now</button></form>
+  <button id="add" onclick="fetch('/add', { method: 'POST', body: 'one' })">Add one</button>
+  <label>Size <select id="size" onchange="fetch('/size', { method: 'POST', body: this.value })"><option value="s">Small</option><option value="l">Large\u200b</option></select></label>
+  <label>Note <textarea id="note"></textarea></label>`;
+
+test("one step presses what sends something once: no double press, no key held down on it, and no form with two line breaks", async () => {
+  const shop = await site((hit, response) => (hit.path === "/order" ? page(response, "<h1>Thank you</h1>") : page(response, SENDS)));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  const button = async (name: string) => ({ type: "ref", ref: await at.refOf(`${name} button`, new RegExp(`button "${name}"`)) });
+  try {
+    for (const name of ["Order now", "Add one"]) for (const member of ["double_click", "triple_click"]) {
+      const pressed = await at.browser.run(member, { target: await button(name) });
+      assert.match(wordsOf(pressed), /^Not done: that would press a control more than once, and what it sends would be sent more than once\. Nothing was clicked\. Use left_click\.$/m, `${member} ${name}`);
+    }
+    await at.session.page.evaluate(() => document.getElementById("add")!.focus());
+    for (const input of [{ text: "Enter", repeat: 3 }, { text: "Enter Enter" }, { text: "Space Enter" }, { text: "Tab Space Tab Space" }])
+      assert.match(wordsOf(await at.browser.run("key", input)), /^Not done: one call presses Enter or Space once at most in this test, so that nothing is sent twice\. No key was pressed\. See what came of one press before you make another\.$/m, JSON.stringify(input));
+    await at.click("Name", "textbox");
+    assert.match(wordsOf(await at.browser.run("type", { text: "Sam\n\n" })), /^Not done: a line break in a field of one line sends its form, so at most one is typed, at the end\. Nothing was typed\./m);
+    assert.deepEqual(shop.writes(), [], "nothing was sent by any of these");
+    // Ordinary uses go on: a word marked with two clicks, lines in a field that has lines, a key that sends nothing, held.
+    assert.equal((await at.browser.run("type", { text: "Sam" })).error, false);
+    assert.equal((await at.browser.run("double_click", { target: { type: "ref", ref: await at.refOf("Name", /textbox "Name"/) } })).error, false);
+    await at.click("Note", "textbox");
+    assert.equal((await at.browser.run("type", { text: "one\ntwo\nthree" })).error, false);
+    assert.equal(await at.session.page.evaluate(() => (document.getElementById("note") as HTMLTextAreaElement).value), "one\ntwo\nthree");
+    assert.equal((await at.browser.run("key", { text: "ArrowDown", repeat: 5 })).error, false);
+    // A choice is made once, also one named without a character that is not seen.
+    assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf("Size", /combobox "Size"/) }, value: "Large" })).error, false);
+    assert.equal((await at.click("Add one")).error, false);
+    assert.equal((await at.click("Order now")).error, false);
+    assert.deepEqual(shop.writes().map((hit) => `${hit.path} ${hit.body}`), ["/size l", "/add one", "/order name=Sam"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("a page that answered a form is not opened again in a way that sends the form again", async () => {
+  const shop = await site((hit, response) => page(response, hit.path === "/order" ? `<h1>Thank you</h1><a href="/other">Other page</a>` : hit.path === "/other" ? "<h1>Other</h1>" : SENDS));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  const staying = await browserOn(shop.baseUrl, { limits: { ...functional(), stay: true } });
+  try {
+    await at.click("Order now");
+    const again = await at.browser.run("navigate", { url: "reload" });
+    assert.equal(again.error, true);
+    assert.match(wordsOf(again), /That would send the form that this page answered once more, so the run stopped it and nothing was sent\./);
+    await at.browser.run("navigate", { url: "/other" });
+    const back = await at.browser.run("navigate", { url: "back" });
+    assert.match(wordsOf(back), /once more, so the run stopped it|Page: "\/order"/);
+    assert.equal(shop.writes().length, 1, "the form was sent once, whatever was opened after it");
+    // Where the instructions are to stay on the page, a form that another page answers is not sent at all.
+    assert.match(wordsOf(await staying.click("Order now")), /The page tried to go to "\/order"/);
+    assert.match(wordsOf(await staying.browser.run("get_page_text", {})), /Shop/);
+    assert.equal(shop.writes().length, 1);
+  } finally {
+    await at.close();
+    await staying.close();
+    await shop.close();
+  }
+});
+
+test("a form that the website sends on to another of its addresses arrives there once, and one in a frame is sent as ever", async () => {
+  const shop = await site((hit, response) => {
+    if (hit.path === "/order") return void response.writeHead(308, { location: "/order/" }).end();
+    if (hit.path === "/order/" || hit.path === "/inner") return page(response, `<h1>Thank you</h1><form method="post" action="/inner"><button>Send inside</button></form>`);
+    return page(response, `${SENDS}<iframe title="inner" src="/inner" width="400" height="200"></iframe>`);
+  });
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  try {
+    assert.equal((await at.click("Send inside")).error, false);
+    const ordered = await at.click("Order now");
+    assert.equal(ordered.error, false, wordsOf(ordered));
+    assert.match(wordsOf(await at.browser.run("get_page_text", {})), /Thank you/);
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/inner", "/order", "/order/"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});

@@ -155,6 +155,8 @@ const DECLINED = {
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
   window: "The page opened another window. Nothing was loaded in it, and it was closed: this test stays in one window.",
   drop: "Something was not dragged to where it was to go: that place says that it deletes, cancels, pays or sends something to someone, and this run does none of that.",
+  again: "A form was not sent once more: opening the page that answered it again would have sent it a second time.",
+  twice: "A control was not pressed: one step presses what may send something once at most.",
   password: "Something was not entered into a field: a password goes only into a password field, and only a made-up one is ever entered.",
   paste: "A paste from the clipboard was not carried out: what it would have put into the page could not be checked first.",
 } as const;
@@ -1987,6 +1989,12 @@ export class AgentBrowser {
           return route.abort("aborted").catch(() => undefined);
         }
       }
+      // In a functional test: a page that answered a form, opened again (a reload, a way back), would send that form again.
+      // Nothing sent it but the opening, as the browser itself says, and a visitor would be asked first.
+      if (this.limits.functional && !sentWithGet && !formSent && request.redirectedFrom() === null) {
+        this.stopped("That would send the form that this page answered once more, so the run stopped it and nothing was sent. Go on from the page that is there, or open the page you mean with navigate and its address.", DECLINED.again);
+        return route.abort("aborted").catch(() => undefined);
+      }
       let to: URL | undefined;
       try {
         to = new URL(request.url());
@@ -2242,6 +2250,9 @@ export class AgentBrowser {
         if (times > MOST_REPEAT || presses.length * times > MOST_PRESSES) {
           throw new Failed(`Not done: one call presses at most ${MOST_PRESSES} keys, and repeats at most ${MOST_REPEAT} times (this one asked for ${presses.length * times} presses). No key was pressed. Ask again with fewer; to move far down a page, scroll.`, "form");
         }
+        if (this.limits.functional && presses.filter(({ base }) => base === "Enter" || base === "Space").length * times > 1) {
+          throw new Failed("Not done: one call presses Enter or Space once at most in this test, so that nothing is sent twice. No key was pressed. See what came of one press before you make another.", "refused", DECLINED.twice);
+        }
         for (let round = 0; round < times; round++) {
           for (const press of presses) await this.press(press);
         }
@@ -2258,12 +2269,14 @@ export class AgentBrowser {
         if (kind !== "text") this.setAs = kind === "select" ? "select" : "click";
         if (kind === "select") {
           const option = String(value);
+          const one = this.limits.functional ? await this.choice(element, option) : undefined;
           await this.mayLeave(element);
           await this.maySend(element, false);
-          await guard?.before("select", { element, option });
+          await guard?.before("select", { element, option: one && one.label !== option ? `${option} ${one.label}` : option });
           this.hold(element);
           this.session.acting = "select";
-          await field
+          if (one) await field.selectOption({ index: one.index }, { timeout: 3_000 });
+          else await field
             .selectOption({ label: option }, { timeout: 3_000 })
             .catch(() => field.selectOption(option, { timeout: 3_000 }))
             .catch(async (error: unknown) => {
@@ -2382,6 +2395,9 @@ export class AgentBrowser {
     const element = focus.element;
     const { text: typed, password } = await this.entered(element, asked);
     const pieces = typed.split(/\r\n|\r|\n/);
+    if (this.limits.functional && pieces.length > 1 && (pieces.length > 2 || pieces[1] !== "") && (await element.evaluate((node) => node instanceof HTMLInputElement).catch(() => true))) {
+      throw new Failed("Not done: a line break in a field of one line sends its form, so at most one is typed, at the end. Nothing was typed.", "form");
+    }
     if (password && pieces.slice(1).some((piece) => piece !== "")) throw new Failed("Not done: a password is typed by itself, with at most a line break after it. Nothing was typed.", "form");
     // The safeguards read what the field would hold once this is typed, not this piece of it alone: an address or
     // a number is refused whole, however many pieces it was typed in.
@@ -2413,6 +2429,22 @@ export class AgentBrowser {
       if (stopped) throw new Failed(`Not all of it was typed: something else came to have the focus meanwhile. ${await this.instead(stopped)} See what the field holds, then go on from there.`, "browser");
     }
     return this.acted("fill", done, await this.describe(element));
+  }
+
+  /**
+   * The choice of a list that is meant, in a functional test: found before any is made, so that what the page sends on a
+   * choice is sent once. By its words, by its value, or by its words as the agent was told them (`plain`).
+   */
+  private async choice(element: ElementHandle<Element>, given: string): Promise<{ index: number; label: string }> {
+    const { text: option, password, unknown } = filled(given, this.limits.functional!.accounts);
+    if (unknown || password) throw new Failed(password ? NOT_A_PASSWORD_FIELD : noSuchValue(this.limits.functional!.accounts), "form");
+    const all = await element.evaluate((node) => Array.from((node as HTMLSelectElement).options, ({ label, value }) => ({ label, value })));
+    const asTold = (words: string) => plain(words).replace(/\s+/g, " ").trim();
+    for (const fits of [({ label }: { label: string }) => label === option, ({ value }: { value: string }) => value === option, ({ label }: { label: string }) => asTold(label) === asTold(option)]) {
+      const index = all.findIndex(fits);
+      if (index >= 0) return { index, label: all[index]!.label };
+    }
+    throw new Failed("Not done: this list has no such choice. Nothing was chosen. Read the page for the choices it has.", "not-found");
   }
 
   /**
@@ -2496,6 +2528,24 @@ export class AgentBrowser {
     await this.calm();
     await this.session.guard?.afterPage();
     return `That left the page under test for ${this.told(left)} (in quotes: the page's words), which the instructions for this test do not allow. The browser was returned to the page under test; what the other page showed is not part of this test. Do not follow links away from this page.`;
+  }
+
+  /**
+   * Refuses, before anything is done, a double or a triple click on what may send something, in a functional test: each
+   * press of it would send it once more. On words, and in a field, it marks what it is made on, and goes ahead.
+   */
+  private async onceOnly(element: ElementHandle<Element>): Promise<void> {
+    if (!this.limits.functional) return;
+    const pressed = await element
+      .evaluate((node) => {
+        for (let at: Element | null = node; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
+          if (at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && !["button", "submit", "image", "reset", "checkbox", "radio", "file", "color"].includes(at.type))) return false;
+          if (at.matches("button, input, select, summary, label, a[href], area[href], [onclick], [ondblclick], [role=button], [role=link], [role=menuitem], [role=option], [role=tab], [role=checkbox], [role=switch], [role=radio]")) return true;
+        }
+        return getComputedStyle(node).cursor === "pointer";
+      })
+      .catch(() => true);
+    if (pressed) throw new Failed("Not done: that would press a control more than once, and what it sends would be sent more than once. Nothing was clicked. Use left_click.", "refused", DECLINED.twice);
   }
 
   /** Refuses, before anything is done, a step on a link that leads off the site, or off the start page when the instructions say to stay on it. */
@@ -2683,9 +2733,11 @@ export class AgentBrowser {
     if (move === "back" || move === "forward" || move === "reload") {
       await guard?.before("navigate", { path: this.pathOf(this.page.url()) });
       this.session.acting = "navigate";
-      if (move === "back") await this.page.goBack({ waitUntil: "domcontentloaded", timeout: 20_000 });
-      else if (move === "forward") await this.page.goForward({ waitUntil: "domcontentloaded", timeout: 20_000 });
-      else await this.page.reload({ waitUntil: "domcontentloaded", timeout: 20_000 });
+      const wait = { waitUntil: "domcontentloaded", timeout: 20_000 } as const;
+      await (move === "back" ? this.page.goBack(wait) : move === "forward" ? this.page.goForward(wait) : this.page.reload(wait)).catch((error: unknown) => {
+        // What the gate stopped because it would have sent a form again is told as that.
+        if (!this.limits.functional || this.stops.length === 0) throw error;
+      });
       return this.arrived(move === "reload" ? "Reloaded the page." : `Went ${move}.`);
     }
     let to: URL;
@@ -3005,6 +3057,7 @@ export class AgentBrowser {
     }
     const what = await this.describe(element);
     for (const one of struck ? [element, struck] : [element]) {
+      if (count > 1) await this.onceOnly(one);
       await this.mayLeave(one);
       await this.maySend(one, false);
     }
