@@ -15,6 +15,7 @@ import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken }
 import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
+import { ruledOutWords } from "./ruled-out.ts";
 
 /** The agent core's part of `run.json`. */
 export type AgentSection = {
@@ -26,8 +27,10 @@ export type AgentSection = {
    * notice, as a model read them; absent where they say nothing of it. `placesDropped`: the checks, and those answers,
    * that were read as asked for in some places alone where that did not fit the test, and so were taken as asked for
    * everywhere; absent where there are none. Where each check was read as asked for alone is with the check.
+   * `ruledOut`, `ruledOutDropped`: in a test that may change the website, what of the instructions code held, and what it
+   * did not (`Brief`); absent where there is nothing.
    */
-  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[]; cleanEach?: true; placesDropped?: Brief["placesDropped"] };
+  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[]; cleanEach?: true; placesDropped?: Brief["placesDropped"]; ruledOut?: Brief["ruledOut"]; ruledOutDropped?: string[] };
   /** What the test was to look at the website on, each with the browser sessions it was looked at in (`AgentOutcome.devices`). A finding and a check name them by id. */
   devices: AgentOutcome["devices"];
   checks: Check[];
@@ -265,7 +268,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     ...(context.safeguards ? { safeguards: context.safeguards } : {}),
     agent: {
       instructions: outcome.instructions,
-      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}), ...(outcome.brief.cleanEach ? { cleanEach: true as const } : {}), ...(outcome.brief.placesDropped ? { placesDropped: outcome.brief.placesDropped } : {}) },
+      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}), ...(outcome.brief.cleanEach ? { cleanEach: true as const } : {}), ...(outcome.brief.placesDropped ? { placesDropped: outcome.brief.placesDropped } : {}), ...(outcome.brief.ruledOut ? { ruledOut: outcome.brief.ruledOut } : {}), ...(outcome.brief.ruledOutDropped ? { ruledOutDropped: outcome.brief.ruledOutDropped } : {}) },
       devices: outcome.devices,
       checks: outcome.checks,
       findings: outcome.findings,
@@ -424,6 +427,9 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push("");
   const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? "submit no form" : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
   if (limits.length > 0) lines.push(`Limits read from the instructions: ${limits.join("; ")}.`, "");
+  // What stopped something the writer may have wanted, or let through what they did not, is said with the words it rests on.
+  if (agent.brief.ruledOut) lines.push(`Held by code, as the instructions were read: ${agent.brief.ruledOut.map(({ what, words }) => `${ruledOutWords(what)}${words === undefined ? "" : ` ("${line(words, 300)}")`}`).join("; ")}.`, "");
+  if (agent.brief.ruledOutDropped) lines.push(`Also read as ruled out, but the words named for it do not stand in the instructions, so code did not hold it: ${agent.brief.ruledOutDropped.map(ruledOutWords).join("; ")}.`, "");
   // The ban was read and kept whether or not forms are ruled out: said as held back only where one was.
   if (agent.brief.noLookups) {
     const held = agent.lookupsHeld ?? 0;

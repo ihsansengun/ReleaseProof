@@ -1,15 +1,35 @@
 // What the instructions rule out that a functional test could otherwise do: filling a basket, signing up, ordering,
 // writing to someone, subscribing. In a read-only test the scope refuses every write, so such an instruction needs no
-// rule of its own. A functional test may send, so here code reads the instruction and holds it.
+// rule of its own. A functional test may send, so there code holds it.
 //
-// As with the other limits code reads (`brief.ts`), it can only tighten a test, a plain instruction arms it, and where the
-// same instructions ask for the thing somewhere, code arms nothing: what the agent is told then decides. Looking at a
-// thing is not asking for it to be done ("confirm the order summary shows the mug").
+// It is read twice, and either reading holds it. A model reads the instructions as a whole, in any wording, before the
+// test begins (`BANS`). Code reads the plain forms alone, where it is sure. As with the other limits code reads
+// (`brief.ts`), it can only tighten a test, a plain instruction arms it, and where the same instructions ask for the thing
+// somewhere, code arms nothing. Looking at a thing is not asking for it to be done ("confirm the order summary shows the
+// mug"). A case ("if the page asks for real money, do not pay"), what the website lets nobody do and what a page says are
+// the model's to read.
 import { mutationsIn } from "../execute/safeguards.ts";
-import { clausesOf, END, NARROWS, RULES_OUT, STARTS, TESTER } from "./brief.ts";
+import { clausesOf, END, NARROWS, RULES_OUT, STARTS, TESTER, unmarked, type BansAsked } from "./brief.ts";
 
 export const RULED_OUT = ["basket", "account", "sign-in", "checkout", "purchase", "message", "newsletter"] as const;
 export type RuledOut = (typeof RULED_OUT)[number];
+
+/** What the reader of the instructions is asked for in a functional test, beside what it always reads. */
+export const BANS: BansAsked = {
+  forms: "forms",
+  names: [...RULED_OUT, "forms"],
+  rule: `- ruledOut: what the writer says the tester must not do on the website, out of this list alone:
+  - "basket": put anything in the basket or cart.
+  - "checkout": go to the checkout.
+  - "purchase": place the order, book, or pay. Whoever may go through the checkout up to its last step is under this one and not under "checkout".
+  - "account": make an account.
+  - "sign-in": sign in.
+  - "message": write to somebody: a message, an enquiry, a review, a comment.
+  - "newsletter": subscribe to a newsletter.
+  - "forms": send any form at all.
+  One entry for each that is ruled out for the whole test, in whatever words and wherever they stand: "ordering is not allowed", "leave before paying", "the last button must not be pressed" after the steps of a checkout (purchase), "the cart must stay empty" (basket), "stay a guest" (account, sign-in), "just look, touch nothing" (every one of them). what: its name in this list. words: the words of the instructions that say so, copied exactly as they stand there, in one piece. Code holds the test to each entry, so an entry too many stops something the writer asked for, and one that is missing lets something be sent that cannot be taken back.
+  Leave it out where the writer asks for the same thing to be done, even once ("buy one mug, do not buy anything else"). Leave it out where only a case, a time, a way or a part of it is ruled out: "if the page asks for real money, do not pay", "do not order twice", "do not add the red shirt, add the blue one", "do not pay with a real card". Write those in otherLimits. Leave it out where the writer says what the website does, shows or lets nobody do: "check that visitors can't check out without signing in", "the banner says: do not order by phone". Empty when nothing of the list is ruled out.`,
+};
 type Patterns = Readonly<Record<RuledOut, readonly string[]>>;
 const compiled = (patterns: Patterns): Record<RuledOut, RegExp[]> => Object.fromEntries(RULED_OUT.map((one) => [one, patterns[one].map((pattern) => new RegExp(`^${pattern}`))])) as Record<RuledOut, RegExp[]>;
 
@@ -19,6 +39,8 @@ const SOME = String.raw`(?:[a-z0-9'-]+ ){0,5}`;
 const NO_LIST = String.raw`(?! (?:for|to) (?:[a-z'-]+ ){0,3}(?:newsletters?|mailing|updates|offers|e-?mails?)\b)`;
 /** What is ruled out is some of them only: "a real purchase", "a second account", "sold out books". */
 const NOT_REAL = String.raw`(?! (?:[a-z'-]+ )?(?:real|live|actual|second|other|more|another|further|additional|extra|sold[- ]out|out[- ]of[- ]stock)\b)`;
+/** What is ruled out is one of them, by its own name: "the red shirt". */
+const NOT_ONE = String.raw`(?! (?:the|this|that|these|those) (?!(?:items?|products?|goods|articles?|things?)\b))`;
 /** What follows leaves the rest of them allowed: "anything else", "a purchase above 100", "log in as an administrator", "to real people". */
 const PARTLY = String.raw`${NARROWS}(?! (?:(?:[a-z'-]+ ){0,4}(?:else|more than)|other|over|above|below|under|outside|than|worth|costing|as (?!(?:this|it|we|they|there|that)\b)[a-z]+|for more|for real|(?:to|for|of|from|by|using) (?:(?:any|the|your|our|my) )?(?:real|live|actual|other|others|existing|personal|private|admin\w*|staff|back ?office|customers?|strangers?|people|\/[a-z]*)|on (?:the|your|our|this) (?!(?:(?:live|real|production|test|staging) )?(?:site|website|web|shop|store|page|app|system|platform)\b)[a-z]+)(?=$|\W))`;
 /** A form by what it is for: "use the contact form", "fill in the registration form". */
@@ -29,7 +51,7 @@ const TO_WRITE = "messages?|enquir(?:y|ies)|inquir(?:y|ies)|e-?mails?";
 
 /** What each is called where it is ruled out, as a verb or as its "-ing" form, at the beginning of what follows "do not". */
 const BANNED = compiled({
-  basket: [String.raw`(?:add|put|plac|drop)(?:e|t?ing|ping)?${NOT_REAL} ${SOME}(?:to|in|into|inside) ${SOME}(?:basket|cart|bag|trolley)\b${PARTLY}`, String.raw`(?:fill|us|chang|touch|alter)(?:e|ing)? (?:the |a |any |your )?(?:shopping )?(?:basket|cart|trolley)\b${PARTLY}`],
+  basket: [String.raw`(?:add|put|plac|drop)(?:e|t?ing|ping)?${NOT_REAL}${NOT_ONE} ${SOME}(?:to|in|into|inside) ${SOME}(?:basket|cart|bag|trolley)\b(?! (?:from|via|through|by|using)\b)${PARTLY}`, String.raw`(?:fill|us|chang|touch|alter)(?:e|ing)? (?:the |a |any |your )?(?:shopping )?(?:basket|cart|trolley)\b${PARTLY}`],
   account: [String.raw`(?:creat|mak|open|regist|set)(?:e|ing|er|ering|ting)?(?: up)?${NOT_REAL} ${SOME}accounts?\b${PARTLY}`, String.raw`(?:register|registering|sign(?:ing)?[- ]?up)\b${NO_LIST}${PARTLY}`, form("registration|sign-?up|account")],
   "sign-in": [String.raw`(?:(?:sign|log)(?:ging|ing)?[- ]?(?:in|on)|login)\b${PARTLY}`, form("log-?in|sign-?in")],
   checkout: [String.raw`check(?:ing)?[- ]?out(?:${END}| at all\b)`, String.raw`(?:go|proceed|continu|mov|navigat|start|open|begin|enter|visit|us)(?:e|ing|ning)?(?: on)?(?: to| into| through| with)? (?:the |any |your )?check-?out\b${PARTLY}`, String.raw`${GO} (?:past|beyond|further than) (?:the |your )?(?:basket|cart)\b${PARTLY}`],
@@ -132,8 +154,11 @@ const LEADS = new RegExp(String.raw`^(?:(?:then|now|next|first|also|again|afterw
 
 /** What a person writes in more than one way, as `clausesOf` takes it: the name of a control to press without its quotation marks, "everything but" as "except", and the commas of a list of what is ruled out as "or". */
 const plain = (text: string): string =>
-  text
+  unmarked(text)
     .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/`([^`\n]{1,60})`/g, '"$1"')
+    // "Do not (ever)", "do not, under any circumstances,": what stands between only says it more strongly.
+    .replace(/\b(do not|don't|never|must not|should not)\s*[,(]?\s*(?:ever|please|at any (?:point|time)|in any case|under any circumstances)\b\s*[,)]?\s*/gi, "$1 ")
     .replace(/(\b(?:press|click|tap|hit|use|select|choose)(?:ing)?(?: on)?(?: the| any)? )["'\u201c\u201e\u00ab]([^"'\u201c\u201d\u00bb\n]{1,60})["'\u201d\u00bb]/gi, (_, before: string, name: string) => `${before}${name.replace(/[^\p{L}\p{N} -]+/gu, " ")}`)
     .replace(/\b(everything|anything|all of it|every step|each step|the rest) but\b(?! (?:do|don't)\b)/gi, "$1 except")
     .replace(/\b(?:do not|don't|dont|never|avoid|must not|should not|neither)\b[^.!?;:\n]*?(?:,? (?:or|nor)) /gi, (list) => (/\b(?:but|then|just|instead|only|however)\b/i.test(list) ? list : list.replace(/,(?: (?:or|nor))? /gi, " or ")));
@@ -149,17 +174,24 @@ function ofNothing(part: string, opens: boolean): string | undefined {
 }
 
 /**
- * What some instructions rule out, read by code. `more`: limits a model read out of the same instructions, each in its own
- * words: they may add to it, and what a model reads as asked for takes nothing from it.
+ * What some instructions rule out: what a model read as that (`read`, by the names of `BANS`), and what code reads in them.
+ * What code reads as asked for takes nothing from the model's reading, which has weighed it.
  */
-export function ruledOutIn(instructions: string, more: readonly string[] = []): RuledOut[] {
+export function ruledOutIn(instructions: string, read: readonly string[] = []): RuledOut[] {
   const said = readOf(instructions);
-  const out = new Set([...said.out, ...more.flatMap((limit) => [...readOf(limit).out])]);
+  const out = new Set<string>([...said.out, ...read]);
   // Who is not to sign in is to make no account either, unless the instructions speak of signing up.
   if (out.has("sign-in") && !said.speaksOfSigningUp) out.add("account");
   if (out.has("checkout")) out.add("purchase");
-  return RULED_OUT.filter((one) => out.has(one) && !said.asked.has(one));
+  return RULED_OUT.filter((one) => read.includes(one) || (out.has(one) && !said.asked.has(one)));
 }
+
+/** A clause that says in which case the rest of its sentence holds. To have come to a page is no case of its own: "when you reach the payment page". */
+const CASE = /^(?:only )?(?:if|unless|in case|whenever|wherever|where|provided|assuming|as long as|should|when(?! (?:you|the test|the agent) (?:reach(?:es)?|gets? to|arrives? at|comes? to|(?:are|is) (?:at|on))\b))\b/;
+/** After it stand the words of the website, and nothing the tester is told. */
+const QUOTES = /\b(?:says?|reads?|saying|reading|states?|stating|shows?|displays?|text|words|message|notice|banner|label|heading|title|warning)$/;
+/** What a sentence says that the website lets nobody do, or what it is to be checked for: "visitors can't check out without signing in". */
+const OF_THE_SITE = /\b(?:that|whether|if|cannot|can't|could not|couldn't|not possible|impossible|unable|nobody|no one)\b/;
 
 /** Who tells it: "we do not want you to place an order". */
 const NOT_WANTED = /^(?:neither|not(?: to)?|(?:we|i) (?:do not|don't|never) want (?:(?:you|it|this|the (?:test|agent|tester)) )?to) /;
@@ -188,8 +220,16 @@ function readOf(text: string): { out: Set<RuledOut>; asked: Set<RuledOut>; speak
   /** Whether the sentence began by ruling something out: what stands in it after a comma is then no request. */
   let ruling = false;
   let before = "";
-  for (const { words, opens } of clausesOf(plain(text))) {
-    if (opens) ruling = false;
+  const clauses = clausesOf(plain(text));
+  /** Whether the sentence holds in some case alone, by a clause that stood in it before. */
+  let inCase = false;
+  for (const [at, { words, opens }] of clauses.entries()) {
+    if (opens) ruling = inCase = false;
+    inCase ||= CASE.test(words);
+    const [next, afterNext] = clauses.slice(at + 1, at + 3);
+    const closes = next !== undefined && !next.opens && CASE.test(next.words) && (afterNext === undefined || afterNext.opens);
+    // Told of a case, or words of the website: code rules nothing out by it, and reads nothing in it as asked for.
+    if ((inCase || closes || (at > 0 && !opens && QUOTES.test(clauses[at - 1]!.words))) && RULES_OUT.test(words.replace(STARTS, "").replace(LEADS, ""))) continue;
     /** What "do not" began holds for what is joined to it: over "or" always, over "and" once it has named one of these. "Without" holds over "or" alone. */
     let over: "or" | "and" | undefined;
     let found = false;
@@ -200,7 +240,8 @@ function readOf(text: string): { out: Set<RuledOut>; asked: Set<RuledOut>; speak
       const own = NOT_WANTED.exec(part) ?? RULES_OUT.exec(part);
       const goesOn = over !== undefined && (joined !== "and" || (over === "and" && found));
       const rest: string | undefined = own ? part.slice(own[0].length).trim() : goesOn ? part.replace(/^to /, "") : undefined;
-      const without = WITHOUT.exec(part)?.[1];
+      const withoutIt = WITHOUT.exec(part);
+      const without = withoutIt && !OF_THE_SITE.test(part.slice(0, withoutIt.index)) ? withoutIt[1] : undefined;
       const leftOut = own || goesOn ? undefined : LEFT_OUT.exec(part)?.slice(1).find((one) => one !== undefined);
       if (own) over = "and";
       else if (without !== undefined || leftOut !== undefined) over ??= "or";
@@ -311,6 +352,6 @@ export function sentFor(method: string, address: string, body: string, out: read
 export const actsAsOpened = (address: string): boolean => sentFor("GET", address, "", RULED_OUT) !== undefined;
 
 /** What it is told as, before the test: "add nothing to the basket". */
-export const ruledOutWords = (out: RuledOut): string => ON_A_SITE[out].words;
+export const ruledOutWords = (out: string): string => (out === BANS.forms ? "submit no form" : (ON_A_SITE[out as RuledOut]?.words ?? out));
 /** What the agent is told of a step that would have done it. */
 export const notDoneFor = (out: RuledOut): string => `the instructions for this test are to ${ON_A_SITE[out].words}`;

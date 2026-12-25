@@ -38,7 +38,7 @@ import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from ".
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
-import { ruledOutIn, ruledOutWords } from "./ruled-out.ts";
+import { BANS, RULED_OUT, ruledOutIn, ruledOutWords } from "./ruled-out.ts";
 import { lanesOf, ofTheWhole, runTeam } from "./team.ts";
 import { Views, type View } from "./views.ts";
 
@@ -809,7 +809,7 @@ async function begin(options: AgentOptions): Promise<Begun | { over: AgentOutcom
   }
   let brief: Brief;
   try {
-    brief = await readBrief(driver, options.instructions, `${start.pathname}${start.search}`, browsersFor(options) > 1);
+    brief = await readBrief(driver, options.instructions, `${start.pathname}${start.search}`, browsersFor(options) > 1, isFunctional(manifest) ? BANS : undefined);
   } catch (error) {
     live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
     return { over: notBegun(`The instructions could not be read into a checklist, so nothing was tested. ${wordsOf(error)}`) };
@@ -818,6 +818,12 @@ async function begin(options: AgentOptions): Promise<Begun | { over: AgentOutcom
   // The brief is the model's reading, in words the report repeats: held to what every other word of the model's is.
   const asRead = (words: string): string => ownWordsOnly(plain(words));
   brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead), ...(brief.cookies ? { cookies: brief.cookies.map((one) => ({ ...one, words: asRead(one.words) })) } : {}), devices: brief.devices.map((one) => (one.models ? { ...one, models: one.models.map(asRead) } : one)) };
+  // What code holds of what the instructions rule out: by the model's reading, with the words it named, or by its own.
+  if (isFunctional(manifest)) {
+    const { ruledOut: read = [], ...others } = brief;
+    const held = ruledOutIn(options.instructions, read.map((one) => one.what)).map((what) => read.find((one) => one.what === what) ?? { what });
+    brief = { ...others, ...(held.length > 0 ? { ruledOut: held.map(({ what, words }) => ({ what, ...(words === undefined ? {} : { words: asRead(words) }) })) } : {}) };
+  }
   return { brief, start, startedAt, briefMs: Date.now() - briefAsked, notBegun };
 }
 
@@ -835,7 +841,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   const functional = isFunctional(manifest);
   // Made once, for every session of the test. None where nothing may be sent: they would be of no use.
   const accounts = functional && manifest.testAccounts === "sign-up" && !brief.noFormSubmission ? madeUpAccounts() : [];
-  const ruledOut = functional ? ruledOutIn(options.instructions, brief.otherLimits) : [];
+  const ruledOut = RULED_OUT.filter((what) => brief.ruledOut?.some((one) => one.what === what));
   /** What a functional test met that may have changed something and that the record of what was sent does not hold. */
   const notKnown = new Set<NotKnown>();
   type Opened = Awaited<ReturnType<typeof openSession>>;

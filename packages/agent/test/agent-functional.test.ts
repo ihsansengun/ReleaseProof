@@ -12,6 +12,7 @@ import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
 import { handTo, madeUpAccounts, passwordNotEntered, type Account } from "../src/agent/accounts.ts";
+import { standsIn } from "../src/agent/brief.ts";
 import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/browser.ts";
 import { changedNothing, changedOf, doesSomething, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
@@ -888,6 +889,30 @@ const RULED: readonly (readonly [string, readonly RuledOut[]])[] = [
   ["Do not place an order. Confirm the booking page opens.", ["purchase"]],
   ["Do not contact anyone. The Contact us page opens from the footer.", ["message"]],
   ["Do not create an account. Open the account page.", ["account"]],
+  // As people write it down: with the mark of a list, a tick box, in bold, in brackets.
+  ["- Do not place orders", ["purchase"]],
+  ["* Do not place orders\n* Do not sign up", ["account", "purchase"]],
+  ["\u2022 Do not place orders", ["purchase"]],
+  ["1. Do not place orders", ["purchase"]],
+  ["(1) Do not place orders", ["purchase"]],
+  ["a) Do not place orders", ["purchase"]],
+  ["[ ] Do not place orders", ["purchase"]],
+  ["> Do not place orders", ["purchase"]],
+  ["## Do not place orders", ["purchase"]],
+  ["\u2192 Do not place orders", ["purchase"]],
+  ["\u274c Do not place orders", ["purchase"]],
+  ["Go to the checkout.\n\u274c Do not place the order.", ["purchase"]],
+  ["**Do not place the order.**", ["purchase"]],
+  ["Please do **not** place an order.", ["purchase"]],
+  ["Do _not_ place an order.", ["purchase"]],
+  ["<b>Do not</b> place an order.", ["purchase"]],
+  ["Test the checkout with the test card (do not order!).", ["purchase"]],
+  ["Test the checkout with the test card (Do not place the order.)", ["purchase"]],
+  ["Do not (ever) place an order.", ["purchase"]],
+  ["Do not, under any circumstances, place an order.", ["purchase"]],
+  ["Do not under any circumstances place an order.", ["purchase"]],
+  ["Do not press `Place order`.", ["purchase"]],
+  ["When you reach the payment page, do not place the order.", ["purchase"]],
 ];
 const NOT_RULED: readonly string[] = [
   "Add a book to the basket and check the total.",
@@ -930,6 +955,17 @@ const NOT_RULED: readonly string[] = [
   // It is asked for, and that is the plainer of the two.
   "Buy a mug with the test card. Do not buy anything.",
   "You should add two mugs to the basket. Do not add anything to the basket.",
+  // A case, what the website says or lets nobody do, one thing of many or one way of many: what it comes to is the model's to read.
+  "Buy the cheapest item. If the page asks for real money, do not pay.",
+  "If the shop is live, do not place an order.",
+  "Do not place an order, unless the test card is taken.",
+  "Do not place an order, if the shop is live.",
+  "Check that visitors can't check out without signing in. Then sign up and complete the order with the test card.",
+  "Check that nobody can order without signing up.",
+  "The banner says: do not order by phone.",
+  "Look for the notice: 'Do not order by phone'.",
+  "Do not add the red shirt to the basket, add the blue one.",
+  "Don't add to the basket from the list; open the product page and add it there.",
 ];
 
 test("what the instructions rule out is read as such, and what they ask for is not", () => {
@@ -937,19 +973,81 @@ test("what the instructions rule out is read as such, and what they ask for is n
   for (const words of NOT_RULED) assert.deepEqual(ruledOutIn(words), [], words);
 });
 
-test("a limit that a model read out of the instructions may add to what is ruled out, and never takes from it", () => {
-  assert.deepEqual(ruledOutIn("Look at the shop.", ["Do not add anything to the basket"]), ["basket"]);
-  assert.deepEqual(ruledOutIn("Look at the shop.", ["Only one item may be added to the basket"]), []);
-  for (const [words, limit, out] of [
-    ["Do not add anything to the basket.", "Add nothing to the basket", ["basket"]],
-    ["Do not place an order.", "Place no order", ["purchase"]],
-    ["Don't create an account.", "Create no account", ["account"]],
-    ["Do not send any messages.", "Send no messages", ["message"]],
-    ["Do not add anything to the basket.", "Add two mugs to the basket at most", ["basket"]],
-    ["Do not place an order.", "Buy a mug with the test card only", ["purchase"]],
-  ] as const) assert.deepEqual(ruledOutIn(words, [limit]), out, `${words} | ${limit}`);
-  // What the person asks for is theirs to ask: a model's reading does not take it back.
-  assert.deepEqual(ruledOutIn("Buy two mugs with a test card.", ["Do not buy anything"]), []);
+test("what a model read as ruled out is held beside what code reads, and stands on words of the instructions", () => {
+  // Either reading holds a thing, and one takes nothing from the other.
+  assert.deepEqual(ruledOutIn("Look at the shop.", ["basket"]), ["basket"]);
+  assert.deepEqual(ruledOutIn("Do not add anything to the basket.", ["message"]), ["basket", "message"]);
+  assert.deepEqual(ruledOutIn("Buy a mug with the test card. The last order of the day must not go out.", ["purchase"]), ["purchase"], "what else is asked for is in the model's reading already");
+  assert.deepEqual(ruledOutIn("Stay a guest.", ["sign-in"]), ["account", "sign-in"]);
+  assert.deepEqual(ruledOutIn("Test the sign-up form, and stay signed out after it.", ["sign-in"]), ["sign-in"]);
+  assert.deepEqual(ruledOutIn("Go no further than the shop.", ["checkout"]), ["checkout", "purchase"]);
+  // The words are the writer's, but for marks, case and white space.
+  const said = "Look around.\n- **Ordering** is\n  not allowed!\n- The cart must stay \u201cempty\u201d.";
+  for (const words of ["Ordering is not allowed", "ordering is not allowed!", "**Ordering** is\n  not allowed", 'The cart must stay "empty"']) assert.equal(standsIn(words, said), true, words);
+  for (const words of ["Orders are not allowed", "allowed ordering", "Order", "", " ", "**", "not allow"]) assert.equal(standsIn(words, said), false, words);
+});
+
+test("what a functional test may not do is asked of the model that reads its instructions, and a read-only one is asked what it always was", async () => {
+  const shop = await site((_, response) => page(response, "<h1>Shop</h1>"));
+  const words = "Test the shop. Ordering is not allowed.";
+  try {
+    const asked = async (settings: Record<string, unknown>) => {
+      const { driver } = await play(shop.baseUrl, words, [() => end()], { settings });
+      return { job: driver.jobs[0] as unknown as { instructions: string; input: string }, fields: driver.fields[0]! };
+    };
+    const functional = await asked({});
+    const reads = await asked({ scope: "read_only", writes: "none", testAccounts: "none" });
+    assert.deepEqual(functional.fields.filter((one) => !reads.fields.includes(one)), ["ruledOut"]);
+    assert.deepEqual(reads.fields.filter((one) => !functional.fields.includes(one)), []);
+    assert.equal(functional.job.input, reads.job.input, "both are given the instructions as they were written");
+    const added = functional.job.instructions.split("\n").filter((line) => !reads.job.instructions.split("\n").includes(line));
+    assert.match(added[0]!, /^- ruledOut: /);
+    for (const one of [...RULED_OUT, "forms"]) assert.equal(added.some((line) => line.includes(`"${one}"`)), true, one);
+    assert.equal(functional.job.instructions.split("\n").filter((line) => !added.includes(line)).join("\n"), reads.job.instructions, "and nothing else is said to it");
+    assert.doesNotMatch(reads.job.instructions, /ruledOut/);
+  } finally {
+    await shop.close();
+  }
+});
+
+test("a ban in words that code does not read is held on the model's reading, and one whose words nobody wrote is not held and is told as that", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Checkout</h1><form method="post" action="/order"><button>Order now</button></form><form method="post" action="/contact"><label>Message <input name="m"></label><button>Send</button></form>`));
+  const words = "Go to the last step of the checkout. Ordering is **not** allowed. Send the contact form.";
+  const script = (): Line[] => [look, press("Order now"), look, (turn) => enter(turn, /textbox "Message"/, "Hello\n"), () => end()];
+  try {
+    const { outcome, report, text, after } = await play(shop.baseUrl, words, script(), { brief: { ruledOut: [{ what: "purchase", words: "Ordering is not allowed." }, { what: "message", words: "Do not write to us" }, { what: "purchase", words: "not allowed" }] } });
+    assert.equal(outcome.stopped, undefined);
+    assert.match(after(0), /^- Held by code, as the instructions ask for it: order and pay for nothing\.$/m);
+    assert.doesNotMatch(after(0), /Held by code, as the instructions ask for it: write to nobody/);
+    assert.match(after(2), /the instructions for this test are to order and pay for nothing/);
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/contact"]);
+    assert.deepEqual(report.agent.brief.ruledOut, [{ what: "purchase", words: "Ordering is not allowed." }]);
+    assert.deepEqual(report.agent.brief.ruledOutDropped, ["message"]);
+    assert.match(text, /^Held by code, as the instructions were read: order and pay for nothing \("Ordering is not allowed\."\)\.$/m);
+    assert.match(text, /^Also read as ruled out, but the words named for it do not stand in the instructions, so code did not hold it: write to nobody\.$/m);
+    // What code reads by itself has no words of a model's.
+    const plain = await play(shop.baseUrl, "- Do not place orders\n- Look around", [() => end()]);
+    assert.match(plain.text, /^Held by code, as the instructions were read: order and pay for nothing\.$/m);
+    const none = await play(shop.baseUrl, "Look around.", [() => end()]);
+    assert.doesNotMatch(none.text, /Held by code/);
+    assert.equal("ruledOut" in none.report.agent.brief, false);
+  } finally {
+    await shop.close();
+  }
+});
+
+test("a ban on every form is held on the model's reading, and in the marks people write it with", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Shop</h1><form method="post" action="/news"><button>Join</button></form>`));
+  try {
+    for (const [words, ruledOut] of [["Look around. The forms are there to be seen, not to be sent.", [{ what: "forms", words: "not to be sent" }]], ["**Do not submit any form.** Look around.", []], ["> Do not submit any form", []]] as const) {
+      const { report, after } = await play(shop.baseUrl, words, [look, press("Join"), () => end()], { brief: { ruledOut } });
+      assert.match(after(2), /Not done: that would send a form, and the instructions for this test are to submit no form\./, words);
+      assert.equal(report.agent.brief.noFormSubmission, true, words);
+    }
+    assert.deepEqual(shop.writes(), []);
+  } finally {
+    await shop.close();
+  }
 });
 
 test("each of them in the run's own words reads as what it rules out", () => {
@@ -1140,9 +1238,12 @@ class Scripted implements Driver {
   readonly turns: Turn[] = [];
   /** What the model was asked before the test: the reading of its instructions. */
   readonly jobs: { system: string; prompt: string }[] = [];
+  /** The fields it was asked for each time, by their names. */
+  readonly fields: string[][] = [];
   constructor(private readonly brief: Record<string, unknown>, private readonly script: Line[]) {}
   async task<T>(job: TaskJob<T>): Promise<T> {
     this.jobs.push(JSON.parse(JSON.stringify({ ...job, schema: undefined })));
+    this.fields.push(Object.keys((job.schema as unknown as { shape: object }).shape));
     return job.schema.parse(this.brief);
   }
   async session(): Promise<undefined> {
@@ -1158,7 +1259,7 @@ class Scripted implements Driver {
 }
 
 /** The reading of plain instructions, as a model gives it. */
-const READ = { summary: "Use the shop", checks: [{ text: "The shop works.", kind: "verify" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [] };
+const READ = { summary: "Use the shop", checks: [{ text: "The shop works.", kind: "verify" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ruledOut: [] };
 const PULL = { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] };
 /** Carries out one functional test on a website, from its instructions to its report, and gives back all of what it left. */
 async function play(baseUrl: string, instructions: string, script: Line[], { brief = {}, settings = {}, options = {} }: { brief?: Record<string, unknown>; settings?: Record<string, unknown>; options?: Partial<AgentOptions> } = {}) {
