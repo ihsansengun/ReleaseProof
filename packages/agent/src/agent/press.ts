@@ -30,7 +30,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const read = (el, pressed) => {
     const ownWords = true;
     ${READ_CONTROL}
-    return { facts, within, thing: within || pressable, part: pressable || el, holds };
+    return { facts, within, part: pressable || el, holds };
   };
   const alarms = ${ALARMS};
   const among = (some, all) => some.every((one) => all.includes(one));
@@ -59,9 +59,6 @@ const gate = (channel: string, bell: string): string => `(() => {
   // nothing of themselves: an event names only the component.
   let step = null, stopped = null, clicks = 0, heard = false, watching = null, again = null, led = null, last = null;
   const closed = new WeakMap();
-  // What the page heard go down and has not heard come up: it waits for that.
-  const held = new Set();
-  const comesUp = { pointerup: "pointerdown", mouseup: "mousedown", keyup: "keydown" };
 
   /** Which of the things the step was let through on something still reads as, if any. \`anywhere\`: wherever it leads by now. */
   const fits = (now, anywhere = false) => step === null ? undefined : step.allowed.find((was) => {
@@ -132,15 +129,13 @@ const gate = (channel: string, bell: string): string => `(() => {
     // Any other key presses nothing by itself, and a space in a field is a space.
     if (key && event.key !== "Enter" && !(event.key === " " && !takesText(event.composedPath()[0]))) return;
     forget();
-    const up = step !== null && held.has(comesUp[event.type]);
-    if (stopped && !up) return halt(event);
+    if (stopped) return halt(event);
     let on = null;
     try {
       on = landing(event);
       const now = look(on, key);
-      // Held to the rules alone: what a button or a key comes up on where that is no other control but a layer or the like, for a page
-      // that heard it go down waits for it; where a drag ends, which is no press; and what an arrow key chooses among several.
-      const ruled = (up && (!now.thing || step.drawn)) || (step !== null && !stopped && (step.keys ? !key : step.drawn && ["pointerup", "mouseup", "drop"].includes(event.type)));
+      // Held to the rules alone: where a drag ends, which is no press, and what an arrow key chooses among several.
+      const ruled = step !== null && (step.keys ? !key : step.drawn && ["pointerup", "mouseup", "drop"].includes(event.type));
       const was = fits(now);
       if (!was && !(ruled && quiet(now))) {
         // These come after the press was made, on whatever is there by then: the page is not told, and there is nothing to say of it.
@@ -149,8 +144,6 @@ const gate = (channel: string, bell: string): string => `(() => {
         return after ? halt(event) : stop(event, on, heard && event.type === "pointerdown" ? "next" : event.type, before(fits(now, true)?.leads, now.leads));
       }
       heard = true;
-      if (up) held.delete(comesUp[event.type]);
-      else if (event.type.endsWith("down")) held.add(event.type);
       if (event.type === "click") clicks += 1;
       if (event.type === "click" || event.type === "keypress") watch(event, on, key, was && now.leads.to !== null ? was.leads : now.leads);
     } catch (error) {
