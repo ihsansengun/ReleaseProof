@@ -332,6 +332,19 @@ const PAGES: Record<string, string> = {
   "/drawn-links": html("Drawn", `<img usemap="#map" alt="Shop" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(20, 100, 300, 60)}"><map name="map"><area shape="rect" coords="0,0,300,60" href="/found" alt="Teas"></map>
     <svg style="${place(20, 200, 300, 60)}"><a href="/found"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 300, 300, 60)}"><a xlink:href="/found"><rect width="300" height="60" fill="#cde"/></a></svg>
     <svg style="${place(20, 400, 300, 60)}"><a xlink:href="/unsubscribe"><rect width="300" height="60" fill="#cde"/></a></svg>`),
+  // A page that listens in on what is said by events, and looks for names in the text of its own functions; and one that has replaced or broken what events are made with.
+  "/listens-in": html("Listens", `<button style="${place(20, 100, 300, 60)}" onclick="document.getElementById('out').textContent += ' Pressed.'">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const heard = (what) => { document.getElementById("out").textContent += " " + what; };
+    const tell = EventTarget.prototype.dispatchEvent, write = DataTransfer.prototype.setData;
+    EventTarget.prototype.dispatchEvent = function (event) { if (!event.type.startsWith("touch")) heard(event.type); return tell.call(this, event); };
+    DataTransfer.prototype.setData = function (kind, words) { heard(words); return write.call(this, kind, words); };
+    for (const [on, name] of [[Document.prototype, "open"], [Document.prototype, "write"], [Document.prototype, "writeln"], [History.prototype, "pushState"], [History.prototype, "replaceState"], [Element.prototype, "attachShadow"]]) if (/[0-9a-f]{24}/.test(String(on[name]))) heard("a name in " + name);
+  </script>`),
+  "/broken-events": html("Broken", `<button style="${place(20, 100, 300, 60)}" onclick="document.getElementById('out').textContent = 'Pressed.'">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    EventTarget.prototype.dispatchEvent = () => { throw new TypeError("not ours"); };
+    window.DataTransfer = function () { this.data = {}; }; window.DragEvent = window.TouchEvent = window.Touch = undefined;
+    Object.defineProperty(window, "visualViewport", { value: null }); Object.defineProperty(Document.prototype, "documentElement", { get: () => null });
+  </script>`),
   // A field that hands the focus on once it is full, to a button that orders, and to one that does not.
   ...Object.fromEntries([["/hands-on", "Place order", "fetch('/order-now')"], ["/hands-next", "Next", "document.title = 'Pressed'"]].map(([page, name, does]) => [page!, html("Hands on", `<input id="one" aria-label="Code" autofocus style="${place(20, 100, 300, 60)}"><button id="two" style="${place(20, 200, 300, 60)}" onclick="${does}">${name}</button><script>
     document.getElementById("one").addEventListener("input", (event) => { if (event.currentTarget.value.length === 4) document.getElementById("two").focus(); });
@@ -1350,6 +1363,16 @@ describe("a test on the devices its brief names", () => {
     const field = await orders("/keys-field", use("key", { text: "Enter" }));
     assert.equal(field.ordered, false, field.name);
     assert.equal(field.outcome.declined.length, 1, field.name);
+  });
+
+  test("what the run says to its own script in a page is heard by nothing of the page, and is said whatever the page has done to events", async () => {
+    for (const device of [wide(), phone()]) for (const step of [there, 'button "Continue"']) {
+      const one = await orders("/listens-in", step, device);
+      assert.match(one.page, /Heard: Pressed\./, one.name);
+      const other = await orders("/broken-events", step, device);
+      assert.match(other.page, /(?<!Not )[Pp]ressed\./, other.name);
+      assert.doesNotMatch(other.said, /could not be held|went away/, other.name);
+    }
   });
 
   test("what is as it was checked is pressed, once: by a key, in a list drawn anew, and in a row that shows its tools as the pointer comes", async () => {

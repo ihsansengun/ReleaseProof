@@ -8,10 +8,13 @@
 // It is shut unless a step has opened it, for that step's press alone. So a press on a page that has opened meanwhile,
 // or in a frame nobody looked at, is stopped as well.
 import { randomBytes } from "node:crypto";
-import type { BrowserContext, CDPSession, ElementHandle, Frame, Page } from "playwright";
+import { selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type Page } from "playwright";
 import { ALARMS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.ts";
 
-/** The world of script the engine has for itself in every document: it sees the page, and the page does not see it. */
+/**
+ * The world of script the engine has for itself in every document: it sees the page, and the page does not see it. The
+ * gate runs in it, and is spoken to from outside the page's own world as well (`VOICE`).
+ */
 export const OWN_WORLD = "releaseproof";
 
 /** What an address says that orders, pays, takes away or asks for something to be done, as the name or the value of what it asks for ("?add-to-cart=12", "?do=confirm"). */
@@ -19,10 +22,11 @@ const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|remov|c
 
 /**
  * The gate. Runs in the engine's own world of every document, before any script of the page. It listens at the window, on
- * the way down, where nothing of the page can come before it. `channel` names the events the run speaks to it by (`SAY`).
+ * the way down, where nothing of the page can come before it. `channel` names the events the run speaks to it by
+ * (`VOICE`), and `bell` those the page's own world tells it by (`doorbell`).
  */
-const gate = (channel: string): string => `(() => {
-  const channel = ${JSON.stringify(channel)};
+const gate = (channel: string, bell: string): string => `(() => {
+  const channel = ${JSON.stringify(channel)}, bell = ${JSON.stringify(bell)};
   const read = (el, pressed) => {
     const ownWords = true;
     ${READ_CONTROL}
@@ -154,9 +158,9 @@ const gate = (channel: string): string => `(() => {
     addEventListener("submit", sending, true);
   };
   listen();
-  visualViewport.addEventListener(channel + "-anew", listen);
-  visualViewport.addEventListener(channel + "-renamed", () => { if (again) again(); });
-  visualViewport.addEventListener(channel + "-closed", (event) => { closed.set(event.relatedTarget.host, event.relatedTarget); });
+  visualViewport.addEventListener(bell + "-anew", listen);
+  visualViewport.addEventListener(bell + "-renamed", () => { if (again) again(); });
+  visualViewport.addEventListener(bell + "-closed", (event) => { closed.set(event.relatedTarget.host, event.relatedTarget); });
 
   const answers = {
     allow: ({ number, facts, drawn, keys }, on) => {
@@ -196,9 +200,12 @@ const gate = (channel: string): string => `(() => {
  * What only the page's own world can tell the gate, added to it before any script of the page: that a document is being
  * written anew, in the same instant and before what is written runs, for that takes every listener of its window away; what
  * is in a component that shows nothing of itself; and that the page gives itself another address, by which its links may
- * lead elsewhere. It changes nothing of what these functions do.
+ * lead elsewhere. It changes nothing of what these functions do. The page can read the text of any function it can reach,
+ * and that text names nothing: `bell` is held beside them.
  */
-const doorbell = (channel: string): string => `(() => {
+const doorbell = (bell: string): string => `(() => {
+  "use strict";
+  const [writtenAnew, renamedTo, closedTo] = ["-anew", "-renamed", "-closed"].map((what) => ${JSON.stringify(bell)} + what);
   const apply = Reflect.apply;
   const define = Object.defineProperty;
   const tell = EventTarget.prototype.dispatchEvent;
@@ -215,57 +222,70 @@ const doorbell = (channel: string): string => `(() => {
   };
   const put = (on, name, value) => define(on, name, { configurable: true, enumerable: true, writable: true, value });
   const { open, write, writeln } = Document.prototype;
-  put(Document.prototype, "open", { open() { const made = apply(open, this, arguments); ring(this, new Plain(${JSON.stringify(`${channel}-anew`)})); return made; } }.open);
+  put(Document.prototype, "open", { open() { const made = apply(open, this, arguments); ring(this, new Plain(writtenAnew)); return made; } }.open);
   // Writing into a document that was closed opens it anew first: nothing is written, then the gate listens again, then what was given is written.
-  const anew = (document) => { apply(write, document, [""]); ring(document, new Plain(${JSON.stringify(`${channel}-anew`)})); };
+  const anew = (document) => { apply(write, document, [""]); ring(document, new Plain(writtenAnew)); };
   put(Document.prototype, "write", { write() { anew(this); return apply(write, this, arguments); } }.write);
   put(Document.prototype, "writeln", { writeln() { anew(this); return apply(writeln, this, arguments); } }.writeln);
   const { pushState, replaceState } = History.prototype;
-  const renamed = () => ring(document, new Plain(${JSON.stringify(`${channel}-renamed`)}));
+  const renamed = () => ring(document, new Plain(renamedTo));
   put(History.prototype, "pushState", { pushState(data, unused) { apply(pushState, this, arguments); renamed(); } }.pushState);
   put(History.prototype, "replaceState", { replaceState(data, unused) { apply(replaceState, this, arguments); renamed(); } }.replaceState);
   const { attachShadow } = Element.prototype;
   put(Element.prototype, "attachShadow", { attachShadow(init) {
     const root = apply(attachShadow, this, arguments);
-    if (root.mode === "closed") ring(apply(documentOf, this, []), new Naming(${JSON.stringify(`${channel}-closed`)}, { relatedTarget: root }));
+    if (root.mode === "closed") ring(apply(documentOf, this, []), new Naming(closedTo, { relatedTarget: root }));
     return root;
   } }.attachShadow);
 })();`;
 
-/** Says something to the gate of the page this runs in, of an element of it, and gives back what it answered. A drag's event carries both: an element, and words either side can write. */
-const SAY = (on: Element, [channel, words]: readonly [string, string]): string => {
-  const letter = new DragEvent(channel, { relatedTarget: on, dataTransfer: new DataTransfer() });
-  letter.dataTransfer!.setData("text/plain", words);
-  visualViewport!.dispatchEvent(letter);
-  return letter.dataTransfer!.getData("text/plain");
-};
-
-/** The element a press was stopped on, or null in a frame that may run no script, which cannot be told of it. */
-const WHICH = (_: Element, channel: string): Element | null => {
-  const found: Element[] = [];
-  visualViewport!.addEventListener(`${channel}-which`, (event) => { found.push((event as DragEvent).relatedTarget as Element); }, { once: true });
-  const letter = new DragEvent(channel, { dataTransfer: new DataTransfer() });
-  letter.dataTransfer!.setData("text/plain", '{"do":"which"}');
-  visualViewport!.dispatchEvent(letter);
-  return found[0] ?? null;
-};
-
+type Finger = readonly [kind: "touchstart" | "touchmove" | "touchend", x: number, y: number];
 /**
- * Tells an element of a finger at a place in its page, as the browser tells of one, if it still is what was checked: asked
- * and told in one go. "taken": the page took it for itself, and the browser then makes no press and no scroll of it.
- * Where it has come to be something else while the finger was on it, it is told that the touch was broken off.
+ * Tells an element of a finger at a place in its page, as the browser tells of one, if it still is what was checked
+ * (`fits`): asked and told in one go. "taken": the page took it for itself, and the browser then makes no press and no
+ * scroll of it. Where it has come to be something else while the finger was on it, it is told that the touch was broken
+ * off. Runs in the browser library's world (`VOICE`).
  */
-const TELL_FINGER = (one: Element, [channel, kind, x, y]: readonly [string, string, number, number]): "told" | "taken" | "changed" => {
-  const letter = new DragEvent(channel, { relatedTarget: one, dataTransfer: new DataTransfer() });
-  letter.dataTransfer!.setData("text/plain", '{"do":"finger"}');
-  visualViewport!.dispatchEvent(letter);
-  const fits = letter.dataTransfer!.getData("text/plain").includes('"fits":true');
+const TELL_FINGER = `(one, [kind, x, y], fits) => {
   if (!fits && kind === "touchstart") return "changed";
   const finger = new Touch({ identifier: 1, target: one, clientX: x, clientY: y, pageX: x + scrollX, pageY: y + scrollY, screenX: x, screenY: y, radiusX: 1, radiusY: 1, force: kind === "touchend" ? 0 : 1 });
   const down = kind === "touchend" || !fits ? [] : [finger];
   const taken = !one.dispatchEvent(new TouchEvent(fits ? kind : "touchcancel", { bubbles: true, cancelable: fits, composed: true, touches: down, targetTouches: down, changedTouches: [finger] }));
   return !fits ? "changed" : taken ? "taken" : "told";
-};
+}`;
+
+/**
+ * How the run speaks to the gate, and has it answer: through a selector engine of the browser library, which runs in a
+ * world of script of its own. So nothing of the page hears what is said, nor can say anything itself, and nothing the
+ * page has done to its own events is in the way. An event that both of the engine's worlds can hear carries the words, and
+ * the element they are of; the answer comes back written on an element that is in no page.
+ */
+const VOICE = "rpgate";
+const VOICE_SOURCE = `({
+  query(root, body) { return this.queryAll(root, body)[0]; },
+  queryAll(root, body) {
+    const { channel, words, finger } = JSON.parse(decodeURIComponent(body));
+    const letter = new DragEvent(channel, { relatedTarget: root, dataTransfer: new DataTransfer() });
+    letter.dataTransfer.setData("text/plain", JSON.stringify(words));
+    const found = [];
+    // What a press was stopped on is handed over as the element it is.
+    if (words.do === "which") visualViewport.addEventListener(channel + "-which", (event) => { found.push(event.relatedTarget); }, { once: true });
+    visualViewport.dispatchEvent(letter);
+    if (words.do === "which") return found;
+    const answer = document.createElement("i");
+    answer.title = letter.dataTransfer.getData("text/plain");
+    if (finger) answer.title = (${TELL_FINGER})(root, finger, JSON.parse(answer.title).fits === true);
+    return [answer];
+  }
+})`;
+let voice: Promise<void> | undefined;
+/** Once in a process: the browser library keeps a selector engine for every page it opens afterwards. */
+function voiced(): Promise<void> {
+  voice ??= selectors.register(VOICE, VOICE_SOURCE, { contentScript: true });
+  // One that failed is tried again by the next session, not remembered.
+  voice.catch(() => void (voice = undefined));
+  return voice;
+}
 
 /**
  * What of a press the gate stopped. `kind`: at which event of it ("touch": before a finger was told of; "leads": it was
@@ -280,6 +300,7 @@ type Said = { answered?: boolean; stopped?: string | null; clicks?: number; hear
 /** The run's side of the gate. */
 export class PressGate {
   private readonly channel = `rp-${randomBytes(12).toString("hex")}`;
+  private readonly bell = `rp-${randomBytes(12).toString("hex")}`;
   private number = 0;
   private began = 0;
   /** Something of each page the gate was opened in for the step under way, by which it is spoken to. */
@@ -289,13 +310,14 @@ export class PressGate {
 
   /** Puts the gate into every document that opens from now on. Before the first page is asked for. */
   async stand(context: BrowserContext, control: CDPSession): Promise<void> {
-    await context.addInitScript(doorbell(this.channel));
+    await voiced();
+    await context.addInitScript(doorbell(this.bell));
     await this.standIn(control);
   }
 
   /** The same through one channel of the browser: the window's, or that of a frame that runs apart from it. */
   async standIn(control: CDPSession): Promise<void> {
-    await control.send("Page.addScriptToEvaluateOnNewDocument", { source: gate(this.channel), worldName: OWN_WORLD, runImmediately: true });
+    await control.send("Page.addScriptToEvaluateOnNewDocument", { source: gate(this.channel, this.bell), worldName: OWN_WORLD, runImmediately: true });
   }
 
   /**
@@ -328,8 +350,9 @@ export class PressGate {
   }
 
   /** Tells of a finger what the step was let through on, and nothing that has come of it meanwhile. "changed" also where the page it lay on is gone. */
-  async finger(on: ElementHandle<Element>, kind: "touchstart" | "touchmove" | "touchend", [x, y]: readonly [number, number]): Promise<"told" | "taken" | "changed"> {
-    return on.evaluate(TELL_FINGER, [this.channel, kind, x, y] as const).catch(() => "changed" as const);
+  async finger(on: ElementHandle<Element>, kind: Finger[0], [x, y]: readonly [number, number]): Promise<"told" | "taken" | "changed"> {
+    const told = await this.ask(on, { do: "finger" }, [kind, x, y]);
+    return told === "told" || told === "taken" ? told : "changed";
   }
 
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */
@@ -350,23 +373,37 @@ export class PressGate {
     }
     const found = answers.find(({ said }) => said.stopped);
     if (!found) return undefined;
-    const on = (await found.by.evaluateHandle(WHICH, this.channel).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined;
+    const on = await found.by.$(this.voice({ do: "which" })).catch(() => null);
     return { kind: found.said.stopped!, clicks: found.said.clicks ?? 0, elsewhere, ...(on ? { on } : {}) };
   }
 
   /** Undefined where no gate answered: the page is gone, or is no page that has one. */
   private async say(on: ElementHandle<Element>, words: Record<string, unknown>): Promise<Said | undefined> {
-    try {
-      const said = JSON.parse(await on.evaluate(SAY, [this.channel, JSON.stringify(words)] as const)) as Said;
-      return said.answered ? said : undefined;
-    } catch {
-      return undefined;
-    }
+    const said = JSON.parse((await this.ask(on, words)) ?? "{}") as Said;
+    return said.answered ? said : undefined;
+  }
+
+  /** What was answered, as it was written. Undefined where nothing was, or not soon: a page that is only being opened may not. */
+  private async ask(on: ElementHandle<Element>, words: Record<string, unknown>, finger?: Finger): Promise<string | undefined> {
+    const answer = async (): Promise<string | undefined> => {
+      const written = await on.$(this.voice(words, finger));
+      const said = await written?.getAttribute("title");
+      void written?.dispose().catch(() => undefined);
+      return said ?? undefined;
+    };
+    return soon(answer(), 4_000);
+  }
+
+  private voice(words: Record<string, unknown>, finger?: Finger): string {
+    return `${VOICE}=${encodeURIComponent(JSON.stringify({ channel: this.channel, words, ...(finger ? { finger } : {}) })).replaceAll("'", "%27")}`;
   }
 }
 
-/** The root element of a frame's page, if it answers soon: one that is only being opened may not. */
-async function rootOf(frame: Frame): Promise<ElementHandle<Element> | undefined> {
-  const root = frame.evaluateHandle(() => document.documentElement).then((handle) => handle.asElement() ?? undefined, () => undefined);
-  return Promise.race([root, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1_000))]);
+/** The root element of a frame's page, if it answers soon: one that is only being opened may not. Found by the browser library, whatever the page's own script says it is. */
+const rootOf = (frame: Frame): Promise<ElementHandle<Element> | undefined> => soon(frame.$(":root").then((root) => root ?? undefined), 1_000);
+
+/** What comes of it, or undefined where that is not there in time, or is an error. */
+function soon<Of>(coming: Promise<Of | undefined>, ms: number): Promise<Of | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([coming.catch(() => undefined), new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ms)))]).finally(() => clearTimeout(timer));
 }

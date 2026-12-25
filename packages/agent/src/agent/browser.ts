@@ -2347,7 +2347,7 @@ export class AgentBrowser {
     // A frame that has the focus as a whole is what the key goes to, and with nothing in focus the page is.
     const frame = element ? await element.contentFrame().catch(() => null) : this.page.mainFrame();
     if (enters || (base === "Space" && !focus.editable)) {
-      const whole = (await frame?.evaluateHandle(() => document.body).catch(() => undefined))?.asElement();
+      const whole = await frame?.$(":root > :is(body, frameset)").catch(() => null);
       await this.opened("Not pressed", {}, whole ? [whole] : []);
     } else await this.gate.openForKeys([...new Set([this.page.mainFrame(), ...(frame ? [frame] : []), ...(element ? [await element.ownerFrame().catch(() => null)] : [])])].filter((one) => one !== null));
     this.session.acting = "press";
