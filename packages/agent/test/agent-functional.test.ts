@@ -1062,3 +1062,35 @@ test("a sign-in on another address, two forms with the same button, and a page t
     await other.close();
   }
 });
+
+test("a page that takes the password out of its field at once is covered all the same, a token in an address is not written down, and an answer that comes as the test ends still counts", async () => {
+  const token = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+  let password = "";
+  const shop = await site((hit, response) => {
+    if (hit.method === "POST") {
+      password = JSON.parse(hit.body).p;
+      return void setTimeout(() => page(response, "ok"), 2_000);
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><html><head><title>Join</title></head><body style="margin:0"><div id="shown" style="position:absolute;left:0;top:0;width:1000px;height:60px;font:40px monospace"></div><div style="position:absolute;top:80px"><label>Email <input name="email" id="e"></label><label>Password <input id="p" type="password" oninput="window.taken = this.value; this.value = ''; shown.textContent = window.taken"></label>
+      <button onclick="fetch('/members/${token}/new', { method: 'POST', body: JSON.stringify({ email: e.value, p: window.taken }) })">Sign up</button></div></body></html>`);
+  });
+  try {
+    const { outcome, report, text, everything, outDir } = await play(shop.baseUrl, "Sign up.", [
+      look,
+      (turn) => [...enter(turn, /textbox "Email"/, "{{secret:account1.email}}"), ...enter(turn, /textbox "Password"/, "{{secret:account1.password}}"), use("get_page_text")],
+      () => [use("report_finding", { title: "The page shows the password", what_was_seen: "It stands at the top.", kind: "other", view: 7 })],
+      look,
+      (turn) => [use("left_click", at(refIn(turn, /button "Sign up"/))), ...end()],
+    ]);
+    assert.equal(outcome.stopped, undefined);
+    assert.match(password, /^Rp-/);
+    inNone(everything, password);
+    assert.equal((await lit(path.join(outDir, "scenarios/agent", report.agent.findings[0]!.picture!), [4, 8, 600, 40])) < 0.2, true, "the password is covered in the picture");
+    const [sent] = report.agent.changed!.others;
+    assert.deepEqual([sent!.status, sent!.taken], [200, "answered"]);
+    for (const kept of [text, JSON.stringify(report.safeguards), JSON.stringify(report.agent.changed), everything["the requests to the model"]]) assert.equal(kept.includes(token), false);
+  } finally {
+    await shop.close();
+  }
+});
