@@ -854,28 +854,51 @@ device, and on each device each answer to a cookie notice. Two devices, two answ
 browsers with six checks each. More browsers than that share the checks of one, at least three to a browser, and where
 there are fewer, one browser takes several devices or answers in turn, as a test with one browser does. Where a clean
 browser for each check is asked for, one check is enough for a browser. A look for any problem is never cut up, for no
-part of it is the whole: it goes to one browser on each device. Each agent is given the instructions whole, with every
-limit in them, its own part, and what the others cover.
+part of it is the whole: it goes to one browser on each device, after the first cookie answer, and its note says after
+which it was done and after which it was not. Each agent is given the instructions whole, with every limit in them, its
+own part, and what the others cover.
+
+*Cookie answers.* An answer is given on every device, unless its own words clearly say one: "accept on desktop, refuse
+on mobile" is two cases and not four. "Accept the cookies, then open the Phones category" names no device, and any doubt
+is read the same way. The result says which answers were read as asked for on one kind of device alone. It also says
+which are not known to have been tried. That goes by the parts, their devices and their answers, not by how many
+browsers there were.
 
 *What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
 cases of the calls that are open. One that does not fit only because others are open waits for them. One set of
 safeguards, so one pace toward the website and one count of its refusals, whichever browser met them. One time limit.
-One memory of the secrets that any of them read: from then on it is taken out of every part's words, and every
-part's earlier pictures are let go. The browsers open a second and a half apart.
+One memory of the secrets that any of them read: from then on it is taken out of every part's words, and the pictures
+that every part has kept of its views so far are let go. A picture already saved with a finding stays, as it does with
+one browser. The browsers open a second and a half apart.
 
-*Turns.* A part has to do for itself what every test does whatever it checks: open the page, deal with its notices,
-look it over, finish. A third of a whole test's 60 turns is for that, and the other two thirds are dealt out by how much
-work each part is. So four even parts have 30 each. What a part that is done did not take goes to those still going, and no
-conversation goes past 60. More browsers have more turns together, since they do some things more than once. The money
-and the time do not grow with them. Fresh sessions: what each part's own devices, answers and checks call for is its
-own, the ones to look again at a finding are for whoever asks first, and there are never more than nine browsers in all.
+*What each part has to itself.* Its conversation, of up to 60 turns as in any test: turns are not shared, the money, the
+tokens and the time are. Calls that wait for room are let in in the order they asked, so a quick part cannot keep a slow
+one waiting for more than one call of its own. Fresh sessions: what each part's own devices, answers and checks call for
+is its own, the ones to look again at a finding are for whoever asks first, and there are never more than nine browsers
+in all.
+
+*The token limit comes first.* A long test in several browsers can reach the limit on tokens (`--max-tokens`, 3,000,000
+unless set) long before the one on cost. Every call counts its whole conversation again, also what is read from the
+cache at a small part of the price, and more browsers mean more conversations. In trials with a scripted model, thirty
+checks on two devices came to it with between $0.60 and $1.40 of the $2 spent, with four browsers as with eight. For a
+test of that length it can be set higher: the limit on cost holds as before.
+
+*Ending in good time.* An agent may keep its answers for the end, and one that is stopped at a limit leaves none. So each
+part is told once to end when the turns, the money, the tokens or the time are enough for only about three more turns of
+every part still going, with room for the dearest answer to the last call. It is to answer each item with what it has
+seen, and "could not tell" for what it has not looked at. Finish then waits for nothing more to be looked at. Where such a
+part had items without a clear answer, the result names it and the limit that was near. A test with one browser is told
+nothing of this.
 
 *One report.* A check carried out by several holds only if it held in every part that was asked it. If it did not hold
 in one, it does not hold, and the report names that device; the others are named beside it with their own answer.
 Anything else is "could not tell", or "not checked" where nobody got to it. An item can ask something of one device
-alone: the agent of another part says that it was not asked there, and that part does not count, unless it recorded a
-problem with the item. Two findings are joined only where code can be sure that they are one (the same page, kind,
-title and item, from two browsers): the finding then keeps both devices, places and pictures. Otherwise both stay.
+or one cookie answer alone: the agent of another part says that it was not asked there, and that part does not count.
+Code accepts that only where the item's own words clearly name a device or an answer that another part has and this one
+does not. In any doubt it counts as "could not tell". A problem counts against the item it belongs to, whichever part
+met it: an item answered as holding is then "could not tell", as with one browser. Two findings are joined only where
+code can be sure that they are one (the same page, kind and title, for the same item, on two devices): the finding then
+keeps both devices, places and pictures. Otherwise both stay.
 A part that fails or runs out ends no other. What it had is kept, what it did not get to is not checked, and the
 report says which part ended early and why. The run as a whole then did not finish.
 
