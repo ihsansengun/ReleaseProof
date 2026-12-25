@@ -277,6 +277,29 @@ describe("putting the parts together", () => {
     assert.equal(against.status, "could not tell");
   });
 
+  test("an item done after some of the answers to a cookie notice alone says after which, and after which it was not", () => {
+    /** The note on the look for any problem, as the parts that were given it leave it. */
+    const look = (brief: Brief, most: number, on = "d1") => {
+      const parts = lanesOf(brief, most);
+      const checks = mergeOutcomes(brief, parts.map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => check(one.id, "holds", one.id === "c3" ? "Looked all over." : "Fine.", { devices: [on] })) }) }))).checks;
+      return { ...checks[2]!, others: checks.slice(0, 2).map((one) => one.note) };
+    };
+    const both = [said("accept"), said("reject")];
+    const one = look(briefOf(2, 1, { cookies: both }), 2);
+    assert.equal(one.note, "With cookies accepted: holds. Not done with cookies refused. Looked all over.");
+    assert.deepEqual([one.status, one.devices, one.kind], ["holds", ["d1"], "report"]);
+    // What was done after each answer says nothing of the kind.
+    for (const note of one.others) assert.equal(note, "With cookies accepted: holds. Fine. With cookies refused: holds. Fine.");
+    assert.equal(look(briefOf(2, 1, { cookies: [...both, said("manage")] }), 2).note, "With cookies accepted and with cookies refused: holds. Not done with cookies chosen in the notice's settings. Looked all over.");
+    assert.equal(look(briefOf(2, 1, { on: [wide, phone], cookies: both }), 4).note, "On desktop, 1280×800, with cookies accepted: holds. Not done there with cookies refused. Looked all over. On phone, 412×839, with cookies accepted: holds. Not done there with cookies refused. Looked all over.");
+    // An answer that was asked for on the other device alone is none that is left out here.
+    assert.equal(look(briefOf(2, 1, { on: [wide, phone], cookies: [said("accept", "accept on desktop"), said("reject", "refuse on mobile")] }), 2).note, "On desktop, 1280×800, with cookies accepted: holds. Looked all over. On phone, 412×839, with cookies refused: holds. Looked all over.");
+    // And one browser that had every answer left none out.
+    assert.equal(look(briefOf(2, 1, { on: [wide, phone], cookies: both }), 2).note, "On desktop, 1280×800: holds. Looked all over. On phone, 412×839: holds. Looked all over.");
+    // A part that shares its answer's checks with another is named by its answer all the same.
+    assert.match(look(briefOf(8, 1, { cookies: both }), 4).others[0]!, /^With cookies accepted: holds\. Fine\. With cookies refused: holds\. Fine\.$/);
+  });
+
   test("a check that one part alone carried out is as that part left it", () => {
     const brief = briefOf(6);
     const parts = lanesOf(brief, 2);

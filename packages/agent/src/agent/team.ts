@@ -192,10 +192,23 @@ const capital = (words: string): string => `${words.slice(0, 1).toUpperCase()}${
 const sentence = (words: string): string => (/[.!?]["')\]]*$/.test(words) ? words : `${words}.`);
 const clip = (words: string, most: number): string => (words.length > most ? `${words.slice(0, Math.max(0, most))}…` : words);
 
+const devicesInWords = ({ brief }: Lane): string => `on ${brief.devices.map(deviceWords).join(" and ")}`;
+const cookiesInWords = ({ brief }: Lane): string => [...new Set(brief.cookies?.map((one) => COOKIES_SAID[one.answer]))].join(" and ");
+
+/** After which answers to a cookie notice an item was given to no part, on the devices of one of those it was given to (`having`), in words. "" where there are none. */
+function notGivenAfter({ brief }: Lane, having: readonly Lane[], lanes: readonly Lane[]): string {
+  const left = brief.devices.flatMap(({ id }) => {
+    const answers = (some: readonly Lane[]) => some.flatMap((lane) => (lane.brief.devices.some((one) => one.id === id) ? (lane.brief.cookies?.map((one) => one.answer) ?? []) : []));
+    const given = answers(having);
+    return answers(lanes).filter((answer) => !given.includes(answer));
+  });
+  return [...new Set(left)].map((answer) => COOKIES_SAID[answer]).join(" or ");
+}
+
 /** What tells each of some parts from the others, in words: its devices, its answers to a cookie notice, and its items where those are alike. */
 function partsInWords(lanes: readonly Lane[]): string[] {
-  const devices = lanes.map(({ brief }) => `on ${brief.devices.map(deviceWords).join(" and ")}`);
-  const cookies = lanes.map(({ brief }) => [...new Set(brief.cookies?.map((one) => COOKIES_SAID[one.answer]))].join(" and "));
+  const devices = lanes.map(devicesInWords);
+  const cookies = lanes.map(cookiesInWords);
   const several = (words: readonly string[]): boolean => new Set(words).size > 1;
   const told = lanes.map((_lane, index) => [several(devices) ? devices[index]! : "", several(cookies) ? cookies[index]! : ""].filter(Boolean).join(", "));
   return told.map((words, index) => (words === "" || told.filter((one) => one === words).length > 1 ? [words, `for ${lanes[index]!.brief.checks.map((check) => check.id).join(", ")}`].filter(Boolean).join(", ") : words));
@@ -288,7 +301,10 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     });
     const linked = [...new Set(having.flatMap(({ part, answer }) => answer.findings.map((id) => renumbered[part]!.get(id) ?? id)))].sort((one, other) => one - other);
     if (having.length === 0) return { ...check, status: "not checked", note: "", findings: [] };
-    if (having.length === 1) {
+    // A look for any problem is done after one answer to a cookie notice alone (`lanesOf`): what it says is of that answer, and the others are named.
+    const left = having.map(({ lane }) => notGivenAfter(lane, having.map((one) => one.lane), parts.map((one) => one.lane)));
+    const someLeft = left.some((words) => words !== "");
+    if (having.length === 1 && !someLeft) {
       const { part, answer } = having[0]!;
       const { notAskedHere: _own, ...kept } = answer;
       return { ...kept, note: retold(part, answer.note), findings: linked };
@@ -303,13 +319,14 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     const devices = devicesOf(status === "does not hold" ? said(status) : answered);
     const otherwiseOn = devicesOf(answered).filter((id) => !devices.includes(id));
 
-    const labels = partsInWords(having.map(({ lane }) => lane));
+    const several = brief.devices.length > 1;
+    const labels = someLeft ? having.map(({ lane }) => [several ? devicesInWords(lane) : "", cookiesInWords(lane)].filter(Boolean).join(", ")) : partsInWords(having.map(({ lane }) => lane));
     /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
     const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)");
     const pieces = having
       .map(({ part, answer, stopped, elsewhere }, index) => {
         const how = elsewhere ? "not asked there, as its agent read the instructions" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
-        return { first: !elsewhere && answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}`, note: closed(plainly(retold(part, answer.note))) };
+        return { first: !elsewhere && answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}`, note: closed(plainly(retold(part, answer.note))) };
       })
       .sort((one, other) => Number(other.first) - Number(one.first));
     const room = fairly(pieces.map(({ note }) => note.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
