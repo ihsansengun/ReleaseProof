@@ -1114,6 +1114,32 @@ describe("a test in several browsers at the same time", () => {
     assert.doesNotMatch(lastWords(wideTurns![4]!), /fresh_session|ways to answer|Pages the site/);
   });
 
+  test("finish waits for the pages of the menu a part has not opened only while it was not told to end", async () => {
+    PAGES["/linked"] = html("Linked", `<header><nav><a href="/further">Further</a> <a href="/linked">Linked</a></nav></header><h1>Linked</h1>`);
+    PAGES["/further"] = html("Further", "<h1>Further</h1>");
+    const lastOf = async (taken: number): Promise<{ turns: number; told: boolean; last: string }> => {
+      const budget = new Budget({ ...DEFAULT_LIMITS, maxTokens: 100_000 }, DEFAULT_PRICES);
+      const { outcome, driver } = await ran(
+        { checks: [...checksOf(1), { text: "Any problem.", kind: "report" }], devices: [wide, phone] },
+        {
+          [ON_DESKTOP]: [
+            () => [use("navigate", { url: "/linked" })],
+            () => { budget.record({ input_tokens: taken, output_tokens: 0 }); return [use("find", { query: "Further" })]; },
+            () => [answered("c1"), answered("c2"), finish()],
+          ],
+          [ON_PHONE]: [() => [answered("c1"), answered("c2"), finish()]],
+        },
+        { browsers: 2, budget },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const turns = driver.of(ON_DESKTOP);
+      return { turns: turns.length, told: toldIn(turns).times === 1, last: lastWords(turns.at(-1)!) };
+    };
+    const [early, late] = [await lastOf(1_000), await lastOf(95_000)];
+    assert.deepEqual([early.told, early.turns > 3, /\/further/.test(early.last)], [false, true, true], "with room left it is told of the page");
+    assert.deepEqual([late.told, late.turns], [true, 3]);
+  });
+
   test("each part has as many turns as a test with one browser, whatever the others take", async () => {
     const looks = (count: number): Line[] => Array.from({ length: count }, () => () => [use("read_page")]);
     const short = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(9), "for c4, c5, c6": [...looks(6), () => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, maxTurns: 7 });
