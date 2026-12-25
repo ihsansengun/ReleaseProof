@@ -69,28 +69,49 @@ export const noSuchValue = (accounts: readonly Account[]): string =>
   `Not done: this test has no value of that name. Nothing was entered. ${accounts.length === 0 ? "It has no accounts." : `The accounts it has are ${listed(accounts.map(({ alias }) => alias))}, each with a name, an e-mail address and a password.`}`;
 export const NOT_A_PASSWORD_FIELD = "Not done: a password goes only into a password field of the website under test, and this is not one. Nothing was entered. If the page shows what is typed there, have it hide it first.";
 
+/** Words that name no password by themselves ("signing in with a wrong password"): only where one is introduced ("the password: test"). */
+const ONLY_A_WORD = /^(pass(word|code|phrase)s?|test(ing)?|wrong|incorrect|invalid|bad|false|weak|short|common|simple)$/i;
+const SAID_WRONG = "wrong|incorrect|invalid|bad|false|weak|short|common|simple";
+const REFUSED = "refused|rejected|denied|declined|turned\\s+down|not\\s+(?:accepted|allowed|taken)|invalid|too\\s+(?:short|weak|simple|common|long)";
+/** What makes a password read as somebody's, whatever is said of it: whose it is, or who signs in with it. */
+const SOMEBODYS = /\b(my|our|his|her|their|real|own|actual|correct|right|valid|existing|current|old|former|previous|last|expired|leaked|user\s?names?|admin)\b|@|\b(log|sign)\w*[- ]?in\s+as\b/i;
+
+/** Whether the instructions name this password, and in one place at least not as one that the website is to refuse. */
+function maySomebodyHave(password: string, instructions: string): boolean {
+  const written = password.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const whole = `(?<![\\p{L}\\p{N}])["'\u201c\u2018]?${written}["'\u201d\u2019]?(?![\\p{L}\\p{N}])`;
+  const introduced = new RegExp(`\\bpass(?:word|code|phrase)?\\s*(?:of|:|=${/^(pass|test)/i.test(password) ? "|is" : ""})?\\s*${whole}`, "iu");
+  const named = ONLY_A_WORD.test(password) ? introduced : new RegExp(whole, "iu");
+  const toBeRefused = new RegExp(`\\b(?:${SAID_WRONG})\\s+pass(?:word|code|phrase)\\s*(?:of|like|such\\s+as|:|,)?\\s*${whole}|${whole}[^;]{0,60}?\\b(?:is|be|gets|as)\\s+(?:${REFUSED})\\b`, "iu");
+  return instructions.split(/(?<=[.!?;])\s+|\n/).some((sentence) => named.test(sentence) && (SOMEBODYS.test(sentence) || !toBeRefused.test(sentence)));
+}
+
 /** Why a password the agent did not take from an account of the test's is not entered, or nothing where it may be. */
 export function passwordNotEntered(text: string, { accounts, instructions }: Functional): string | undefined {
   if (accounts.length === 0) return "Not done: this test has no account of its own, so it enters no password. Nothing was entered.";
-  if (text.trim() !== "" && instructions.includes(text.trim())) return "Not done: that password stands in the instructions, so it may be a real person's, and this test signs in with its own made-up accounts only. Nothing was entered.";
+  if (text.trim() !== "" && maySomebodyHave(text.trim(), instructions)) return "Not done: that password stands in the instructions, so it may be a real person's, and this test signs in with its own made-up accounts only. Nothing was entered.";
   return undefined;
 }
 
 /**
- * Puts a password into a password field of the website, in one go: the field is entered, looked at and filled with
- * nothing of the page running in between, so that no page can have it land in a field that shows what it holds. False
- * where it is no such field by then, and nothing was put anywhere.
+ * Puts a password into a password field of the website, in one go: the field is entered, a key is said to go down, and
+ * it is looked at and filled with nothing of the page running in between, so that no page can have it land in a field
+ * that shows what it holds. The page hears of one key, as of a phone's keyboard: that there was one, and not which.
+ * False where it is no such field by then, and nothing was put anywhere.
  */
 export const putPassword = (element: ElementHandle<Element>, value: string, origin: string): Promise<boolean> =>
   element.evaluate(
     (node, { value, origin }) => {
-      // Looked at twice: entering a field is where a page may turn it into another.
-      for (const step of ["enter", "fill"] as const) {
+      const key = { key: "Unidentified", keyCode: 229, bubbles: true, cancelable: true, composed: true };
+      // Looked at before each: entering a field, and a key in it, is where a page may turn it into another.
+      for (const step of ["enter", "key", "fill"] as const) {
         if (!(node instanceof HTMLInputElement) || node.type !== "password" || !node.isConnected || node.disabled || node.readOnly || window.origin !== origin) return false;
         if (step === "enter") node.focus();
+        else if (step === "key") node.dispatchEvent(new KeyboardEvent("keydown", key));
         else Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(node, value);
       }
       node.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText" }));
+      node.dispatchEvent(new KeyboardEvent("keyup", key));
       node.dispatchEvent(new Event("change", { bubbles: true }));
       return true;
     },

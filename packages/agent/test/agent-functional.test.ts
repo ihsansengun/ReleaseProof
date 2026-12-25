@@ -11,7 +11,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
-import { handTo, madeUpAccounts, type Account } from "../src/agent/accounts.ts";
+import { handTo, madeUpAccounts, passwordNotEntered, type Account } from "../src/agent/accounts.ts";
 import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/browser.ts";
 import { changedNothing, changedOf, doesSomething, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
@@ -547,6 +547,54 @@ test("a password goes into a password field of the website and nowhere else, wha
     await at.close();
     await shop.close();
   }
+});
+
+test("a page that listens for keys hears of a password that is put in, and no key says a part of it", async () => {
+  const accounts = madeUpAccounts();
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Welcome</h1>" : `<h1>Join</h1><form method="post" action="/join"><label>Pass <input type="password" name="pass" onkeydown="heard.push(event.type + event.key)" onkeyup="heard.push(event.type + event.key); go.disabled = this.value.length < 8" onchange="heard.push(event.type)"></label><button id="go" disabled>Join</button></form>
+    <label>Opens <input id="opens" type="password" onkeydown="this.type = 'text'"></label><script>var heard = []</script>`));
+  const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
+  const put = async (label: string) => at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(label, new RegExp(`textbox "${label}"`)) }, value: "{{secret:account1.password}}" });
+  try {
+    assert.match(wordsOf(await put("Opens")), /^Not done: a password goes only into a password field/, "a field that opens at the key gets nothing");
+    assert.equal(await at.session.page.evaluate(() => (document.getElementById("opens") as HTMLInputElement).value), "");
+    assert.equal((await put("Pass")).error, false);
+    assert.deepEqual(await at.session.page.evaluate("heard"), ["keydownUnidentified", "keyupUnidentified", "change"]);
+    assert.equal((await at.click("Join")).error, false);
+    assert.equal(new URLSearchParams(shop.writes()[0]!.body).get("pass"), accounts[0]!.password);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("a password that the instructions name as one to be refused may be tried, and one that may be somebody's stays out", () => {
+  const accounts = madeUpAccounts();
+  const entered = (password: string, instructions: string) => passwordNotEntered(password, { accounts, instructions }) === undefined;
+  for (const [password, instructions] of [
+    ["abc", "Check that a password of abc is refused as too short."],
+    ["abc", "Check that the password abc is refused."],
+    ["abc", 'Sign up. Try "abc" as the password: it should be rejected.'],
+    ["12345678", "Check that the common password 12345678 is refused."],
+    ["nope-1", "Sign in with the wrong password nope-1 and check that the page says so."],
+    ["wrong", "Check that signing in with a wrong password shows an error."],
+    ["password", "Sign up with an address and a password. Check that signing in with a wrong password shows an error."],
+    ["Wrong-Password-1", "Check that signing in with a wrong password shows an error."],
+    ["test", "Look at the testing page, then sign up."],
+  ] as const) assert.equal(entered(password, instructions), true, `${password}: ${instructions}`);
+  for (const [password, instructions] of [
+    ["Winter-Garden-7", "Sign in as sam with the password Winter-Garden-7 and look at the orders."],
+    ["winter-garden-7", "Sign in with Winter-Garden-7."],
+    ["Winter-Garden-7", "Sign in with Winter-Garden-7. Check that a wrong password is refused."],
+    ["Winter-Garden-7", "The password is Winter-Garden-7. Check that the password Winter-Garden-7 is refused in capitals."],
+    ["Winter-Garden-7", "Check that my password Winter-Garden-7 is refused."],
+    ["Winter-Garden-7", "Check that her old password Winter-Garden-7 is refused."],
+    ["Winter-Garden-7", "Sign in as anna@company.com with Winter-Garden-7 and check that it is refused."],
+    ["Winter-Garden-7", "Log in as anna, password Winter-Garden-7, and check that she is refused."],
+    ["Winter-Garden-7", "Check that the password Winter-Garden-7 is not refused."],
+    ["password", "Sign in as admin with the password password."],
+    ["abc", "The password is abc."],
+  ] as const) assert.equal(entered(password, instructions), false, `${password}: ${instructions}`);
 });
 
 test("no password but a made-up one is entered: one that stands in the instructions may be a real person's", async () => {
