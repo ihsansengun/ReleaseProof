@@ -11,7 +11,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { askedAfter, BriefDraft, casesOn, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "../src/agent/brief.ts";
 import { MEMBERS } from "../src/agent/browser.ts";
-import { AT_ODDS, calledFor, EVIDENCE_DIR, notOnEach, notSeenOn, OWN_DOING, SEEN_ELSEWHERE, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
+import { AT_ODDS, calledFor, EVIDENCE_DIR, FOUND_THERE, notOnEach, notSeenOn, OWN_DOING, SEEN_ELSEWHERE, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { aheadOf, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
@@ -659,6 +659,9 @@ describe("putting the parts together", () => {
     const beside = merged(check("c1", "could not tell", `Opens. ${SEEN_ELSEWHERE}`, on("d1")), check("c1", "does not hold", "Stays shut.", on("d2")));
     assert.equal(beside.note.includes("[Set by the run"), false, beside.note);
     assert.match(beside.note, /Opens\. \(Its answer named nothing seen on a device that this is asked for on\.\)/);
+    const found = merged(check("c1", "could not tell", `Opens. ${FOUND_THERE}`, on("d1")), check("c1", "does not hold", "Stays shut.", on("d2")));
+    assert.equal(found.note.includes("[Set by the run"), false, found.note);
+    assert.match(found.note, /Opens\. \(Its answer named no view of a device that this is asked for on: only a finding recorded for it was seen there\.\)/);
   });
 
   test("an answer that one part saw on some of its devices alone is said of those, and the others are named", () => {
@@ -1903,6 +1906,25 @@ describe("a test in several browsers at the same time", () => {
     // With one browser an answer is said of the views it names, as ever.
     const alone = await ran({ devices: [wide, phone], checks: checksOf(1) }, { "": [() => [freshOn("d2")], problem("c1"), failed("c1", { views: [1] }), () => [finish()], () => [finish()]] }, { live: false });
     assert.deepEqual([alone.outcome.checks[0]!.status, alone.outcome.checks[0]!.devices], ["does not hold", ["d1"]]);
+  });
+
+  test("a problem seen where an item is asked for, with an answer from elsewhere, is named, and the row says no more than that", async () => {
+    const problem = (more: Block = {}): Line => (turn) => [use("report_finding", { title: "Stays shut", what_was_seen: "Nothing opens.", kind: "other", view: viewIn(turn), check_id: "c2", ...more })];
+    assert.equal(FOUND_THERE, "[Set by the run, not by the agent: this was read as asked for on some devices alone, and the agent's answer names no view of any of them. Only a finding recorded for it was seen there, so it is left as could not tell.]");
+    // Answered from the desktop, then the problem is met on the phone, and the item is not answered again.
+    const late = await withPhone([seenNow("c2", "does_not_hold"), () => [freshOn("d2")], problem(), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.match(late.told[4]!, /Not finished: c2 was read as asked for on d2 \(phone, 412×839\) alone, and your answer to it names nothing you saw there\. So it counts as could_not_tell\./);
+    assert.deepEqual([late.menu.status, late.menu.devices, late.menu.findings, late.menu.note], ["could not tell", ["d1", "d2"], [1], `Words on c2. ${FOUND_THERE}`]);
+    assert.match(late.row("c2"), /\(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. \|$/);
+
+    // Answered from the desktop again, with the problem recorded: its agent hears where it is asked for.
+    const again = await withPhone([() => [freshOn("d2")], problem(), () => [answered("c2", "holds", { views: [1] })], seenNow("c2", "does_not_hold"), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()]]);
+    assert.match(again.told[3]!, /Recorded\. c2 was read as asked for on d2 \(phone, 412×839\) alone, and your answer to it names nothing you saw there\./);
+    assert.deepEqual([again.menu.status, again.menu.note], ["does not hold", "Words on c2."]);
+
+    // A problem of the desktop alone says nothing of the phone, and the sentence stays as it was.
+    const elsewhere = await withPhone([problem(), seenNow("c2", "does_not_hold"), () => [freshOn("d2")], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.deepEqual([elsewhere.menu.status, elsewhere.menu.devices, elsewhere.menu.note], ["could not tell", ["d1"], `Words on c2. ${SEEN_ELSEWHERE}`]);
   });
 
   test("no agent can say of an item that it is not its own: what it could not tell, nobody could", async () => {

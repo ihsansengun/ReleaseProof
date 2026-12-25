@@ -13,7 +13,7 @@ import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
-import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
+import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, FOUND_THERE, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { deviceWords, type Device } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
 
@@ -280,7 +280,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     return after.length === 1 ? ` Not known to have been tried${where} ${after[0]}.` : ` Not each is known to have been tried${where}: ${after.join(" and ")}.`;
   };
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
-  const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)").replace(NOT_SEEN, "(Its answer that it holds named nothing seen on $1.)");
+  const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)").replace(FOUND_THERE, "(Its answer named no view of a device that this is asked for on: only a finding recorded for it was seen there.)").replace(NOT_SEEN, "(Its answer that it holds named nothing seen on $1.)");
   /** A part's note in two: its agent's words, and the sentence of the run's own that code put after them, "" where there is none. What has to be cut is cut from the first alone. */
   const inTwo = (part: number, note: string): { words: string; own: string } => {
     const own = runsOwnIn(note);

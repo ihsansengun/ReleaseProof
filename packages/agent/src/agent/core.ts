@@ -572,6 +572,9 @@ export const AT_ODDS = "[Set by the run, not by the agent: the agent answered th
 /** The note code puts on an answer to a check that is asked for on some devices alone, where nothing says that it was seen on one of them: see `seenWhereAsked`. */
 export const SEEN_ELSEWHERE = "[Set by the run, not by the agent: this was read as asked for on some devices alone, and the agent's answer names nothing it saw on any of them, so it is left as could not tell.]";
 
+/** The same, where the agent recorded a finding for the check on one of those devices, and gave it no answer from there: the report names both, and says that it was seen there. */
+export const FOUND_THERE = "[Set by the run, not by the agent: this was read as asked for on some devices alone, and the agent's answer names no view of any of them. Only a finding recorded for it was seen there, so it is left as could not tell.]";
+
 /**
  * The note code puts on an answer "holds" that one part of a shared test gave, where nothing says that it was seen on each
  * device its check is asked for on there: these are the ones it was not. The report puts such an answer together with
@@ -599,7 +602,7 @@ function seenWhereAsked(check: Check, { devices, cookies }: Brief, findings: rea
 
 /**
  * A passage written in the form of a note of the run's own: the bracket such a note opens with and its first words
- * (`OWN_DOING`, `AT_ODDS`, `SEEN_ELSEWHERE`, `notSeenOn`), in any case, however its letters are spaced or broken up, through the bracket that closes
+ * (`OWN_DOING`, `AT_ODDS`, `SEEN_ELSEWHERE`, `FOUND_THERE`, `notSeenOn`), in any case, however its letters are spaced or broken up, through the bracket that closes
  * it, or to the end where none does. Up to three words may stand between the bracket and those words ("[Also set by
  * the run, …]"): whoever reads such a note takes it for the run's as well.
  */
@@ -1181,8 +1184,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
 
   /** One of the agent's own tools. */
   const namedDevice = (one: Device): string => `${one.id} (${deviceWords(one)})`;
-  /** The devices an item is asked for on, in this browser's part of the test, that its answer names nothing seen on. */
-  const unseenOn = (check: Check): Device[] => brief.devices.filter(({ id }) => askedAfter(check, brief.cookies, id).length > 0 && !check.devices?.includes(id));
+  /** The devices an item is asked for on, in this browser's part of the test, that its answer names nothing seen on: all of them where it does not count for that, whatever finding was recorded there. */
+  const unseenOn = (check: Check): Device[] => brief.devices.filter(({ id }) => askedAfter(check, brief.cookies, id).length > 0 && (check.note.endsWith(SEEN_ELSEWHERE) || !check.devices?.includes(id)));
   /** Those of some items whose answer does not count, though this browser has looked at a device where it would: a view the agent had there may show it, and can be named whatever is left of the test. */
   const canBeNamed = (items: readonly Check[]): Check[] =>
     items.filter((check) => (NOT_SEEN.test(check.note) || check.note.endsWith(SEEN_ELSEWHERE)) && unseenOn(check).some(({ id }) => outcome.devices.some((one) => one.id === id && one.sessions.length > 0)));
@@ -1826,7 +1829,12 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     }
     // A finding may have been tied to a check after the check was answered: the checklist is settled once more.
     settle(checks, findings);
-    seenByFinding();
+    for (const check of seenByFinding()) {
+      const there = findings.filter((finding) => (check.findings.includes(finding.id) || finding.checkId === check.id) && askedAfter(check, brief.cookies, finding.device).length > 0).map((finding) => finding.id);
+      if (there.length === 0 || !check.note.endsWith(SEEN_ELSEWHERE)) continue;
+      check.note = `${check.note.slice(0, -SEEN_ELSEWHERE.length)}${FOUND_THERE}`;
+      check.findings = [...new Set([...check.findings, ...there])];
+    }
     if (outcome.stopped !== undefined) outcome.stopped = keptWords(outcome.stopped);
     // Everything the test wrote down passes once more through what it has read of secrets by its end: a value is
     // taken out of what was written before the field that holds it was seen, and no character that is not seen stays
