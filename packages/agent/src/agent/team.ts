@@ -81,34 +81,41 @@ function askedOn({ words }: CookieAnswer): DeviceKind | undefined {
   return said === undefined ? undefined : deviceSaid(words, said)!.kind;
 }
 
-/** Words that make a device named after them one of several, or the one that is left out: "but not on mobile", "and on a phone". */
-const ONE_OF_MORE = /(?:\b(?:not|never|except|unless|but|only|just|even|especially|than|as|and|or)|n['’]t)(?:\s+for)?\s+$/i;
-const EVERYWHERE = /\b(?:everywhere|elsewhere|both|(?:all|every|each|any)\s+(?:devices?|screens?))\b/i;
-/** Words that may name an answer to a cookie notice. */
-const MAY_ANSWER: Record<CookieAnswer["answer"], string> = { accept: "(?:accept|agree|allow)\\w*", reject: "(?:refus|reject|declin|deny|deni)\\w*", manage: "(?:manag|choos|chose|customi[sz]|setting|preference)\\w*" };
+// Which items are one part's alone. An item that a part leaves to the others is out of the count, so a wrong reading here
+// would hide a check that nobody made. The words that can widen a sentence, or turn it round, are without number ("too",
+// "even when", "and in a normal browser"). So what is let in is a whole sentence of one plain shape, each word of it known
+// here, and any other sentence is every part's to look at.
 
-/** The one answer to a cookie notice some words are said of ("with cookies refused", "after accepting all cookies"). Undefined in any doubt. */
-function answerSaid(words: string): CookieAnswer["answer"] | undefined {
-  const named = COOKIE_ANSWERS.filter((answer) => new RegExp(`\\b${MAY_ANSWER[answer]}`, "i").test(words));
-  if (named.length !== 1) return undefined;
-  const beside = "(?:\\s+[\\w'’-]+){0,3}\\s+";
-  const said = new RegExp(`\\b(?:${MAY_ANSWER[named[0]!]}${beside}cookies?|cookies?${beside}${MAY_ANSWER[named[0]!]})\\b`, "i").exec(words);
-  // "Without accepting cookies", "if cookies are not accepted", "before cookies are accepted".
-  return said === null || /\b(?:before|until)\b/i.test(words) || NOT_SO.test(`${words.slice(0, said.index).split(/\s+/).slice(-4).join(" ")} ${said[0]}`) ? undefined : named[0];
-}
+/** What a sentence of that shape may be about: parts of a page, by one to three of these words. No word for something that is sold, which can be "on the phone" as well. */
+const PART_OF_A_PAGE =
+  "(?:main|side|top|bottom|sticky|menus?|navigation|header|footer|sidebar|logo|page|homepage|basket|cart|checkout|search|filters?|sort|bar|box|field|form|button|call|links?|icons?|tabs?|banner|notice|popup|dialog|chat|map|videos?|images?|pictures?|text|title|headings?|list|gallery|carousel|slider)";
+const DOES = "(?:opens?|closes?|works?|loads?|plays?|appears?|scrolls?|collapses?|(?:is|are) (?:shown|hidden|visible|readable|open|closed|gone)|stays? (?:shown|hidden|visible|open|closed|away))";
+const PLAINLY = `(?:(?:the|an?) )?${PART_OF_A_PAGE}(?: ${PART_OF_A_PAGE}){0,2} ${DOES}`;
+/** A device named at the start of it, with a comma after it. */
+const FIRST_ON: Record<DeviceKind, string> = { desktop: "on (?:desktop|(?:a|the) (?:desktop|laptop|computer)|desktops|laptops)", phone: "on (?:mobile|(?:a|the) (?:mobile )?phone|(?:a|the) smartphone|(?:mobile )?phones|smartphones)" };
+/** And at the end of it, where "on the phone" may be what the sentence is about: a price, an offer. */
+const LAST_ON: Record<DeviceKind, string> = { desktop: "on desktop", phone: "on mobile" };
+const cookiesDone = (done: string, doing: string): string => `(?:with (?:all )?cookies ${done}|when (?:all )?cookies are ${done}|after ${doing} (?:all )?cookies)`;
+/** An answer to a cookie notice, at either end. What "with cookies managed" would mean nobody can say. */
+const AFTER_ANSWER: Partial<Record<CookieAnswer["answer"], string>> = { accept: cookiesDone("accepted", "accepting"), reject: cookiesDone("(?:refused|rejected|declined)", "(?:refusing|rejecting|declining)") };
+
+const isWhole = (text: string, shape: string): boolean => new RegExp(`^(?:${shape})\\.?$`, "i").test(text.trim());
 
 /**
- * Whether an item asks for something on a device, or after an answer to a cookie notice, that a part of the test does
- * not have and another has. Only the item's own words count for that, and only where they name one alone and clearly: the
+ * Whether an item is another part's alone: it asks for something on a device, or after an answer to a cookie notice, that
+ * this part does not have and another has that was given the item too. Only the item's own words count for that. The
  * agent's word for it would take a check it skipped out of the count.
  */
-export function asksAnother(text: string, part: Lane, lanes: readonly Lane[]): boolean {
-  const on = deviceSaid(text);
-  const kind = on === undefined || EVERYWHERE.test(text) || ONE_OF_MORE.test(text.slice(0, on.at)) ? undefined : on.kind;
-  const after = answerSaid(text);
-  const onIt = ({ brief }: Lane): boolean => brief.devices.some((one) => one.kind === kind);
-  const afterIt = ({ brief }: Lane): boolean => brief.cookies?.some((one) => one.answer === after) ?? false;
-  return (kind !== undefined && !onIt(part) && lanes.some(onIt)) || (after !== undefined && !afterIt(part) && lanes.some(afterIt));
+export function asksAnother({ id, text }: Pick<Brief["checks"][number], "id" | "text">, part: Lane, lanes: readonly Lane[]): boolean {
+  const given = lanes.filter(({ brief }) => brief.checks.some((check) => check.id === id));
+  const isOthers = (has: (lane: Lane) => boolean): boolean => !has(part) && given.some(has);
+  return (
+    DEVICE_KINDS.some((kind) => isWhole(text, `${FIRST_ON[kind]}, ${PLAINLY}|${PLAINLY} ${LAST_ON[kind]}`) && isOthers(({ brief }) => brief.devices.some((one) => one.kind === kind))) ||
+    COOKIE_ANSWERS.some((answer) => {
+      const after = AFTER_ANSWER[answer];
+      return after !== undefined && isWhole(text, `${after}, ${PLAINLY}|${PLAINLY} ${after}`) && isOthers(({ brief }) => brief.cookies?.some((one) => one.answer === answer) ?? false);
+    })
+  );
 }
 
 /**
@@ -306,7 +313,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       const answer = outcome.checks.find((one) => one.id === check.id);
       if (!answer) return [];
       const against = outcome.findings.some((finding) => !finding.ownRefusal && (finding.checkId === check.id || answer.findings.includes(finding.id)));
-      return [{ part, lane, answer, stopped: outcome.stopped, elsewhere: answer.notAskedHere === true && !against && asksAnother(check.text, lane, parts.map((one) => one.lane)) }];
+      return [{ part, lane, answer, stopped: outcome.stopped, elsewhere: answer.notAskedHere === true && !against && asksAnother(check, lane, parts.map((one) => one.lane)) }];
     });
     // A problem with it that a part recorded which was not given the item counts against it as one of its own parts' does.
     const fromOthers = [...new Set(outcomes.flatMap((outcome, part) => (having.some((one) => one.part === part) ? [] : outcome.findings.flatMap((finding) => (finding.checkId === check.id && !finding.ownRefusal ? renumbered[part]!.get(finding.id)! : [])))))].sort((one, other) => one - other);
@@ -503,7 +510,7 @@ export function laneWords(lanes: readonly Lane[], part: number): string {
     "The others carry out the rest:",
     ...others,
     "Do not do their part, and do not write that it was not done: what they record is put together with what you record. A problem you come upon that belongs to an item of theirs is still yours to record, with that item's id. Say what you saw, never what another part may show. Every limit in the instructions holds for you as well.",
-    "An item can ask for something on a device, or after an answer to a cookie notice, that is in another part alone. Answer it could_not_tell with not_asked_here set to true, and say so in its note. Only an item whose own words name that device or that answer is one: any other is yours as well. Never use that for something you could have looked at and did not.",
+    `An item can ask for something on a device, or after an answer to a cookie notice, that is in another part alone. Answer it could_not_tell with not_asked_here set to true, and say so in its note. Only an item that says so in so many plain words is one ("On mobile, the menu opens.", "The basket works with cookies refused."): any other is yours as well. Never use that for something you could have looked at and did not.`,
     "What the test may cost and how long it may take is shared by all of you, and can run out while you are at work. So give an item its answer with update_checklist as soon as you have it, in the same reply as your next step. When you are told to end, end.",
     "Findings are numbered across all parts, so your numbers may have gaps. Fresh sessions are few, and shared: open one only for what your part calls for, or to look again at a finding of yours.",
   ].join("\n");
@@ -659,7 +666,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         },
         // What the pictures may take of memory is shared as well.
         views: new Views(Math.floor(MOST_BYTES / lanes.length)),
-        asksAnother: (text) => asksAnother(text, lane, lanes),
+        asksAnother: (check) => asksAnother(check, lane, lanes),
         isItem: (id) => begun.brief.checks.some((check) => check.id === id),
         nextFinding: () => (findings += 1),
         hasToEnd: ({ usage, model }, turnsLeft) => {

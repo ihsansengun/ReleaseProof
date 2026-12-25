@@ -14,7 +14,7 @@ import { MEMBERS } from "../src/agent/browser.ts";
 import { AT_ODDS, EVIDENCE_DIR, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { aheadOf, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
+import { aheadOf, asksAnother, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
 import { MOST_BYTES, Views } from "../src/agent/views.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
@@ -264,24 +264,56 @@ describe("putting the parts together", () => {
     return mergeOutcomes(worded, lanesOf(worded, most).map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: [{ ...lane.brief.checks[0]!, findings: [], devices: lane.brief.devices.map((one) => one.id), ...answer(lane) }], ...more }) }))).checks[0]!;
   };
 
-  test("an item that asks for a device or a cookie answer of another part alone is left to that part, and only where its own words say so", () => {
-    const flagged = { status: "could not tell" as const, note: "I ran out of time for this one.", notAskedHere: true as const };
-    /** What an item comes to where the part on the desktop says that it is not asked there, and the phone's saw it hold. */
-    const onDevices = (text: string) => together(text, two, 2, (lane) => (lane.brief.devices[0]!.id === "d1" ? flagged : { status: "holds", note: "Opens." })).status;
-    for (const text of ["On mobile, the menu opens.", "The menu opens on a phone", "On a mobile phone the menu opens.", "The banner does not cover the menu on mobile.", "The menu opens on mobile devices."]) assert.equal(onDevices(text), "holds", text);
-    for (const text of ["Item 1.", "The Phones category opens.", "The mobile menu opens.", "On mobile the menu opens as on desktop.", "The menu opens on desktop.", "The menu opens everywhere, on mobile too.", "The menu opens, but not on mobile.", "The menu opens on desktop and on mobile.", "The offer on phones shows.", "The offer on the phone page shows.", "The menu opens on a phone and a tablet."]) assert.equal(onDevices(text), "could not tell", text);
+  const flagged = { status: "could not tell" as const, note: "I ran out of time for this one.", notAskedHere: true as const };
+  const answers = briefOf(1, 0, { cookies: [said("accept"), said("reject")] });
+  /** Whether any part of a test on two devices, or after two cookie answers, may leave an item in these words to the others: one says that it is not asked there, and the other saw it hold. */
+  const mayBeLeft = (text: string): boolean =>
+    [two, answers].some((brief) => lanesOf(brief, 2).some((_lane, skips) => {
+      let part = 0;
+      return together(text, brief, 2, () => (part++ === skips ? flagged : { status: "holds", note: "Opens." })).status !== "could not tell";
+    }));
 
-    const answers = briefOf(1, 0, { cookies: [said("accept"), said("reject")] });
-    /** The same where the part that refused cookies says so, and the one that accepted them saw it hold. */
-    const onAnswers = (text: string) => together(text, answers, 2, (lane) => (lane.brief.cookies![0]!.answer === "reject" ? flagged : { status: "holds", note: "Plays." })).status;
-    for (const text of ["With cookies accepted, the video plays.", "The video plays after accepting all cookies.", "Once the cookies are accepted the video plays."]) assert.equal(onAnswers(text), "holds", text);
-    for (const text of ["Item 1.", "The video plays after refusing cookies.", "The video plays without accepting cookies.", "The video plays if cookies are not accepted.", "The video plays before cookies are accepted.", "Cookies can be accepted and refused.", "The terms can be accepted.", "The video plays."]) assert.equal(onAnswers(text), "could not tell", text);
+  test("an item is left to another part only where it is one plain sentence with that part's device or cookie answer at its start or its end", () => {
+    const onDevices = (text: string, skips = "d1") => together(text, two, 2, (lane) => (lane.brief.devices[0]!.id === skips ? flagged : { status: "holds", note: "Opens." })).status;
+    for (const text of ["On mobile, the menu opens.", "The menu opens on mobile.", "the menu opens on mobile", "On a phone, the menu opens.", "On the phone, the main menu opens.", "On smartphones, the search bar is shown.", "On mobile, filters open."]) assert.deepEqual([onDevices(text), onDevices(text, "d2")], ["holds", "could not tell"], text);
+    for (const text of ["On desktop, the menu opens.", "The side menu is hidden on desktop.", "On the laptop, the menu opens."]) assert.deepEqual([onDevices(text), onDevices(text, "d2")], ["could not tell", "holds"], text);
 
-    // Of a device and an answer together, a part that lacks one of them is not asked.
-    const four = briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] });
-    assert.equal(together("On mobile, with cookies refused, the video stays away.", four, 4, (lane) => (lane.brief.devices[0]!.id === "d2" && lane.brief.cookies![0]!.answer === "reject" ? { status: "holds", note: "It does." } : flagged)).status, "holds");
-    // And where no part of the test has what the item names, it is nobody's.
+    const onAnswers = (text: string, skips: string) => together(text, answers, 2, (lane) => (lane.brief.cookies![0]!.answer === skips ? flagged : { status: "holds", note: "Plays." })).status;
+    for (const text of ["With cookies accepted, the video plays.", "The video plays after accepting all cookies.", "When all cookies are accepted, the video plays."]) assert.deepEqual([onAnswers(text, "reject"), onAnswers(text, "accept")], ["holds", "could not tell"], text);
+    for (const text of ["With cookies refused, the basket works.", "The basket works with cookies refused.", "After rejecting cookies, the chat stays hidden.", "The chat stays hidden when cookies are declined."]) assert.deepEqual([onAnswers(text, "accept"), onAnswers(text, "reject")], ["holds", "could not tell"], text);
+
+    // Where no part of the test has what the item names, it is nobody's. Nor is it another's where that part was not given it.
     assert.equal(together("With cookies refused, the menu opens.", two, 2, (lane) => (lane.brief.devices[0]!.id === "d1" ? flagged : { status: "holds", note: "Opens." })).status, "could not tell");
+    const lanesNow = lanesOf(briefOf(1, 1, { cookies: [said("accept"), said("reject")] }), 2);
+    assert.deepEqual(lanesNow.map((lane) => lane.brief.checks.length), [2, 1]);
+    assert.equal(asksAnother({ id: "c2", text: "With cookies refused, the chat stays hidden." }, lanesNow[0]!, lanesNow), false);
+    assert.equal(asksAnother({ id: "c1", text: "With cookies refused, the chat stays hidden." }, lanesNow[0]!, lanesNow), true);
+  });
+
+  test("one word more than the plain sentence has, whatever it is and wherever it stands, and every part is to look", () => {
+    for (const plain of ["The menu opens on mobile.", "On mobile, the menu opens.", "The menu opens with cookies refused.", "After accepting cookies, the menu opens."]) {
+      assert.equal(mayBeLeft(plain), true, plain);
+      const words = plain.slice(0, -1).split(" ");
+      for (const more of ["too", "also", "even", "both", "same", "not", "only", "whether", "including", "PC", "web", "tablet", "and", "as", "zebra", "(", "; it", ", desktop", ". It"])
+        for (let at = 0; at <= words.length; at += 1) {
+          const text = `${[...words.slice(0, at), more, ...words.slice(at)].join(" ")}.`.replace(/ ([;,.])/g, "$1");
+          assert.equal(mayBeLeft(text), false, text);
+        }
+    }
+  });
+
+  test("no item that a person would have every part look at may be left to another", () => {
+    for (const text of [
+      ...["The menu opens on mobile too.", "The menu also opens on mobile.", "The menu opens, also on mobile.", "The menu opens on mobile as well.", "The menu opens, including on mobile.", "The page loads fast, above all on mobile.", "The page has to work, mainly on mobile."],
+      ...["The header stays in view while scrolling. On mobile it collapses.", "The header shows the logo; on mobile it is smaller.", "The basket shows the right count (on mobile, behind an icon).", "The menu lists the same categories on mobile as in the full version."],
+      ...["On mobile, on PC and on tablet the menu opens.", "The menu opens on PC, on mobile.", "The menu opens on mobile, PC.", "On mobile and PC the menu opens.", "On mobile, and in the wide window, the menu opens.", "The menu opens on mobile and in a normal browser.", "The menu opens on mobile, on desktop.", "The menu opens on both.", "The text is readable on mobile and everywhere else.", "The menu opens except on mobile.", "The page looks fine on mobile devices and big screens.", "If the menu opens on mobile, it opens on the big screen."],
+      // What is sold may be a phone or a laptop.
+      ...["The sale price is shown on the laptop.", "The discount is shown on the phone.", "There is a two year warranty on the phone.", "The price on the laptop is the one in the basket.", "The badge on a phone with an offer is red.", "The Phones category opens.", "The offer on the phone page shows."],
+      ...["The basket works regardless of whether cookies are accepted.", "The basket works no matter if you accept cookies.", "The basket works even when cookies are accepted.", "The page works the same after accepting cookies as it did before.", "The basket works. After accepting cookies the chat appears.", "The basket works with cookies accepted too.", "The basket works both with cookies accepted and without.", "The basket works with cookies accepted or not.", "The basket works with cookies accepted and with them declined."],
+      // The notice itself is what is looked at, or something else that is called so.
+      ...["The cookie notice has a button to accept all cookies.", "The notice explains what happens when you accept cookies.", "The link to refuse cookies is as clear as the other one.", "The cookie settings link in the footer works.", "The shop has chocolate cookies to choose from.", "Cookies can be refused from the notice.", "The page lists cookies and allows comments.", "The video plays before cookies are accepted.", "The video plays without accepting cookies.", "The terms can be accepted."],
+      ...["Item 1.", "The menu opens.", "On mobile", "The menu opens on mobile. With cookies refused the chat stays hidden."],
+    ]) assert.equal(mayBeLeft(text), false, text);
   });
 
   test("what stands of an item that was left to another part: that part's answer, why, and never what a part recorded against it unsaid", () => {
@@ -1163,7 +1195,7 @@ describe("a test in several browsers at the same time", () => {
     assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell", "holds", "holds"]);
     assert.match(outcome.checks[0]!.note, /With cookies refused: could not tell\. I ran out of time for this one\./);
     const [, after, later] = driver.of("with cookies refused").map(lastWords);
-    assert.match(after!, /c1 does not name, in its own words, a device or a cookie answer that another part alone has: it is yours as well, and counts as could not tell\./);
+    assert.match(after!, /c1 does not say in so many plain words that it is for a device or a cookie answer of another part alone: it is yours as well, and counts as could not tell\./);
     assert.doesNotMatch(later!, /it is yours as well/);
   });
 
