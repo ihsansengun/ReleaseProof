@@ -382,7 +382,7 @@ function changedLines(changed: Changed | undefined): string[] {
   const { accounts, forms, others, byPage, notKnown = [] } = changed;
   const lines: string[] = [];
   if (accounts.length + forms.length + others.length > 0) lines.push("What was sent stays on the website: this test deletes nothing. That the website answered says that it was reached, not that it did what was asked.", "");
-  else lines.push("The agent gave the website no account, and sent no form and no other change.", "");
+  else lines.push("The record of what the agent sent the website holds no account, no form and no other change.", "");
   if (accounts.length > 0) lines.push(`Made-up accounts whose address the website was given: ${accounts.length} of the ${WRITE_LIMITS.accounts} a test may use.`, "", ...accounts.map(({ address, step, taken }) => `- ${inCode(address)}, first at step ${step}: ${TAKEN[taken]}.`), "");
   if (forms.length > 0) lines.push(`Forms sent: ${forms.length}.`, "", ...forms.map(({ step, page, requests }) => `- Step ${step}${page === undefined ? "" : `, on ${inCode(page)}`}: ${requests.slice(0, 5).map(requestWords).join("; ")}${requests.length > 5 ? `; and ${requests.length - 5} more` : ""}.`), "");
   if (others.length > 0) lines.push(`Other changes the agent's actions sent, such as a basket that a script fills: ${others.length}.`, "", ...others.map((one) => `- Step ${one.step}: ${requestWords(one)}.`), "");

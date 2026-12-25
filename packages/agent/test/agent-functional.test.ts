@@ -2,7 +2,8 @@
 // websites are made up and answer on this machine only, and each keeps what really reached it, so that what the run
 // says it sent is held against what arrived. A scripted model, and one real browser at a time.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { Pacer, Safeguards, WRITE_LIMITS } from "../src/execute/safeguards.ts";
+import { Pacer, Safeguards, WRITE_LIMITS, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -545,13 +546,15 @@ class Scripted implements Driver {
   async close(): Promise<void> {}
 }
 
+/** The reading of plain instructions, as a model gives it. */
+const READ = { summary: "Use the shop", checks: [{ text: "The shop works.", kind: "verify" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [] };
 const PULL = { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] };
 /** Carries out one functional test on a website, from its instructions to its report, and gives back all of what it left. */
 async function play(baseUrl: string, instructions: string, script: Line[], { brief = {}, settings = {}, options = {} }: { brief?: Record<string, unknown>; settings?: Record<string, unknown>; options?: Partial<AgentOptions> } = {}) {
   const outDir = mkdtempSync(path.join(tmpdir(), "rp-functional-"));
   const manifest = Manifest.parse({ baseUrl, ...FUNCTIONAL, startPath: "/", ...settings });
   const budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
-  const driver = new Scripted({ summary: "Use the shop", checks: [{ text: "The shop works.", kind: "verify" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...brief }, script);
+  const driver = new Scripted({ ...READ, ...brief }, script);
   const liveDir = path.join(outDir, "live");
   const outcome = await runAgent({ instructions, manifest, driver, budget, outDir, live: new LiveLog(liveDir), ...options });
   const report = agentReport(outcome, { ticketKey: "T", pullRequest: PULL, manifest, model: "scripted", budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
@@ -706,6 +709,207 @@ test("what else the instructions rule out is held by code in the whole test, and
     assert.equal(report.agent.changed!.forms.length, 1);
     assert.match(text, /^- Step \d+: Something was not done or sent: the instructions for this test rule it out\.$/m);
   } finally {
+    await shop.close();
+  }
+});
+
+// ---- how the website took it, and what is said of that ------------------------------------------------------------
+
+const JOIN = `<h1>Join</h1><form method="post" action="/join"><label>Email <input name="email"></label><label>Password <input name="p" type="password"></label><button>Sign up</button></form>`;
+
+test("a sign-up answered with an error, late, or not at all is told and written down as that, and is sent once", async () => {
+  const how = { answer: (_: ServerResponse): void => undefined };
+  const shop = await site((hit, response) => (hit.method === "POST" ? how.answer(response) : page(response, JOIN)));
+  // Sent by the page's own script, so that the page stays and the step ends before the answer.
+  const scripted = JOIN.replace("<form ", `<form onsubmit="event.preventDefault(); fetch('/join', { method: 'POST', body: new URLSearchParams(new FormData(this)) }).then((r) => { document.querySelector('h1').textContent = 'Answered ' + r.status })" `);
+  const byScript = await site((hit, response) => (hit.method === "POST" ? how.answer(response) : page(response, scripted)));
+  const signUp = (baseUrl: string, ...more: Line[]) => play(baseUrl, "Sign up.", [look, withAccount("Sign up"), ...more, () => end()]);
+  try {
+    how.answer = (response) => page(response, "<h1>Something went wrong</h1>", 500);
+    const error = await signUp(shop.baseUrl);
+    assert.match(error.after(2), /a form, POST "\/join", answered with an error \(500\): the website may have taken it all the same, so look at what the website shows before you send it again\./);
+    assert.deepEqual(error.report.agent.changed!.accounts, [{ address: "{{secret:account1.email}}", step: 7, taken: "error" }]);
+    assert.match(error.text, /^- `\{\{secret:account1\.email\}\}`, first at step 7: the website answered with an error\.$/m);
+    assert.match(error.text, /^- Step 7, on `\/`: POST `\/join`, answered with an error \(500\)\.$/m);
+
+    how.answer = (response) => void setTimeout(() => page(response, "ok"), 4_000);
+    const late = await signUp(byScript.baseUrl, () => [use("wait", { duration: 5 })]);
+    assert.match(late.after(2), /a form, POST "\/join", to which no answer was seen yet: the website may have taken it all the same/);
+    assert.match(late.after(3), /\[The website has now answered what it had not: POST "\/join", answered with 200\. 19 of the 20/);
+    assert.equal(late.report.agent.changed!.forms[0]!.taken, "answered");
+
+    how.answer = () => undefined;
+    const never = await signUp(byScript.baseUrl);
+    assert.deepEqual(never.report.agent.changed!.forms, [{ step: 7, page: "/", requests: [{ method: "POST", path: "/join" }], taken: "tried" }]);
+    assert.equal(never.report.agent.changed!.accounts[0]!.taken, "tried");
+    assert.match(never.text, /^- Step 7, on `\/`: POST `\/join` \(tried; no answer was seen, so it may or may not have arrived\)\.$/m);
+    for (const played of [error, late, never]) assert.equal(played.outcome.stopped, undefined);
+    assert.equal(shop.writes().length, 1);
+    assert.equal(byScript.writes().length, 2, "each was sent once");
+  } finally {
+    await shop.close();
+    await byScript.close();
+  }
+});
+
+test("a live connection is closed, the page works otherwise, and the agent and the report say so", async () => {
+  const shop = await site((hit, response) => page(response, hit.path === "/more" ? "<h1>More</h1>" : `<h1>Shop</h1><p id="p">No price yet</p><button onclick="document.querySelector('h1').textContent = 'Pressed'">Press me</button><a href="/more">More</a><script>const s = new WebSocket(location.origin.replace("http", "ws") + "/prices"); s.onmessage = (m) => { p.textContent = m.data }; s.onclose = () => { p.textContent = "Offline" };</script>`));
+  let upgrades = 0;
+  shop.server.on("upgrade", (_, socket) => { upgrades += 1; socket.destroy(); });
+  try {
+    const { outcome, report, text, after } = await play(shop.baseUrl, "Look at the shop.", [look, press("Press me"), () => [use("get_page_text")], (turn) => { assert.match(told(turn), /Pressed\s+Offline/); return look(); }, press("More", "link"), () => end()]);
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(upgrades, 0, "the website was never asked for one");
+    assert.match(after(0), /\[This run refused 1 request .*GET "\/prices" \(websocket;/);
+    assert.match(text, /^- GET \/prices \(websocket\): .+$/m);
+    // The website was sent nothing, and nothing went by unseen: that is known.
+    assert.equal(report.agent.changed!.notKnown, undefined);
+    assert.match(text, /^Nothing: the website was given no account, and no form or other change was sent to it\.$/m);
+  } finally {
+    await shop.close();
+  }
+});
+
+test("that nothing was changed is said only where it is known", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Shop</h1><a href="/?add-to-cart=12">Take one</a><form action="/vote"><label>Choice <input name="choice"></label><button>Vote</button></form><form action="/find" role="search"><label>Search <input name="q"></label><button>Search</button></form>`));
+  const noisy = await site((hit, response) => page(response, hit.method === "POST" ? "ok" : `<h1>Shop</h1><script>fetch("/visits", { method: "POST" }); setTimeout(() => fetch("/visits", { method: "POST" }), 300);</script>`));
+  try {
+    const search = await play(shop.baseUrl, "Search the shop.", [look, press("Search"), () => end()]);
+    assert.match(search.text, /^Nothing: the website was given no account/m);
+    const opened = await play(shop.baseUrl, "Use the shop.", [look, press("Take one", "link"), press("Vote"), () => end()]);
+    assert.deepEqual(opened.report.agent.changed!.notKnown, ["address that acts", "form as an address"]);
+    assert.doesNotMatch(opened.text, /^Nothing:/m);
+    assert.match(opened.text, /^The record of what the agent sent the website holds no account, no form and no other change\.$/m);
+    assert.match(opened.text, /^Whether anything else was changed is not known\. An address was opened whose own words say that it does something, such as adding to a basket\. What it did is not recorded\. A form that does not read as a search was sent as an address \(with GET\)\. What it did is not recorded\.$/m);
+    const own = await play(noisy.baseUrl, "Look at the shop.", [() => [use("wait", { duration: 1 })], () => end()]);
+    assert.deepEqual(own.report.agent.changed!.byPage, [{ method: "POST", path: "/visits", times: 2 }]);
+    assert.match(own.text, /^Sent by the website's own pages, by themselves:\n\n- POST `\/visits`, 2 times$/m);
+    assert.doesNotMatch(own.text, /^Nothing:/m);
+  } finally {
+    await shop.close();
+    await noisy.close();
+  }
+});
+
+// ---- ordinary pages -----------------------------------------------------------------------------------------------
+
+test("an ordinary shop can be used: a basket by script and by form, a checkout with a test card, and a contact form", async () => {
+  const lines: string[] = [];
+  const shop = await site((hit, response) => {
+    if (hit.method === "POST" && hit.path === "/api/basket") {
+      lines.push("Tea");
+      response.writeHead(201, { "content-type": "application/json" });
+      return response.end(JSON.stringify({ count: lines.length }));
+    }
+    if (hit.method === "POST" && hit.path === "/basket") return void (lines.push("Coffee"), sendTo(response, "/basket"));
+    if (hit.method === "POST" && hit.path === "/order") return sendTo(response, "/thanks");
+    if (hit.method === "POST" && hit.path === "/contact") return page(response, "<h1>Thank you for writing to us</h1>");
+    if (hit.path === "/basket") return page(response, `<h1>Your basket</h1><ul>${lines.map((line) => `<li>${line} <button onclick="fetch('/api/basket/1', { method: 'DELETE' })">Remove ${line}</button></li>`).join("")}</ul><a href="/pay">To the checkout</a>`);
+    if (hit.path === "/pay") return page(response, `<h1>Checkout</h1><form method="post" action="/order"><p>Test mode: no card is charged.</p><label>Name <input name="name"></label><label>Email <input name="email" type="email"></label><label>Card number <input name="cardnumber" autocomplete="cc-number"></label><label>Expiry <input name="exp" autocomplete="cc-exp"></label><label>CVC <input name="cvc" autocomplete="cc-csc"></label><button>Pay now</button></form>`);
+    if (hit.path === "/contact") return page(response, `<h1>Contact us</h1><form method="post" action="/contact"><label>Your email <input name="email" type="email"></label><label>Message <textarea name="message"></textarea></label><button>Send message</button></form>`);
+    if (hit.path === "/thanks") return page(response, "<h1>Order 1001 received</h1>");
+    return page(response, `<h1>Shop</h1><p id="count">0 items</p><button onclick="fetch('/api/basket', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 1 }) }).then((r) => r.json()).then((b) => { count.textContent = b.count + ' items' })">Add tea to basket</button><form method="post" action="/basket"><button>Add coffee to basket</button></form>`);
+  });
+  try {
+    const { outcome, report, text, after, everything } = await play(shop.baseUrl, "Fill the basket, order with a test card, then send the contact form.", [
+      look,
+      press("Add tea to basket"),
+      press("Add coffee to basket"),
+      press("Remove Tea"),
+      look,
+      press("To the checkout", "link"),
+      (turn) => [
+        ...enter(turn, /textbox "Name"/, "{{secret:account1.name}}"),
+        ...enter(turn, /textbox "Email"/, "{{secret:account1.email}}"),
+        use("left_click", at(refIn(turn, /textbox "Card number"/))), use("type", { text: "4242 4242 4242 4242" }),
+        use("left_click", at(refIn(turn, /textbox "Expiry"/))), use("type", { text: "12/30" }),
+        use("left_click", at(refIn(turn, /textbox "CVC"/))), use("type", { text: "123" }),
+        use("left_click", at(refIn(turn, /button "Pay now"/))),
+      ],
+      go("/contact"),
+      (turn) => [...enter(turn, /textbox "Your email"/, "{{secret:account1.email}}"), ...enter(turn, /textbox "Message"/, "This is a test. Please ignore it."), use("left_click", at(refIn(turn, /button "Send message"/)))],
+      () => end(),
+    ]);
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(shop.writes().map(({ method, path }) => `${method} ${path}`), ["POST /api/basket", "POST /basket", "POST /order", "POST /contact"], after(7));
+    assert.match(after(4), /this control deletes, removes or cancels something/);
+    assert.match(after(7), /Order 1001 received|"\/thanks"/);
+    const order = new URLSearchParams(shop.writes()[2]!.body);
+    assert.equal(order.get("cardnumber"), "4242 4242 4242 4242");
+    assert.match(order.get("name")!, /^Test /);
+    const { accounts, forms, others } = report.agent.changed!;
+    assert.deepEqual([accounts.length, forms.map(({ requests }) => requests[0]!.path), others.map(({ path, status }) => [path, status])], [1, ["/basket", "/order", "/contact"], [["/api/basket", 201]]]);
+    assert.match(text, /^Other changes the agent's actions sent, such as a basket that a script fills: 1\.$/m);
+    assert.match(text, /^What was sent stays on the website: this test deletes nothing\. That the website answered says that it was reached, not that it did what was asked\.$/m);
+    inNone(everything, order.get("email")!);
+  } finally {
+    await shop.close();
+  }
+});
+
+// ---- the command, as a run is started ------------------------------------------------------------------------------
+
+/** A stand-in for the model API on this machine: it gives the reading of the instructions, then each line of the script. */
+async function standIn(brief: Record<string, unknown>, script: Line[]) {
+  const server = createServer((request, response) => {
+    let raw = "";
+    request.on("data", (piece) => (raw += piece));
+    request.on("end", async () => {
+      const body = JSON.parse(raw) as Turn & { stream?: boolean };
+      const message = { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", stop_sequence: null };
+      if (!body.stream) return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...message, content: await (script.shift() ?? (() => end()))(body), stop_reason: "tool_use", usage: { input_tokens: 0, output_tokens: 10 } }));
+      const events: [string, object][] = [
+        ["message_start", { message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 } } }],
+        ["content_block_start", { index: 0, content_block: { type: "text", text: "" } }],
+        ["content_block_delta", { index: 0, delta: { type: "text_delta", text: JSON.stringify(brief) } }],
+        ["content_block_stop", { index: 0 }],
+        ["message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 0 } }],
+        ["message_stop", {}],
+      ];
+      response.writeHead(200, { "content-type": "text/event-stream" }).end(events.map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`).join(""));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve()))) };
+}
+
+test("the command carries out a functional test from the manifest and the options a hosted run gives it", async () => {
+  const club = members();
+  const shop = await site(club.answer);
+  const api = await standIn({ ...READ, checks: [{ text: "A visitor can sign up.", kind: "verify" }] }, [go("/join"), withAccount("Sign up"), () => end()]);
+  const dir = mkdtempSync(path.join(tmpdir(), "rp-functional-cli-"));
+  const file = (name: string, content: unknown): string => {
+    writeFileSync(path.join(dir, name), JSON.stringify(content));
+    return path.join(dir, name);
+  };
+  try {
+    const child = spawn(process.execPath, ["--import", "tsx", path.join(import.meta.dirname, "..", "src", "cli.ts"), "run",
+      "--ticket", file("ticket.json", { key: "T-1", fields: { summary: "Sign up", description: "Check that a visitor can sign up." } }),
+      "--pr-file", file("pr.json", PULL),
+      "--manifest", file("manifest.yml", { baseUrl: shop.baseUrl, startPath: "/", scope: "functional", writes: "all", testAccounts: "sign-up", confine: true, thirdPartyAssets: true }),
+      "--allow-sha-mismatch", "--out", path.join(dir, "out"), "--core", "agent", "--browsers", "2", "--concurrency", "2", "--questions", "assume", "--live", path.join(dir, "live")], {
+      cwd: path.join(import.meta.dirname, ".."),
+      env: { ...process.env, ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_AUTH_TOKEN: "", RELEASEPROOF_CORE: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 90_000,
+    });
+    let said = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (piece) => (said += piece));
+    assert.equal(await new Promise((resolve) => child.on("close", resolve)), 0, said);
+    const run = JSON.parse(readFileSync(path.join(dir, "out", "run.json"), "utf8")) as { safeguards: RunSafeguards; stopped?: string };
+    assert.equal(run.stopped, undefined);
+    assert.equal(club.signedUp(), 1);
+    // What the record of every run holds, at its top level, in the form it always had.
+    assert.equal(run.safeguards.scope, "functional");
+    assert.deepEqual(run.safeguards.created, {
+      accounts: [{ address: "{{secret:account1.email}}", scenario: "agent", attempt: "first", step: 8 }],
+      submissions: [{ scenario: "agent", attempt: "first", step: 8, tool: "click", page: "/join", form: "/join", requests: [{ method: "POST", path: "/join", status: 303 }] }],
+      writes: [],
+    });
+    const left = { "run.json": JSON.stringify(run), "the report": readFileSync(path.join(dir, "out", "report.md"), "utf8"), "the live log": readFileSync(path.join(dir, "live", "events.jsonl"), "utf8"), "the console": said };
+    for (const value of [...club.known].flat()) inNone(left, value);
+  } finally {
+    await api.close();
     await shop.close();
   }
 });
