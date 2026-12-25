@@ -306,6 +306,10 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     return { ...kept, seen: `${sentence(kept.seen)} (Also recorded ${others.map(({ part }) => names[part]).join("; ")}.)`, also: others.map(seenAs) };
   });
 
+  /** Where a part looked: on what, and after which answer to a cookie notice. */
+  const placeOf = (lane: Lane, part: number): string => [brief.devices.length > 1 ? devicesInWords(lane) : "", cookiesInWords(lane)].filter(Boolean).join(", ") || names[part]!;
+  /** The items that a part left to the others, by where it looked. Named in the outcome whatever their words are: that they ask for nothing there is how its agent read them. */
+  const leftOut = new Map<string, Set<string>>();
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
   const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)");
   const mergedCheck = (check: Brief["checks"][number]): Check => {
@@ -336,6 +340,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       return told({ ...kept, note: retold(part, answer.note), findings: linked });
     }
     // An item whose own words ask something of another part alone is that part's to answer. Where each says so, nobody could tell.
+    for (const { lane, part, elsewhere } of having) if (elsewhere) leftOut.set(placeOf(lane, part), (leftOut.get(placeOf(lane, part)) ?? new Set()).add(check.id));
     const asked = having.filter(({ elsewhere }) => !elsewhere);
     const said = (status: Check["status"]) => asked.filter(({ answer }) => answer.status === status);
     const status: Check["status"] = asked.length === 0 ? "could not tell" : said("does not hold").length > 0 ? "does not hold" : said("holds").length === asked.length ? "holds" : said("not checked").length === asked.length ? "not checked" : "could not tell";
@@ -346,7 +351,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     const otherwiseOn = devicesOf(answered).filter((id) => !devices.includes(id));
 
     const several = brief.devices.length > 1;
-    const labels = someLeft ? having.map(({ lane }) => [several ? devicesInWords(lane) : "", cookiesInWords(lane)].filter(Boolean).join(", ")) : partsInWords(having.map(({ lane }) => lane));
+    const labels = someLeft ? having.map(({ lane, part }) => placeOf(lane, part)) : partsInWords(having.map(({ lane }) => lane));
     const pieces = having
       .map(({ part, answer, stopped, elsewhere }, index) => {
         const how = elsewhere ? "not asked there, as its agent read the instructions" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
@@ -369,7 +374,12 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       steps[numbers[part]![at]! - 1] = { ...step, input, summary: step.tool.endsWith("_finding") ? retold(part, step.summary) : step.summary, browser: part + 1 };
     }
 
-  const untried = [...cookiesSaid(brief, parts), ...endedInTime(parts, names)];
+  const checks = brief.checks.map(mergedCheck);
+  const untried = [
+    ...cookiesSaid(brief, parts),
+    ...[...leftOut].map(([place, items]) => `Not looked at ${place}: ${[...items].join(", ")}. That is how the agent there read the instructions: as asking for ${items.size === 1 ? "it" : "them"} elsewhere alone.`),
+    ...endedInTime(parts, names),
+  ];
   const environments = outcomes.flatMap(({ environment }) => environment ?? []);
   const environment = Object.fromEntries(Object.entries(environments[0] ?? {}).filter(([key, value]) => environments.every((one) => one[key as keyof typeof one] === value)));
   const stopped = whyStopped(parts, names);
@@ -388,7 +398,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   return {
     instructions: first.instructions,
     brief,
-    checks: brief.checks.map(mergedCheck),
+    checks,
     findings,
     ...(summary === undefined ? {} : { summary }),
     ...(stopped === undefined ? {} : { stopped }),

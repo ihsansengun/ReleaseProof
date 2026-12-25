@@ -894,8 +894,13 @@ nothing of this.
 in one, it does not hold, and the report names that device; the others are named beside it with their own answer.
 Anything else is "could not tell", or "not checked" where nobody got to it. An item can ask something of one device
 or one cookie answer alone: the agent of another part says that it was not asked there, and that part does not count.
-Code accepts that only where the item's own words clearly name a device or an answer that another part has and this one
-does not. In any doubt it counts as "could not tell". A problem counts against the item it belongs to, whichever part
+Code accepts that only for an item of one plain shape: a sentence that says one thing of a part of the page, with one
+device or one answer at its very start ("On mobile, the menu opens.") or at its very end ("The basket works with cookies
+refused."). Every word of it has to be one that code knows. One word more, whichever it is, and the item is every part's
+to look at: the agent is told so at once, and its answer counts as "could not tell". That loses plain items in other
+words ("The menu opens on a phone."), which is the safer of the two mistakes. What was left out is said at the top of the
+result, whatever the item's words are: which item, where it was not looked at, and that this is how the agent there read
+the instructions. A problem counts against the item it belongs to, whichever part
 met it: an item answered as holding is then "could not tell", as with one browser. Two findings are joined only where
 code can be sure that they are one (the same page, kind and title, for the same item, on two devices): the finding then
 keeps both devices, places and pictures. Otherwise both stay.

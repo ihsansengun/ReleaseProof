@@ -333,6 +333,29 @@ describe("putting the parts together", () => {
     assert.equal(against.status, "could not tell");
   });
 
+  test("where a part left an item to the others the headline says which item, where it was not looked at, and that its agent read it so", () => {
+    /** What is said of a test whose items have these words, where some parts leave some of them to the others: `left` says which, by the part's place and the item. */
+    const saidOf = (brief: Brief, most: number, texts: string[], left: (part: number, id: string) => boolean) => {
+      const worded = { ...brief, checks: brief.checks.map((one, index) => ({ ...one, text: texts[index] ?? one.text })) };
+      const outcome = mergeOutcomes(worded, lanesOf(worded, most).map((lane, part) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => ({ ...one, findings: [], devices: lane.brief.devices.map((each) => each.id), ...(left(part, one.id) ? flagged : { status: "holds" as const, note: "Fine." }) })) }) })));
+      const { report, text } = reported(outcome);
+      for (const words of outcome.untried ?? []) assert.deepEqual([report.results[0]!.reason.includes(words), text.includes(words)], [true, true], words);
+      return outcome.untried;
+    };
+    const mobile = ["On mobile, the menu opens.", "The search bar is shown on mobile."];
+    assert.deepEqual(saidOf(two, 2, mobile, (part, id) => part === 0 && id === "c1"), [`Not looked at ${ON_DESKTOP}: c1. That is how the agent there read the instructions: as asking for it elsewhere alone.`]);
+    assert.deepEqual(saidOf(two, 2, mobile, (part) => part === 0), [`Not looked at ${ON_DESKTOP}: c1, c2. That is how the agent there read the instructions: as asking for them elsewhere alone.`]);
+    assert.deepEqual(saidOf(briefOf(2, 0, { cookies: [said("accept"), said("reject")] }), 2, ["With cookies refused, the chat is gone.", "The chat appears with cookies accepted."], (part, id) => id === `c${part + 1}`), [
+      "Not looked at with cookies accepted: c1. That is how the agent there read the instructions: as asking for it elsewhere alone.",
+      "Not looked at with cookies refused: c2. That is how the agent there read the instructions: as asking for it elsewhere alone.",
+    ]);
+    // Of a device and an answer both are said.
+    assert.deepEqual(saidOf(briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] }), 4, mobile, (part) => part === 1), [`Not looked at ${ON_DESKTOP}, with cookies refused: c1. That is how the agent there read the instructions: as asking for it elsewhere alone.`]);
+    // Where the words of the item do not bear the agent out it was not left out: it counts, as could not tell. And where nobody left anything there is nothing to say.
+    assert.equal(saidOf(two, 2, ["The menu opens on mobile too."], (part, id) => part === 0 && id === "c1"), undefined);
+    assert.equal(saidOf(two, 2, mobile, () => false), undefined);
+  });
+
   test("an item done after some of the answers to a cookie notice alone says after which, and after which it was not", () => {
     /** The note on the look for any problem, as the parts that were given it leave it. */
     const look = (brief: Brief, most: number, on = "d1") => {
