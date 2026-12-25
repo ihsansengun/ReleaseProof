@@ -324,6 +324,13 @@ export function askedAfter({ askedOnly }: Pick<Brief["checks"][number], "askedOn
   return given.length === 0 ? [undefined] : given;
 }
 
+/** After which answers to a cookie notice anything at all is asked for on a device, each once: undefined for none, and nothing where nothing is asked for there. */
+export const casesOn = ({ checks, cookies }: Pick<Brief, "checks" | "cookies">, device: string): (CookieAnswer["answer"] | undefined)[] => {
+  const asked = checks.flatMap((check) => askedAfter(check, cookies, device));
+  const given = answersOn(cookies, device);
+  return (given.length === 0 ? [undefined] : given).filter((answer) => asked.includes(answer));
+};
+
 /** The answers to a cookie notice that are asked for on a device, each once. */
 export const answersOn = (cookies: Brief["cookies"], device: string): CookieAnswer["answer"][] => [...new Set(cookies?.flatMap((one) => (one.devices?.includes(device) ?? true ? one.answer : [])))];
 

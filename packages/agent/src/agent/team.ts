@@ -11,7 +11,7 @@ import { BudgetExceeded } from "../budget.ts";
 import { Safeguards, type RunSafeguards } from "../execute/safeguards.ts";
 import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
-import { COOKIE_ANSWERS, type Brief, type CookieAnswer } from "./brief.ts";
+import { answersOn, askedAfter, casesOn, COOKIE_ANSWERS, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
 import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, scrubbed, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { DEVICE_KINDS, deviceWords, type Device, type DeviceKind } from "./device.ts";
@@ -58,13 +58,6 @@ const ON_DEVICE: Record<DeviceKind, string> = {
 /** Whether some words are of this shape from the first to the last. */
 const isWhole = (words: string, shape: string): boolean => new RegExp(`^(?:${shape})\\.?$`, "i").test(words.trim());
 
-/** What the words of an answer to a cookie notice may hold beside a device, for the device to be all that is said of where it is given. */
-const HOW_TO_ANSWER = "(?:(?:accept|refuse|reject|decline|manage|choose|use|using|with|via|all|every|everything|the|cookies?|notice|banner|it|them|settings|preferences|switch|turn|off),? ?)+";
-
-/** The one kind of device that an answer's own words plainly name, first or last in them, with nothing beside it that is not known here. Undefined otherwise. */
-const namedBy = ({ words }: CookieAnswer): DeviceKind | undefined =>
-  DEVICE_KINDS.find((kind) => isWhole(words, `${ON_DEVICE[kind]}(?: only)?(?:[,:]? ${HOW_TO_ANSWER})?|${HOW_TO_ANSWER}${ON_DEVICE[kind]}(?: only)?`));
-
 // Which items are one part's alone. An item that a part leaves to the others is out of the count, so a wrong reading here
 // would hide a check that nobody made. The words that can widen a sentence, or turn it round, are without number ("too",
 // "even when", "and in a normal browser"). So what is let in is a whole sentence of one plain shape, each word of it known
@@ -98,20 +91,26 @@ export function asksAnother({ id, text }: Pick<Brief["checks"][number], "id" | "
   );
 }
 
-/**
- * The answers to a cookie notice asked for on a device, each with all that is said of it. Each is given on every device,
- * unless the list as a whole shares them out: every answer in it plainly names one kind of device, and each kind that the
- * test has is named by one. So "accept on desktop, refuse on mobile" is two cases and not four. A case too many costs a
- * browser, and one too few would be a gap. Which were read so is said in the outcome (`cookiesSaid`).
- */
-function answersOn(brief: Brief, device: Device): CookieAnswer[][] {
-  const cookies = brief.cookies ?? [];
-  const named = cookies.map(namedBy);
-  const sharedOut = !named.includes(undefined) && brief.devices.every((one) => named.includes(one.kind));
-  const asked = new Set(brief.devices.map((one) => one.kind)).size < 2 || !sharedOut ? cookies : cookies.filter((_one, index) => named[index] === device.kind);
-  const each = new Map<string, CookieAnswer[]>();
-  for (const one of asked) each.set(one.answer, [...(each.get(one.answer) ?? []), one]);
-  return each.size === 0 ? [[]] : [...each.values()];
+/** What is asked for on one device after one answer to a cookie notice, or with none: what one browser can do from one clean start. */
+type Case = { answers: CookieAnswer[]; verify: Brief["checks"]; looks: Brief["checks"] };
+
+/** The cases of one device, by where each check is asked for. None where nothing is asked for there. */
+function casesOf(brief: Brief, device: Device): Case[] {
+  const asked = brief.checks.flatMap((check) => {
+    const after = askedAfter(check, brief.cookies, device.id);
+    return after.length === 0 ? [] : [{ check, after }];
+  });
+  const saidOf = (answers: readonly unknown[]): CookieAnswer[] => (brief.cookies ?? []).filter((one) => answers.includes(one.answer) && answersOn([one], device.id).length > 0);
+  // With nothing to confirm here, the looks for problems are the whole of it, whatever the answers.
+  if (asked.every(({ check }) => check.kind === "report")) return asked.length === 0 ? [] : [{ answers: saidOf(asked.flatMap(({ after }) => after)), verify: [], looks: asked.map(({ check }) => check) }];
+  return casesOn(brief, device.id)
+    .map((answer) => ({
+      answers: saidOf([answer]),
+      verify: asked.flatMap(({ check, after }) => (check.kind === "verify" && after.includes(answer) ? [check] : [])),
+      // A look for problems is done once on each device: after the first answer it is asked for after.
+      looks: asked.flatMap(({ check, after }) => (check.kind === "report" && after[0] === answer ? [check] : [])),
+    }))
+    .filter(({ verify, looks }) => verify.length + looks.length > 0);
 }
 
 /** The checks of one device with one answer, shared among so many browsers. Looks for any problem stay together, in the first. */
@@ -125,15 +124,16 @@ function sharesOf(verify: Brief["checks"], reports: Brief["checks"], browsers: n
 
 /**
  * How a test is shared out among at most `most` browsers. What needs a browser of its own anyway comes first: each
- * device, and on each device each answer to a cookie notice. More browsers than that share the checks of one, and where
- * there are fewer, one takes several devices or answers. A look for any problem is never cut up, for no part of it is
- * the whole: it goes to one browser on each device. Where the instructions ask for a clean browser for each check, one
- * check is enough for a browser. One part, with the brief as it was read, where there is nothing to gain. Pure.
+ * device, and on each device each answer to a cookie notice, wherever anything is asked for after it. A part is given a
+ * check only for the cases it is asked for in, and each of those is one part's. More browsers than that share the checks
+ * of one case, and where there are fewer, one takes several devices or answers. A look for any problem is never cut up, for
+ * no part of it is the whole: it goes to one browser on each device. Where the instructions ask for a clean browser for
+ * each check, one check is enough for a browser. One part, with the brief as it was read, where there is nothing to gain. Pure.
  */
 export function lanesOf(brief: Brief, most: number): Lane[] {
-  const verify = brief.checks.filter((check) => check.kind === "verify");
-  const reports = brief.checks.filter((check) => check.kind === "report");
-  const laneOf = (devices: Device[], cookies: CookieAnswer[], asked: Brief["checks"]): Lane => {
+  const laneOf = (devices: Device[], cases: readonly Case[], asked: Brief["checks"] = cases.flatMap(({ verify, looks }) => [...verify, ...looks])): Lane => {
+    const answers = new Set(cases.flatMap((one) => one.answers));
+    const cookies = (brief.cookies ?? []).filter((one) => answers.has(one));
     const checks = brief.checks.filter((check) => asked.includes(check));
     const part: Brief = { ...brief, devices, cookies, checks };
     // Whichever of these a part does not have is absent, as in a brief that says nothing of it.
@@ -141,36 +141,26 @@ export function lanesOf(brief: Brief, most: number): Lane[] {
     if (checks.length < 2) delete part.cleanEach;
     delete part.checksLeftOut;
     delete part.devicesLeftOut;
+    delete part.placesDropped;
     return { brief: part };
   };
-  const onEach = brief.devices.map((device) => {
-    const answers = answersOn(brief, device);
-    // With nothing to confirm after each answer, the look for problems is the whole of it, whatever the answers.
-    return { device, answers: verify.length === 0 ? [answers.flat()] : answers };
-  });
   const whole: Lane[] = [{ brief }];
   if (most <= 1 || brief.checks.length === 0) return whole;
+  const onEach = brief.devices.map((device) => ({ device, cases: casesOf(brief, device) })).filter(({ cases }) => cases.length > 0);
 
   let lanes: Lane[];
-  if (most <= onEach.length) {
-    lanes = runsOf(onEach, most).map((some) => {
-      const asked = new Set(some.flatMap(({ answers }) => answers.flat()));
-      return laneOf(some.map(({ device }) => device), (brief.cookies ?? []).filter((one) => asked.has(one)), brief.checks);
-    });
-  } else {
-    /** How many browsers the checks of one answer can use, and how much work they are. Looks for problems are done once on each device: with its first answer. */
-    const useful = (first: boolean): number => {
-      const looks = first && reports.length > 0 ? 1 : 0;
-      return Math.max(1, looks + (brief.cleanEach ? verify.length : Math.floor(verify.length / LEAST_CHECKS)));
-    };
-    const work = (first: boolean): number => verify.length + (first ? reports.length * REPORT_WEIGHT : 0);
-    const sum = (answers: readonly unknown[], of: (first: boolean) => number): number => answers.reduce((all: number, _one, index) => all + of(index === 0), 0);
-    const browsers = dealt(onEach.map(({ answers }) => sum(answers, work)), onEach.map(({ answers }) => sum(answers, useful)), most);
-    lanes = onEach.flatMap(({ device, answers }, index) => {
+  if (most <= onEach.length) lanes = runsOf(onEach, most).map((some) => laneOf(some.map(({ device }) => device), some.flatMap(({ cases }) => cases)));
+  else {
+    /** How many browsers one case can use, and how much work it is. */
+    const useful = ({ verify, looks }: Case): number => Math.max(1, (looks.length > 0 ? 1 : 0) + (brief.cleanEach ? verify.length : Math.floor(verify.length / LEAST_CHECKS)));
+    const work = ({ verify, looks }: Case): number => verify.length + looks.length * REPORT_WEIGHT;
+    const sum = (cases: readonly Case[], of: (one: Case) => number): number => cases.reduce((all, one) => all + of(one), 0);
+    const browsers = dealt(onEach.map(({ cases }) => sum(cases, work)), onEach.map(({ cases }) => sum(cases, useful)), most);
+    lanes = onEach.flatMap(({ device, cases }, index) => {
       const count = browsers[index]!;
-      if (count <= answers.length) return runsOf(answers, count).map((some, at) => laneOf([device], some.flat(), at === 0 ? brief.checks : verify));
-      const each = dealt(answers.map((_one, at) => work(at === 0)), answers.map((_one, at) => useful(at === 0)), count);
-      return answers.flatMap((answer, at) => sharesOf(verify, at === 0 ? reports : [], each[at]!).map((checks) => laneOf([device], answer, checks)));
+      if (count <= cases.length) return runsOf(cases, count).map((some) => laneOf([device], some));
+      const each = dealt(cases.map(work), cases.map(useful), count);
+      return cases.flatMap((one, at) => sharesOf(one.verify, one.looks, each[at]!).map((checks) => laneOf([device], [one], checks)));
     });
   }
   return lanes.length === 1 ? whole : lanes;
@@ -184,14 +174,20 @@ const clip = (words: string, most: number): string => (words.length > most ? `${
 const devicesInWords = ({ brief }: Lane): string => `on ${brief.devices.map(deviceWords).join(" and ")}`;
 const cookiesInWords = ({ brief }: Lane): string => [...new Set(brief.cookies?.map((one) => COOKIES_SAID[one.answer]))].join(" and ");
 
-/** After which answers to a cookie notice an item was given to no part, on the devices of one of those it was given to (`having`), in words. "" where there are none. */
-function notGivenAfter({ brief }: Lane, having: readonly Lane[], lanes: readonly Lane[]): string {
+/** What a part has of its devices and its answers to a cookie notice for one check: those the check is asked for on and after. */
+function forCheck({ askedOnly }: Brief["checks"][number], { brief }: Lane): Lane {
+  const devices = brief.devices.filter(({ id }) => askedAfter({ askedOnly }, brief.cookies, id).length > 0);
+  const after = devices.flatMap(({ id }) => askedAfter({ askedOnly }, brief.cookies, id));
+  return { brief: { ...brief, devices, ...(brief.cookies ? { cookies: brief.cookies.filter((one) => after.includes(one.answer)) } : {}) } };
+}
+
+/** After which of the answers to a cookie notice that a check is asked for after it was given to no part, on the devices of one of those it was given to (`having`), in words. "" where there are none. */
+function notGivenAfter(check: Brief["checks"][number], whole: Brief, { brief }: Lane, having: readonly Lane[]): string {
   const left = brief.devices.flatMap(({ id }) => {
-    const answers = (some: readonly Lane[]) => some.flatMap((lane) => (lane.brief.devices.some((one) => one.id === id) ? (lane.brief.cookies?.map((one) => one.answer) ?? []) : []));
-    const given = answers(having);
-    return answers(lanes).filter((answer) => !given.includes(answer));
+    const given = having.flatMap((lane) => (lane.brief.devices.some((one) => one.id === id) ? askedAfter(check, lane.brief.cookies, id) : []));
+    return askedAfter(check, whole.cookies, id).flatMap((answer) => (answer === undefined || given.includes(answer) ? [] : [COOKIES_SAID[answer]]));
   });
-  return [...new Set(left)].map((answer) => COOKIES_SAID[answer]).join(" or ");
+  return [...new Set(left)].join(" or ");
 }
 
 /** What tells each of some parts from the others, in words: its devices, its answers to a cookie notice, and its items where those are alike. */
@@ -304,7 +300,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       const answer = outcome.checks.find((one) => one.id === check.id);
       if (!answer) return [];
       const against = outcome.findings.some((finding) => !finding.ownRefusal && (finding.checkId === check.id || answer.findings.includes(finding.id)));
-      return [{ part, lane, answer, stopped: outcome.stopped, elsewhere: answer.notAskedHere === true && !against && asksAnother(check, lane, parts.map((one) => one.lane)) }];
+      return [{ part, lane: forCheck(check, lane), answer, stopped: outcome.stopped, elsewhere: answer.notAskedHere === true && !against && asksAnother(check, lane, parts.map((one) => one.lane)) }];
     });
     // A problem with it that a part recorded which was not given the item counts against it as one of its own parts' does.
     const fromOthers = [...new Set(outcomes.flatMap((outcome, part) => (having.some((one) => one.part === part) ? [] : outcome.findings.flatMap((finding) => (finding.checkId === check.id && !finding.ownRefusal ? renumbered[part]!.get(finding.id)! : [])))))].sort((one, other) => one - other);
@@ -319,7 +315,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     };
     if (having.length === 0) return { ...check, status: "not checked", note: "", findings: [] };
     // A look for any problem is done after one answer to a cookie notice alone (`lanesOf`): what it says is of that answer, and the others are named.
-    const left = having.map(({ lane }) => notGivenAfter(lane, having.map((one) => one.lane), parts.map((one) => one.lane)));
+    const left = having.map(({ lane }) => notGivenAfter(check, brief, lane, having.map((one) => one.lane)));
     const someLeft = left.some((words) => words !== "");
     if (having.length === 1 && !someLeft) {
       const { part, answer } = having[0]!;
@@ -423,22 +419,21 @@ const ANSWERING: Record<CookieAnswer["answer"], string> = { accept: "Accepting t
 function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
   const named = [...new Set(brief.cookies?.map((one) => one.answer))];
   const several = brief.devices.length > 1;
-  const wantedOn = (device: Device): CookieAnswer["answer"][] => answersOn(brief, device).flatMap(([one]) => one?.answer ?? []);
   const asRead = named.flatMap((answer) => {
-    const [on, off] = [true, false].map((given) => brief.devices.filter((device) => wantedOn(device).includes(answer) === given));
+    const [on, off] = [true, false].map((given) => brief.devices.filter((device) => answersOn(brief.cookies, device.id).includes(answer) === given));
     return off!.length === 0 || on!.length === 0 ? [] : [`${ANSWERING[answer]} was read as asked for on a ${on![0]!.kind} alone, so no browser was set aside for it on ${off!.map(deviceWords).join(" or ")}.`];
   });
   const gaps = brief.devices.flatMap((device) => {
     const where = several ? `on ${deviceWords(device)}, ` : "";
-    const wanted = wantedOn(device);
     const had = parts.flatMap(({ lane, outcome }) => {
-      const answers = wanted.filter((answer) => lane.brief.cookies?.some((one) => one.answer === answer));
+      const answers = casesOn(lane.brief, device.id).filter((answer) => answer !== undefined);
       const sessions = outcome.devices.find((one) => one.id === device.id)?.sessions.length;
       return sessions === undefined || answers.length === 0 ? [] : [{ answers, sessions }];
     });
     if (had.every(({ sessions }) => sessions === 0)) return [];
     const tried = new Set(had.flatMap(({ answers, sessions }) => (sessions >= answers.length ? answers : [])));
-    const missed = new Set<string>();
+    // An answer that every check was read as asked for without is no part's, and nobody gave it.
+    const missed = new Set(answersOn(brief.cookies, device.id).flatMap((answer) => (had.some(({ answers }) => answers.includes(answer)) ? [] : [`${where}not to ${COOKIE_WORDS[answer]}, for nothing was read as asked for after that${several ? " there" : ""}`])));
     for (const { answers, sessions } of had) {
       const left = answers.filter((answer) => !tried.has(answer)).map((answer) => `to ${COOKIE_WORDS[answer]}`);
       if (left.length === 0) continue;

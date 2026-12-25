@@ -26,7 +26,7 @@ import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type 
 import { LIVE_LIMITS, livePath, type LiveEvent, type LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
-import { limitsInWords, readBrief, type Brief, type CookieAnswer } from "./brief.ts";
+import { answersOn, askedAfter, casesOn, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
@@ -51,6 +51,8 @@ export type Check = {
    * Absent while there is no answer.
    */
   devices?: string[];
+  /** The devices, and the answers to a cookie notice, that the instructions were read as asking for it on or after alone. Absent where it is asked for everywhere, and in every test with one browser. */
+  askedOnly?: AskedOnly;
   /** The devices it was looked at on with another answer than this one, in a test that several browsers shared (`team.ts`): the note says which. Absent where there are none. */
   otherwiseOn?: string[];
   /** Only within one part of such a test, and never in its outcome: the agent answered that the item asks this of another part alone (`mergeOutcomes`). */
@@ -241,8 +243,9 @@ const MOST_PICTURES = 85;
  */
 export const MOST_FRESH = 2;
 export const MOST_FRESH_EVER = 8;
-/** How many sessions what a test is to look at calls for beyond the first: one for each device, answer to a cookie notice and check that wants its own. */
-export const calledFor = (brief: Brief): number => brief.devices.length * Math.max(1, new Set(brief.cookies?.map((one) => one.answer)).size) * (brief.cleanEach ? Math.max(1, brief.checks.length) : 1) - 1;
+/** How many sessions what a test is to look at calls for beyond the first: one for each device, answer to a cookie notice and check that wants its own, wherever it is asked for. */
+export const calledFor = (brief: Brief): number =>
+  Math.max(1, brief.devices.reduce((sum, { id }) => sum + (brief.cleanEach ? brief.checks.reduce((all, check) => all + askedAfter(check, brief.cookies, id).length, 0) : casesOn(brief, id).length), 0)) - 1;
 export const SCENARIO_ID = "agent";
 /** Where a test keeps its evidence, under the run's directory: where every scenario of a run keeps its own. */
 export const EVIDENCE_DIR = `scenarios/${SCENARIO_ID}`;
@@ -531,7 +534,7 @@ type LookedAt = readonly (Pick<Device, "id" | "kind" | "width" | "height"> & { r
 export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices: LookedAt): { short: string; why: string } | undefined {
   const answers = [...new Set(cookies?.map((one) => one.answer))];
   const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : devices;
-  if (looked.every(({ sessions }) => sessions.length >= answers.length)) return undefined;
+  if (looked.every(({ id, sessions }) => sessions.length >= answersOn(cookies, id).length)) return undefined;
   const each = looked.map((one) => `in ${one.sessions.length} browser session${one.sessions.length === 1 ? "" : "s"}${devices.length > 1 ? ` on ${deviceWords(one)}` : ""}`);
   return {
     short: `the instructions name ${answers.length} ways to answer a cookie notice (${answers.map((answer) => COOKIE_WORDS[answer]).join("; ")})`,
@@ -539,10 +542,10 @@ export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices
   };
 }
 
-/** The checks with an answer that does not rest on every device the website was looked at on: what each was seen on is with it. None in a test on one device. */
-export function notOnEach(checks: readonly Pick<Check, "id" | "status" | "devices" | "otherwiseOn">[], devices: LookedAt): Pick<Check, "id" | "devices">[] {
+/** The checks with an answer that does not rest on every device the website was looked at on and the check is asked for on: what each was seen on is with it. None in a test on one device. */
+export function notOnEach(checks: readonly Pick<Check, "id" | "status" | "devices" | "otherwiseOn" | "askedOnly">[], devices: LookedAt, cookies: Brief["cookies"]): Pick<Check, "id" | "devices">[] {
   const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : [];
-  return checks.filter((check) => check.status !== "not checked" && looked.some(({ id }) => !check.devices?.includes(id) && !check.otherwiseOn?.includes(id)));
+  return checks.filter((check) => check.status !== "not checked" && looked.some(({ id }) => askedAfter(check, cookies, id).length > 0 && !check.devices?.includes(id) && !check.otherwiseOn?.includes(id)));
 }
 
 /** The devices of a test, for its first message: what the window is, and what others there are to look at. */
@@ -723,7 +726,7 @@ async function begin(options: AgentOptions): Promise<Begun | { over: AgentOutcom
   }
   let brief: Brief;
   try {
-    brief = await readBrief(driver, options.instructions, `${start.pathname}${start.search}`);
+    brief = await readBrief(driver, options.instructions, `${start.pathname}${start.search}`, (options.browsers ?? 1) > 1);
   } catch (error) {
     live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
     return { over: notBegun(`The instructions could not be read into a checklist, so nothing was tested. ${wordsOf(error)}`) };
@@ -731,7 +734,7 @@ async function begin(options: AgentOptions): Promise<Begun | { over: AgentOutcom
   live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
   // The brief is the model's reading, in words the report repeats: held to what every other word of the model's is.
   const asRead = (words: string): string => ownWordsOnly(plain(words));
-  brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead), ...(brief.cookies ? { cookies: brief.cookies.map(({ answer, words }) => ({ answer, words: asRead(words) })) } : {}), devices: brief.devices.map((one) => (one.models ? { ...one, models: one.models.map(asRead) } : one)) };
+  brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead), ...(brief.cookies ? { cookies: brief.cookies.map((one) => ({ ...one, words: asRead(one.words) })) } : {}), devices: brief.devices.map((one) => (one.models ? { ...one, models: one.models.map(asRead) } : one)) };
   return { brief, start, startedAt, briefMs: Date.now() - briefAsked, notBegun };
 }
 
@@ -1360,7 +1363,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const noneLeft = toEnd || outcome.sessions > mostFresh();
       const unseenOn = noneLeft ? [] : unlooked.filter((one) => one !== justOpened);
       const answersLeft = noneLeft ? undefined : cookiesUntriedWords(brief, outcome.devices);
-      const partly = noneLeft ? [] : notOnEach(checks, outcome.devices);
+      const partly = noneLeft ? [] : notOnEach(checks, outcome.devices, brief.cookies);
       const unseenWords = [
         justOpened ? `${namedDevice(justOpened)} has only just opened, and you have not seen the website on it yet. Look at it, and bring the answers up to date.` : "",
         unseenOn.length === 0 ? "" : `the instructions name ${unseenOn.map(namedDevice).join(" and ")}, and nothing was looked at on ${unseenOn.length === 1 ? "it" : "them"}. Open ${unseenOn.length === 1 ? "it" : "each"} with fresh_session and its id as device, look at what is asked for there, and bring the answers up to date. Or say in your summary why not.`,

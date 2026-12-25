@@ -95,8 +95,8 @@ export const leftOutWords = (count: number): string =>
 const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Not each of those this test carried out is reported to have had one of its own.";
 
 /** Said where some answers are not said to rest on every device the website was looked at on: one that names none may rest on each. */
-function notOnEachWords(of: Pick<AgentSection, "checks" | "devices">): string | undefined {
-  const partly = notOnEach(of.checks, of.devices);
+function notOnEachWords(of: { brief: Pick<AgentSection["brief"], "cookies">; checks: AgentSection["checks"]; devices: AgentSection["devices"] }): string | undefined {
+  const partly = notOnEach(of.checks, of.devices, of.brief.cookies);
   return partly.length === 0 ? undefined : `Not every check is said to have been looked at on every device: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "is" : "are"} not.`;
 }
 
