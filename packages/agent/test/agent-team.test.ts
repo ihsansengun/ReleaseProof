@@ -14,7 +14,7 @@ import { MEMBERS } from "../src/agent/browser.ts";
 import { AT_ODDS, calledFor, EVIDENCE_DIR, notOnEach, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { aheadOf, asksAnother, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
+import { aheadOf, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
 import { MOST_BYTES, Views } from "../src/agent/views.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
@@ -426,96 +426,17 @@ describe("putting the parts together", () => {
     return mergeOutcomes(worded, lanesOf(worded, most).map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: [{ ...lane.brief.checks[0]!, findings: [], devices: lane.brief.devices.map((one) => one.id), ...answer(lane) }], ...more }) }))).checks[0]!;
   };
 
-  const flagged = { status: "could not tell" as const, note: "I ran out of time for this one.", notAskedHere: true as const };
-  const answers = briefOf(1, 0, { cookies: [said("accept"), said("reject")] });
-  /** Whether any part of a test on two devices, or after two cookie answers, may leave an item in these words to the others: one says that it is not asked there, and the other saw it hold. */
-  const mayBeLeft = (text: string): boolean =>
-    [two, answers].some((brief) => lanesOf(brief, 2).some((_lane, skips) => {
-      let part = 0;
-      return together(text, brief, 2, () => (part++ === skips ? flagged : { status: "holds", note: "Opens." })).status !== "could not tell";
-    }));
-
-  test("an item is left to another part only where it is one plain sentence with that part's device or cookie answer at its start or its end", () => {
-    const onDevices = (text: string, skips = "d1") => together(text, two, 2, (lane) => (lane.brief.devices[0]!.id === skips ? flagged : { status: "holds", note: "Opens." })).status;
-    for (const text of ["On mobile, the menu opens.", "The menu opens on mobile.", "the menu opens on mobile", "On a phone, the menu opens.", "On the phone, the main menu opens.", "On mobile devices, the search bar is shown.", "On mobile, filters open."]) assert.deepEqual([onDevices(text), onDevices(text, "d2")], ["holds", "could not tell"], text);
-    for (const text of ["On desktop, the menu opens.", "The side menu is hidden on desktop.", "On the laptop, the menu opens."]) assert.deepEqual([onDevices(text), onDevices(text, "d2")], ["could not tell", "holds"], text);
-
-    const onAnswers = (text: string, skips: string) => together(text, answers, 2, (lane) => (lane.brief.cookies![0]!.answer === skips ? flagged : { status: "holds", note: "Plays." })).status;
-    for (const text of ["With cookies accepted, the video plays.", "The video plays after accepting all cookies.", "When all cookies are accepted, the video plays."]) assert.deepEqual([onAnswers(text, "reject"), onAnswers(text, "accept")], ["holds", "could not tell"], text);
-    for (const text of ["With cookies refused, the basket works.", "The basket works with cookies refused.", "After rejecting cookies, the chat stays hidden.", "The chat stays hidden when cookies are declined."]) assert.deepEqual([onAnswers(text, "accept"), onAnswers(text, "reject")], ["holds", "could not tell"], text);
-
-    // Where no part of the test has what the item names, it is nobody's. Nor is it another's where that part was not given it.
-    assert.equal(together("With cookies refused, the menu opens.", two, 2, (lane) => (lane.brief.devices[0]!.id === "d1" ? flagged : { status: "holds", note: "Opens." })).status, "could not tell");
-    const lanesNow = lanesOf(briefOf(1, 1, { cookies: [said("accept"), said("reject")] }), 2);
-    assert.deepEqual(lanesNow.map((lane) => lane.brief.checks.length), [2, 1]);
-    assert.equal(asksAnother({ id: "c2", text: "With cookies refused, the chat stays hidden." }, lanesNow[0]!, lanesNow), false);
-    assert.equal(asksAnother({ id: "c1", text: "With cookies refused, the chat stays hidden." }, lanesNow[0]!, lanesNow), true);
-  });
-
-  test("one word more than the plain sentence has, whatever it is and wherever it stands, and every part is to look", () => {
-    for (const plain of ["The menu opens on mobile.", "On mobile, the menu opens.", "The menu opens with cookies refused.", "After accepting cookies, the menu opens."]) {
-      assert.equal(mayBeLeft(plain), true, plain);
-      const words = plain.slice(0, -1).split(" ");
-      for (const more of ["too", "also", "even", "both", "same", "not", "only", "whether", "including", "PC", "web", "tablet", "and", "as", "zebra", "(", "; it", ", desktop", ". It"])
-        for (let at = 0; at <= words.length; at += 1) {
-          const text = `${[...words.slice(0, at), more, ...words.slice(at)].join(" ")}.`.replace(/ ([;,.])/g, "$1");
-          assert.equal(mayBeLeft(text), false, text);
-        }
-    }
-  });
-
-  test("no item that a person would have every part look at may be left to another", () => {
-    for (const text of [
-      ...["The menu opens on mobile too.", "The menu also opens on mobile.", "The menu opens, also on mobile.", "The menu opens on mobile as well.", "The menu opens, including on mobile.", "The page loads fast, above all on mobile.", "The page has to work, mainly on mobile."],
-      ...["The header stays in view while scrolling. On mobile it collapses.", "The header shows the logo; on mobile it is smaller.", "The basket shows the right count (on mobile, behind an icon).", "The menu lists the same categories on mobile as in the full version."],
-      ...["On mobile, on PC and on tablet the menu opens.", "The menu opens on PC, on mobile.", "The menu opens on mobile, PC.", "On mobile and PC the menu opens.", "On mobile, and in the wide window, the menu opens.", "The menu opens on mobile and in a normal browser.", "The menu opens on mobile, on desktop.", "The menu opens on both.", "The text is readable on mobile and everywhere else.", "The menu opens except on mobile.", "The page looks fine on mobile devices and big screens.", "If the menu opens on mobile, it opens on the big screen."],
-      // What is sold may be a phone or a laptop.
-      ...["The logo is visible on the phone.", "The picture is shown on the laptop.", "The menu opens on a phone.", "On the phone the logo is visible.", "On mobile the menu opens.", "On phones, the filters open.", "On laptops, the filters work.", "The sale price is shown on the laptop.", "The discount is shown on the phone.", "There is a two year warranty on the phone.", "The price on the laptop is the one in the basket.", "The badge on a phone with an offer is red.", "The Phones category opens.", "The offer on the phone page shows."],
-      ...["The basket works regardless of whether cookies are accepted.", "The basket works no matter if you accept cookies.", "The basket works even when cookies are accepted.", "The page works the same after accepting cookies as it did before.", "The basket works. After accepting cookies the chat appears.", "The basket works with cookies accepted too.", "The basket works both with cookies accepted and without.", "The basket works with cookies accepted or not.", "The basket works with cookies accepted and with them declined."],
-      // The notice itself is what is looked at, or something else that is called so.
-      ...["The cookie notice has a button to accept all cookies.", "The notice explains what happens when you accept cookies.", "The link to refuse cookies is as clear as the other one.", "The cookie settings link in the footer works.", "The shop has chocolate cookies to choose from.", "Cookies can be refused from the notice.", "The page lists cookies and allows comments.", "The video plays before cookies are accepted.", "The video plays without accepting cookies.", "The terms can be accepted."],
-      ...["Item 1.", "The menu opens.", "On mobile", "The menu opens on mobile. With cookies refused the chat stays hidden."],
-    ]) assert.equal(mayBeLeft(text), false, text);
-  });
-
-  test("what stands of an item that was left to another part: that part's answer, why, and never what a part recorded against it unsaid", () => {
-    const mobile = "On mobile, the menu opens.";
-    const answer = (onPhone: Partial<Check> & Pick<Check, "status" | "note">) => (lane: Lane) => (lane.brief.devices[0]!.id === "d1" ? { status: "could not tell" as const, note: "Only on the phone.", notAskedHere: true as const } : onPhone);
-    const left = together(mobile, two, 2, answer({ status: "holds", note: "Opens." }));
-    assert.deepEqual([left.status, left.devices, left.otherwiseOn, left.notAskedHere], ["holds", ["d2"], undefined, undefined]);
-    assert.match(left.note, /On desktop, 1280×800: not asked there, as its agent read the instructions\. Only on the phone\./);
-    assert.equal(together(mobile, two, 2, answer({ status: "not checked", note: "" })).status, "not checked");
-    assert.equal(together(mobile, two, 2, answer({ status: "could not tell", note: "Only on the desktop.", notAskedHere: true })).status, "could not tell");
-    // What it saw against it counts, whatever it calls the item.
-    const lanesNow = lanesOf({ ...two, checks: two.checks.map((one) => ({ ...one, text: mobile })) }, 2);
-    const against = mergeOutcomes({ ...two, checks: lanesNow[0]!.brief.checks }, [
-      { lane: lanesNow[0]!, outcome: outcomeOf(lanesNow[0]!, { answers: [check("c1", "could not tell", "Only on the phone.", { text: mobile, devices: ["d1"], notAskedHere: true, findings: [1] })], findings: [finding(1, "Shut", { checkId: "c1" })] }) },
-      { lane: lanesNow[1]!, outcome: outcomeOf(lanesNow[1]!, { answers: [check("c1", "holds", "Opens.", { text: mobile, devices: ["d2"] })] }) },
-    ]).checks[0]!;
-    assert.equal(against.status, "could not tell");
-  });
-
-  test("where a part left an item to the others the headline says which item, where it was not looked at, and that its agent read it so", () => {
-    /** What is said of a test whose items have these words, where some parts leave some of them to the others: `left` says which, by the part's place and the item. */
-    const saidOf = (brief: Brief, most: number, texts: string[], left: (part: number, id: string) => boolean) => {
-      const worded = { ...brief, checks: brief.checks.map((one, index) => ({ ...one, text: texts[index] ?? one.text })) };
-      const outcome = mergeOutcomes(worded, lanesOf(worded, most).map((lane, part) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => ({ ...one, findings: [], devices: lane.brief.devices.map((each) => each.id), ...(left(part, one.id) ? flagged : { status: "holds" as const, note: "Fine." }) })) }) })));
-      const { report, text } = reported(outcome);
-      for (const words of outcome.untried ?? []) assert.deepEqual([report.results[0]!.reason.includes(words), text.includes(words)], [true, true], words);
-      return outcome.untried;
-    };
-    const mobile = ["On mobile, the menu opens.", "The search bar is shown on mobile."];
-    assert.deepEqual(saidOf(two, 2, mobile, (part, id) => part === 0 && id === "c1"), [`Not looked at ${ON_DESKTOP}: c1. That is how the agent there read the instructions: as asking for it elsewhere alone.`]);
-    assert.deepEqual(saidOf(two, 2, mobile, (part) => part === 0), [`Not looked at ${ON_DESKTOP}: c1, c2. That is how the agent there read the instructions: as asking for them elsewhere alone.`]);
-    assert.deepEqual(saidOf(briefOf(2, 0, { cookies: [said("accept"), said("reject")] }), 2, ["With cookies refused, the chat is gone.", "The chat appears with cookies accepted."], (part, id) => id === `c${part + 1}`), [
-      "Not looked at with cookies accepted: c1. That is how the agent there read the instructions: as asking for it elsewhere alone.",
-      "Not looked at with cookies refused: c2. That is how the agent there read the instructions: as asking for it elsewhere alone.",
-    ]);
-    // Of a device and an answer both are said.
-    assert.deepEqual(saidOf(briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] }), 4, mobile, (part) => part === 1), [`Not looked at ${ON_DESKTOP}, with cookies refused: c1. That is how the agent there read the instructions: as asking for it elsewhere alone.`]);
-    // Where the words of the item do not bear the agent out it was not left out: it counts, as could not tell. And where nobody left anything there is nothing to say.
-    assert.equal(saidOf(two, 2, ["The menu opens on mobile too."], (part, id) => part === 0 && id === "c1"), undefined);
-    assert.equal(saidOf(two, 2, mobile, () => false), undefined);
+  test("a check that was not carried out, or that nobody could tell of, in one of the places it is asked for in does not hold, whatever its words are", () => {
+    const answers = briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] });
+    for (const text of ["The menu opens.", "On mobile, the menu opens.", "The menu opens with cookies refused."])
+      for (const [brief, most] of [[two, 2], [answers, 4], [answers, 3], [narrowed(answers, { c1: { cookies: ["reject"] } }), 2], [narrowed(answers, { c1: { devices: ["d2"] } }), 2]] as const)
+        for (const skipped of lanesOf(brief, most).keys())
+          for (const [status, note] of [["could not tell", "It is for the phone alone, and not mine."], ["not checked", ""]] as const) {
+            let part = 0;
+            assert.equal(together(text, brief, most, () => (part++ === skipped ? { status, note } : { status: "holds", note: "Opens." })).status, "could not tell", `${text} ${skipped} ${status}`);
+          }
+    // And where each of those places saw it hold, it holds.
+    assert.equal(together("On mobile, the menu opens.", narrowed(answers, { c1: { devices: ["d2"] } }), 2, () => ({ status: "holds", note: "Opens." })).status, "holds");
   });
 
   test("an item done after some of the answers to a cookie notice alone says after which, and after which it was not", () => {
@@ -1049,7 +970,7 @@ describe("a test in several browsers at the same time", () => {
         (turn) => [use("report_finding", { title: "Opened", what_was_seen: "It says so.", kind: "other", view: viewIn(turn), check_id: "c1" })],
         () => [use("fresh_session", { reason: "To look again." })],
         (turn) => [use("recheck_finding", { finding_id: 1, seen_again: false, note: "Not there.", view: viewIn(turn) })],
-        () => [answered("c1", "does_not_hold", { finding_ids: [1], not_asked_here: true }), answered("c2"), finish("All said.")],
+        () => [answered("c1", "does_not_hold", { finding_ids: [1] }), answered("c2"), finish("All said.")],
       ],
     });
     /** Without what differs between any two runs: moments, how long things took, and where the run was kept. */
@@ -1065,7 +986,7 @@ describe("a test in several browsers at the same time", () => {
       assert.equal(runs[1]![index], runs[0]![index], `${what}, with 1`);
       assert.equal(runs[2]![index], runs[0]![index], `${what}, with 8`);
     }
-    assert.doesNotMatch(runs[0]!.join(""), /not_asked_here"?:|notAskedHere|"browsers?"/);
+    assert.doesNotMatch(runs[0]!.join(""), /askedOnly|asked for only|"browsers?"/);
   });
 
   test("two devices are looked at at the same time, a little apart, and end in one report", async () => {
@@ -1458,20 +1379,17 @@ describe("a test in several browsers at the same time", () => {
     assert.deepEqual([long.outcome.stopped, long.driver.of("for c4, c5, c6").length], [undefined, 44]);
   });
 
-  test("an item that a part leaves to the others although its words name nothing of theirs is not told, and the agent hears so at once", async () => {
+  test("no agent can say of an item that it is not its own: what it could not tell, nobody could", async () => {
     const { outcome, driver } = await ran(
-      { checks: [...checksOf(2), { text: "With cookies accepted, the video plays.", kind: "verify" }], cookies: [{ answer: "accept", words: "accept" }, { answer: "reject", words: "refuse" }] },
-      {
-        "with cookies accepted": [() => [answered("c1"), answered("c2"), answered("c3"), finish("All fine.")]],
-        "with cookies refused": [() => [answered("c1", "could_not_tell", { not_asked_here: true, note: "I ran out of time for this one." }), answered("c2")], () => [answered("c3", "could_not_tell", { not_asked_here: true })], () => [finish("The rest is fine.")]],
-      },
+      { checks: [...checksOf(2), { text: "On mobile, the menu opens.", kind: "verify" }], devices: [wide, phone] },
+      { [ON_DESKTOP]: [() => [answered("c1"), answered("c2"), answered("c3", "could_not_tell", { note: "That is for the phone." }), finish("All fine.")]], [ON_PHONE]: [() => [answered("c1"), answered("c2"), answered("c3"), finish("All fine.")]] },
       { browsers: 2 },
     );
-    assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell", "holds", "holds"]);
-    assert.match(outcome.checks[0]!.note, /With cookies refused: could not tell\. I ran out of time for this one\./);
-    const [, after, later] = driver.of("with cookies refused").map(lastWords);
-    assert.match(after!, /c1 does not say in so many plain words that it is for a device or a cookie answer of another part alone: it is yours as well, and counts as could not tell\./);
-    assert.doesNotMatch(later!, /it is yours as well/);
+    assert.deepEqual(outcome.checks.map((one) => one.status), ["holds", "holds", "could not tell"]);
+    assert.match(outcome.checks[2]!.note, /On desktop, 1280×800: could not tell\. That is for the phone\./);
+    const [first, after] = driver.of(ON_DESKTOP);
+    assert.match(wordsIn(first!.messages[0]!), /Each item listed below was read as asked for where you are, so each is yours to look at\./);
+    assert.equal(after, undefined);
   });
 
   test("a finding that a part ties to another part's item keeps that item, and the item no longer holds", async () => {

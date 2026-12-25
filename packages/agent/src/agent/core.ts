@@ -55,8 +55,6 @@ export type Check = {
   askedOnly?: AskedOnly;
   /** The devices it was looked at on with another answer than this one, in a test that several browsers shared (`team.ts`): the note says which. Absent where there are none. */
   otherwiseOn?: string[];
-  /** Only within one part of such a test, and never in its outcome: the agent answered that the item asks this of another part alone (`mergeOutcomes`). */
-  notAskedHere?: true;
 };
 
 export const FINDING_KINDS = ["broken image", "overlapping elements", "visible error", "missing content", "content not loading", "control does not work", "layout", "cannot dismiss overlay", "other"] as const;
@@ -204,8 +202,6 @@ export type Share = {
   /** What any part has read out of fields that hold a secret. `learned` is told of it, whichever part read it. */
   held: (learned: (values: string[]) => void) => Held;
   views: Views;
-  /** Whether an item's own words say plainly that it is for what another part alone has: only then is it left to that part. */
-  asksAnother: (check: Check) => boolean;
   /** Whether the whole test has such an item: a finding of this part may belong to one of another's. */
   isItem: (id: string) => boolean;
   /** The parts count their findings together, so that no two of them, and no two pictures, have the same number. */
@@ -487,16 +483,6 @@ export function tokensOf(text: string): number {
   return Math.ceil((text.length - other) / 3) + other;
 }
 
-/**
- * The same tools for one part of a test that several browsers share. An item can ask for something on one device, or after
- * one answer to a cookie notice, that is another part's alone: that is no failure to tell, and is said apart from one.
- */
-const SHARED_TOOLS = structuredClone(CUSTOM_TOOLS);
-(SHARED_TOOLS.find((tool) => tool.name === "update_checklist")!.input_schema.properties as { items: { items: { properties: Record<string, unknown> } } }).items.items.properties.not_asked_here = {
-  type: "boolean",
-  description: `true, with could_not_tell, only where the item's own words say plainly that it is for a device or a cookie answer that your part does not have ("On mobile, the menu opens."), so that it is not yours to look at. Say in the note which.`,
-};
-
 const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
 /** The agent's tools whose answer is of the page itself. */
 const READS: ReadonlySet<string> = new Set([...LOOKS, "inspect"]);
@@ -509,7 +495,7 @@ const WENT_ON = "The window went to another address, or loaded its page anew, me
 for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
 
 // A model may send null where a field is optional: it is read as left out.
-const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish(), views: z.unknown().optional(), not_asked_here: z.unknown().optional() })).min(1).max(40) });
+const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish(), views: z.unknown().optional() })).min(1).max(40) });
 // Which view is named is read by `Views.named`, whatever was sent: a finding is never refused for it.
 const FindingInput = z.object({ view: z.unknown().optional(), title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
 const FreshInput = z.object({ reason: z.string().max(1_000), device: z.string().max(200).nullish() });
@@ -1172,8 +1158,6 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const unknown: string[] = [];
       /** The items whose answer names no view, where it could have been seen on more than one device. */
       const unsaid: string[] = [];
-      /** The items said to be another part's whose words do not say so plainly. */
-      const ownAsWell: string[] = [];
       const looked = outcome.devices.filter((one) => one.sessions.length > 0);
       const lookedIn = looked.flatMap((one) => one.sessions);
       for (const item of parsed.data.items) {
@@ -1186,9 +1170,6 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         const same = check.status === STATUS[item.status] ? (check.devices ?? []) : [];
         check.status = STATUS[item.status]!;
         check.note = modelsWords(item.note.trim());
-        if (share && item.not_asked_here === true && item.status === "could_not_tell") check.notAskedHere = true;
-        else delete check.notAskedHere;
-        if (check.notAskedHere && !share!.asksAnother(check)) ownAsWell.push(check.id);
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
@@ -1211,9 +1192,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       else delete outcome.sharedSessions;
       const taken = settle(checks, findings);
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
-      const mine = ownAsWell.length > 0 ? ` ${ownAsWell.join(", ")} ${ownAsWell.length === 1 ? "does" : "do"} not say in so many plain words that ${ownAsWell.length === 1 ? "it is" : "they are"} for a device or a cookie answer of another part alone: ${ownAsWell.length === 1 ? "it is yours as well, and counts" : "they are yours as well, and count"} as could not tell.` : "";
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
-      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${mine}${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
+      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
       const parsed = FindingInput.safeParse(input);
@@ -1424,8 +1404,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   };
 
   const messages: Anthropic.Beta.BetaMessageParam[] = [];
-  const ownTools = share ? SHARED_TOOLS : CUSTOM_TOOLS;
-  const tools: Anthropic.Beta.BetaToolUnion[] = [browserToolset(), ...ownTools];
+  const tools: Anthropic.Beta.BetaToolUnion[] = [browserToolset(), ...CUSTOM_TOOLS];
   /**
    * The one place a message for the model is put together and sent on. Every text in it, at any depth, has the run's
    * secrets and every value read from a field that holds a secret taken out. A tool result marked as an error holds
@@ -1523,7 +1502,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       pictures += 1;
       tell(first);
 
-      let promptTokens = tokensOf(SYSTEM) + tokensOf(JSON.stringify(ownTools)) + tokensOf(JSON.stringify(first[0])) + 8_500;
+      let promptTokens = tokensOf(SYSTEM) + tokensOf(JSON.stringify(CUSTOM_TOOLS)) + tokensOf(JSON.stringify(first[0])) + 8_500;
       /** What the last message added to the prompt, roughly: its text, and a picture's worth for each picture. */
       let added = pictureTokens(device);
       const sizeOf = (parts: readonly Part[]): number => parts.reduce((sum, part) => sum + (part.type === "text" ? tokensOf(part.text) : pictureTokens(device)), 0);
