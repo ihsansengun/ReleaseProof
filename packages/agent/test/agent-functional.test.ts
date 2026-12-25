@@ -21,7 +21,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { asksToDelete, deletesWhenOpened, Pacer, Safeguards, WRITE_LIMITS, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, asksToDelete, deletesWhenOpened, ofTheSite, Pacer, Safeguards, WRITE_LIMITS, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -276,6 +276,46 @@ test("nothing is deleted behind a harmless word, by a write or by an address tha
     assert.equal((await at.click("Yes K")).error, false);
     assert.equal((await at.browser.run("navigate", { url: "/blog/how-to-delete-photos" })).error, false);
     assert.deepEqual(reached(), ["POST /projects/5", "GET /blog/how-to-delete-photos"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+// ---- nobody's address but the test's own --------------------------------------------------------------------------
+
+test("the addresses a write carries are read out of it as they are written there, and a general mailbox of the website's own is told from a person's", () => {
+  const read = (body: string, address = "http://shop.localhost/x") => addressesIn(new URL(address), body);
+  for (const body of ["to=anna.real%40company.com&x=1", "to=anna.real@company.com", JSON.stringify({ people: [{ email: "anna.real@company.com" }] }), '{"email":"anna.real\\u0040company.com"}', '--x\r\ncontent-disposition: form-data; name="to"\r\n\r\nanna.real@company.com\r\n--x--', "<to>anna.real@company.com</to>", "note=for+anna.real%40company.com", `data=${encodeURIComponent(JSON.stringify({ to: "anna.real@company.com" }))}`]) assert.deepEqual(read(body), ["anna.real@company.com"], body);
+  assert.deepEqual(read("", "http://shop.localhost/invite/anna.real%40company.com"), ["anna.real@company.com"]);
+  assert.deepEqual(read("", "http://shop.localhost/invite?to=anna.real%40company.com"), ["anna.real@company.com"]);
+  for (const body of ['{"dsn":"https://0a1b@errors.example.net/4"}', '{"image":"/img/logo@2x.png"}', "a=1&b=2", ""]) assert.deepEqual(read(body), [], body);
+  for (const [address, host] of [["info@mugs.example", "mugs.example"], ["Contact@mugs.example", "www.mugs.example"], ["no-reply@mugs.example", "staging.mugs.example"], ["support@mail.mugs.example", "mugs.example"], ["shop@mugs.example", "mugs.example"], ["enquiries@mugs.example", "mugs.example"]] as const) assert.equal(ofTheSite(address, host), true, `${address} on ${host}`);
+  for (const [address, host] of [["anna@mugs.example", "mugs.example"], ["info@cups.example", "mugs.example"], ["info@notmugs.example", "mugs.example"], ["info@example", "mugs.example"], ["info@hosting.example", "mugs.hosting.example"], ["info.anna@mugs.example", "mugs.example"]] as const) assert.equal(ofTheSite(address, host), false, `${address} on ${host}`);
+});
+
+test("an action sends nothing that holds a stranger's address, and the website's own general mailbox passes", async () => {
+  const script = (name: string, to: string) => `<button onclick="fetch('/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: '${to}', text: 'A test' }) })">${name}</button>`;
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Team</h1>${script("One", "anna.real@company.com")}${script("Two", "info@shop.localhost")}${script("Three", "anna@shop.localhost")}
+    <button onclick="fetch('/notes/bob%40company.com', { method: 'POST' })">Four</button>
+    <form method="post" action="/share"><label>Send to <select name="to"><option value="bob@company.com">Bob</option></select></label><button>Five</button></form>
+    <form method="post" action="/write"><input type="hidden" name="recipient" value="sales@shop.localhost"><label>Message <textarea name="message">Hello</textarea></label><button>Six</button></form>
+    <form method="post" action="/write"><input type="hidden" name="recipient" value="anna@shop.localhost"><button>Seven</button></form>`));
+  const at = await browserOn(shop.baseUrl.replace("127.0.0.1", "shop.localhost"), { limits: functional() });
+  const sent = () => shop.hits.filter(({ method }) => method === "POST").map(({ path }) => path);
+  try {
+    for (const name of ["One", "Three", "Four"]) {
+      await at.click(name);
+      await at.session.page.waitForTimeout(150);
+      assert.deepEqual(sent(), [], name);
+    }
+    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "holds an e-mail address this run did not make").length, 3);
+    for (const name of ["Five", "Seven"]) assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this form would send to an address the run did not make\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
+    assert.deepEqual(sent(), []);
+    assert.equal((await at.click("Two")).error, false);
+    await at.session.page.waitForTimeout(150);
+    assert.equal((await at.click("Six")).error, false);
+    assert.deepEqual(sent(), ["/notes", "/write"]);
   } finally {
     await at.close();
     await shop.close();

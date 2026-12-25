@@ -1432,6 +1432,26 @@ export const PAYS_WORDS = PAYS;
 const PAYMENT_FIELD = /\bcc[-\s]?(number|csc|exp|exp[-\s]month|exp[-\s]year)\b|\bcard\s*(number|no|num)\b|\bcardnumber\b|\b(credit|debit)\s*card\b|\b(cvc|cvv|cvv2|cvn)\b|\bcard\s*(security|verification)\b|\bcard\s*expir/i;
 /** An e-mail address in text. */
 const ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+
+/** The e-mail addresses that a write carries, in its address or its body, as they read once they are decoded. Read in memory to decide, and never kept. */
+export function addressesIn(url: URL, body: string): string[] {
+  const values: string[] = [decoded(url.pathname), ...[...url.searchParams].flat()];
+  if (/^[^\s<>{}=&"]+=/.test(body)) values.push(...[...new URLSearchParams(body)].flat());
+  else values.push(body);
+  // A name before a host in a web address ("https://key@host") is none, and neither is a picture's file ("logo@2x.png").
+  return values.flatMap((value) => value.replace(/\\u0040/g, "@").replace(/:\/\/[^\s/"'@]*@/g, "://").match(ADDRESS) ?? []).filter((address) => !isFile(address));
+}
+
+/** The names of mailboxes that nobody in particular reads. */
+const GENERAL_MAILBOX = /^(info|contact|support|sales|hello|hi|help|office|shops?|stores?|services?|enquir(y|ies)|inquir(y|ies)|no-?reply|do-?not-?reply|mail|team|care|feedback|bookings?|reservations?|newsletter)$/;
+/** What a website's name may have before it where the same website is meant, in its own test environment too. */
+const SAME_SITE = /^(www\d?|m|app|web|staging|stage|dev|test|testing|preview|qa|uat|beta|demo|sandbox)\./;
+/** Whether an address is a general mailbox of the website's own domain: where its own forms send what a visitor writes. */
+export function ofTheSite(address: string, host: string): boolean {
+  const [name = "", domain = ""] = address.toLowerCase().split("@");
+  const own = host.toLowerCase();
+  return GENERAL_MAILBOX.test(name) && [own, own.replace(SAME_SITE, "")].some((one) => domain === one || domain.endsWith(`.${one}`));
+}
 /**
  * What a control says or asks for that a rule of the safeguards speaks of (`checkControl`), out of what was read of it
  * (`ControlFacts`): a script for the page, made of the very same patterns. A press is held to it in the page
@@ -1478,7 +1498,7 @@ export type RefusedRequest = {
   resourceType: string;
   ownSite: boolean;
   unread: boolean;
-  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "a limit on writes was reached";
+  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "holds an e-mail address this run did not make" | "a limit on writes was reached";
   /** The window's address as the request was refused, whole: for telling the agent which page that was. In no report. */
   on: string;
 };
@@ -2392,6 +2412,14 @@ export class SessionGuard {
     // What the request filter will refuse is never sent, and uses up nothing: decided as the filter decides it.
     const allowed = this.policy === undefined || browserRequestAllowed(this.policy(), { url: url.toString(), method, resourceType: type, isNavigation: request.isNavigationRequest() });
     if (!allowed) return route.fallback();
+    const acted = this.acted.has(request);
+    const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
+    // Whatever control or script sends it: no action of an agent's sends anything to a person.
+    if (this.mayChange && (acted || loads) && addressesIn(url, body).some((one) => !this.mayReceive(one))) {
+      this.noteRefused(url, method, type, "holds an e-mail address this run did not make");
+      this.interfere("foreign-address", sent, type);
+      return route.abort("blockedbyclient");
+    }
     const address = this.run.uncountedIn(body);
     if (address !== undefined && !this.admitAccount(address)) {
       this.noteRefused(url, method, type, "a limit on writes was reached");
@@ -2403,8 +2431,6 @@ export class SessionGuard {
     // write an action of the run sets off (a page's own call as a link is followed, say, or a link's ping) counts once
     // on its own. One the page sends by itself, as it loads, as it settles or later, is recorded as the page's
     // (`sentBy`) and does not count: it is bounded by `PAGE_WRITE_LIMIT`, past which the run stops.
-    const acted = this.acted.has(request);
-    const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
     if ((acted && this.submitting && !UNREAD.has(type)) || loads) {
       if (this.current?.action !== this.action) {
         const submission: Submission = { ...this.where(), tool: this.session.acting ?? "the page", page: this.pathOf(this.session.page.url()), form: sent.path, requests: [] };
@@ -2676,6 +2702,14 @@ export class SessionGuard {
     }
   }
 
+  /**
+   * Whether a write may hold an address: one the run made or was given, and in an agent's functional test also a general
+   * mailbox of the website's own, which only the website itself can have put there (`checkAddresses` has the agent enter none).
+   */
+  private mayReceive(address: string): boolean {
+    return this.run.owns(address) || (this.mayChange && ofTheSite(address, new URL(this.origin).hostname));
+  }
+
   /** A card number may only be one of the published test numbers. */
   private checkCards(text: string, provider: string | undefined, what: string): void {
     const allowed = testCardsFor(provider);
@@ -2863,7 +2897,7 @@ export class SessionGuard {
     }
     if (facts.submits) {
       const toOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));
-      const foreign = facts.fields.some((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.run.owns(address)));
+      const foreign = facts.fields.some((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.mayReceive(address)));
       if (toOthers || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
