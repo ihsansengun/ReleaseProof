@@ -464,14 +464,14 @@ test("a form that the website sends on to another of its addresses arrives there
 test("what the instructions rule out is read as such, and what they ask for is not", () => {
   const ruled: [string, string[]][] = [
     ["Do not add anything to the basket.", ["basket"]],
-    ["Check the menu. Please don't put items in the cart or place an order.", ["basket", "order"]],
+    ["Check the menu. Please don't put items in the cart or place an order.", ["basket", "purchase"]],
     ["Look at the shop, but do not add products to your basket and do not sign up.", ["basket", "account"]],
     ["Do not create an account.", ["account"]],
     ["Never log in.", ["account"]],
-    ["Go to the checkout page without placing an order.", ["order"]],
-    ["Walk through the checkout and stop before paying.", ["order"]],
-    ["Do not buy anything.", ["order"]],
-    ["Fill the basket. No purchases.", ["order"]],
+    ["Go to the checkout page without placing an order.", ["purchase"]],
+    ["Walk through the checkout and stop before paying.", ["purchase"]],
+    ["Do not buy anything.", ["purchase"]],
+    ["Fill the basket. No purchases.", ["purchase"]],
     ["You must not send any messages.", ["message"]],
     ["Do not contact support.", ["message"]],
     ["Do not leave a review.", ["message"]],
@@ -717,7 +717,7 @@ test("told to submit no form, a functional test sends nothing, whoever would sen
     assert.equal(outcome.stopped, undefined);
     assert.deepEqual(shop.writes(), []);
     assert.equal(shop.hits.filter((hit) => hit.path === "/find").length, 1, "a search is no form that changes anything");
-    assert.match(after(0), /^- So code sends nothing that would change the site: no sign-up, no sign-in, no order, and nothing into a basket\.$/m);
+    assert.match(after(0), /^- So code sends nothing that would change the site: no sign-up, no sign-in, no purchase, and nothing into a basket\.$/m);
     assert.match(after(0), /^This test has no accounts\. Sign up nowhere, sign in nowhere, and enter no password\.$/m);
     assert.match(after(2), /Not done: that would send a form, and the instructions for this test are to submit no form\./);
     assert.match(after(4), /This run refused 1 request .*POST "\/basket"/);
@@ -1134,7 +1134,7 @@ test("what a test changed is read from its record: whose doing it was, how it wa
   const created: RunSafeguards["created"] = {
     accounts: [{ ...at, address: "{{secret:account1.email}}", step: 3 }, { ...at, address: "{{secret:account2.email}}", step: 9 }],
     submissions: [
-      { ...at, step: 3, tool: "click", page: "/join", form: "/join", requests: [{ method: "POST", path: "/check", status: 200 }, { method: "POST", path: "/join", status: 422 }] },
+      { ...at, step: 3, tool: "click", page: "/join", form: "/join", requests: [{ method: "POST", path: "/name-free", status: 200 }, { method: "POST", path: "/join", status: 422 }] },
       { ...at, step: 5, tool: "click", form: "/none", requests: [] },
     ],
     writes: [{ ...at, step: 7, method: "POST", path: "/basket", status: 201 }, { ...at, step: 9, method: "POST", path: "/enter" }, { ...at, step: 7, method: "POST", path: "/visits", status: 204, sentBy: "page" }, { ...at, step: 8, method: "POST", path: "/visits", sentBy: "page" }] as RunSafeguards["created"]["writes"],
@@ -1155,7 +1155,7 @@ test("what a test changed is read from its record: whose doing it was, how it wa
   const notes = new SentNotes(created);
   const quoted = (path: string) => `"${path}"`;
   const first = notes.news(quoted)!;
-  assert.match(first, /^Sent to the website since you were last told: a form, POST "\/check", answered with 200; a form, POST "\/join", answered with an error \(422\)/);
+  assert.match(first, /^Sent to the website since you were last told: a form, POST "\/name-free", answered with 200; a form, POST "\/join", answered with an error \(422\)/);
   assert.match(first, /POST "\/enter", to which no answer was seen yet/);
   assert.match(first, /16 of the 20 forms and other changes this test may send are left\.$/);
   assert.doesNotMatch(first, /visits/);

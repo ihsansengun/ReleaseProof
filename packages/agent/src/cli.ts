@@ -274,7 +274,7 @@ Options:
                         time, 1 to ${MOST_BROWSERS} (default 1). Each has an agent of its own and a part of the
                         test, under the one set of limits of the run. A test with nothing to
                         gain from it is carried out in one, and so is a functional one, whose
-                        parts would each sign up, order and send. A long test in several browsers can
+                        parts would each sign up, buy and send. A long test in several browsers can
                         reach the limit on tokens (--max-tokens) well before the one on cost, as
                         every call counts its whole conversation again: about 30 checks on two
                         devices are enough. The parts are then told to finish with what they have

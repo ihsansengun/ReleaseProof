@@ -6,14 +6,14 @@
 // same instructions ask for the thing somewhere, code arms nothing: what the agent is told then decides.
 import { clausesOf, END, NARROWS, RULES_OUT, STARTS } from "./brief.ts";
 
-export const RULED_OUT = ["basket", "account", "order", "message", "newsletter"] as const;
+export const RULED_OUT = ["basket", "account", "purchase", "message", "newsletter"] as const;
 export type RuledOut = (typeof RULED_OUT)[number];
 
 /** Up to a few words between a verb and what it is done to ("add any of the books to the"). */
 const SOME = String.raw`(?:[a-z0-9'-]+ ){0,5}`;
 /** After "sign up", a list of addresses and not an account. */
 const NO_LIST = String.raw`(?! (?:for|to) (?:[a-z'-]+ ){0,3}(?:newsletters?|mailing|updates|offers|e-?mails?)\b)`;
-/** What follows narrows it to some of them: "a real order", "with a real card". */
+/** What follows narrows it to some of them: "a real purchase", "with a real card". */
 const NOT_REAL = String.raw`(?! (?:[a-z'-]+ )?(?:real|live|actual|second|other|more)\b)`;
 
 /** What each is called in an instruction, as a verb or as its "-ing" form, at the beginning of what is ruled out or asked for. */
@@ -23,7 +23,7 @@ const ASKED: Readonly<Record<RuledOut, readonly string[]>> = {
     String.raw`(?:creat|mak|open|regist|set)(?:e|ing|er|ering|ting)?(?: up)?${NOT_REAL} ${SOME}accounts?\b${NARROWS}`,
     String.raw`(?:register|registering|(?:sign|log)(?:ing|ging)?[- ]?(?:up|in|on))\b${NO_LIST}${NARROWS}`,
   ],
-  order: [
+  purchase: [
     String.raw`(?:plac|submit|complet|finish|confirm|mak|send)(?:e|ing|ting)?${NOT_REAL} ${SOME}(?:orders?|purchases?|payments?|bookings?|checkout)\b${NARROWS}`,
     String.raw`(?:buy|order|pay|purchas|book)(?:e|ing)?(?:${END}| (?:anything|something|any|a|an|the|it|them|for)\b${NOT_REAL}${NARROWS})`,
     String.raw`check(?:ing)?[- ]?out(?:${END}| at all\b)`,
@@ -39,7 +39,7 @@ const ASKED: Readonly<Record<RuledOut, readonly string[]>> = {
 const SAID_NO: Readonly<Record<RuledOut, RegExp>> = {
   basket: /^(?:no|nothing) (?:adding |added |put )?(?:to|in|into) (?:the |any |your )?(?:basket|cart|bag)\b/,
   account: /^no (?:new |test )?(?:accounts?|sign-?ups?|registrations?|log-?ins?|sign-?ins?)\b/,
-  order: /^no (?:new |test )?(?:orders?|purchases?|payments?|bookings?|buying|ordering|checkouts?)\b/,
+  purchase: /^no (?:new |test )?(?:orders?|purchases?|payments?|bookings?|buying|ordering|checkouts?)\b/,
   message: /^no (?:messages?|enquir(?:y|ies)|inquir(?:y|ies)|e-?mails?|reviews?|comments?)\b/,
   newsletter: /^no (?:newsletters?|subscriptions?|subscribing)\b/,
 };
@@ -75,7 +75,7 @@ export function ruledOutIn(instructions: string, more: readonly string[] = []): 
 const ON_A_SITE: Readonly<Record<RuledOut, { control: RegExp; sent: RegExp; words: string }>> = {
   basket: { control: /\b(?:add|put)\b.{0,80}\b(?:to|in|into)\b.{0,30}\b(?:basket|cart|bag|trolley)\b|^\W*(?:quick )?add\W*$/i, sent: /\b(?:basket|cart|carts|trolley|bag|line items?)\b/i, words: "add nothing to the basket" },
   account: { control: /\b(?:sign|log)[- ]?(?:up|in|on)\b|\bregister\b|\bcreate (?:an? |my |your )?(?:new )?account\b/i, sent: /\b(?:sign ?up|sign ?in|log ?in|regist\w+|accounts?|users?|members?|sessions?)\b/i, words: "make no account and sign in to none" },
-  order: { control: /\b(?:place|submit|complete|confirm|send|finish)\b.{0,30}\b(?:order|purchase|payment|booking)\b|\b(?:buy|pay|purchase|order now|book now|reserve)\b|\bcheck ?out\b/i, sent: /\b(?:orders?|checkouts?|purchases?|payments?|pay|buy|bookings?|reservations?)\b/i, words: "order and pay for nothing" },
+  purchase: { control: /\b(?:place|submit|complete|confirm|send|finish)\b.{0,30}\b(?:order|purchase|payment|booking)\b|\b(?:buy|pay|purchase|order now|book now|reserve)\b|\bcheck ?out\b/i, sent: /\b(?:orders?|checkouts?|purchases?|payments?|pay|buy|bookings?|reservations?)\b/i, words: "order and pay for nothing" },
   message: { control: /\b(?:send|submit|post|publish)\b.{0,40}\b(?:message|enquiry|inquiry|e-?mail|review|comment|feedback|request)\b|\bcontact\b|^\W*send\W*$/i, sent: /\b(?:contact|messages?|enquir\w+|inquir\w+|feedback|reviews?|comments?|tickets?)\b/i, words: "write to nobody" },
   newsletter: { control: /\bsubscribe\b|\bnewsletter\b|\bmailing list\b/i, sent: /\b(?:subscri\w+|newsletters?|mailing)\b/i, words: "subscribe to nothing" },
 };
@@ -83,14 +83,14 @@ const ON_A_SITE: Readonly<Record<RuledOut, { control: RegExp; sent: RegExp; word
 /** Which of what the instructions rule out a control does, by its words. */
 export const doneBy = (control: string, out: readonly RuledOut[]): RuledOut | undefined => out.find((one) => ON_A_SITE[one].control.test(control));
 
-/** An address, or the name of an operation, as words: "/api/addToCart" as "/api/add To Cart". */
+/** An address, or the name of an operation, as words: "/addToBasket" as "/add To Basket". */
 const spaced = (text: string): string => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-./[\]=?&+:]+/g, " ");
 /** What an answer to a page's own script is asked for by, beside its address: a named operation, or a field that says what to do. */
 const OPERATION = /(?:"(?:operationName|_?action|intent|op|method)"\s*:\s*"([^"]{1,80})"|\b(?:mutation)\s+([A-Za-z_]\w{0,80})|(?:^|&)(?:_?action|intent|op|do)=([^&]{1,80}))/g;
 
 /**
  * Which of what the instructions rule out a request does, by where it is sent and what it asks for. A read does one only
- * where its address says that it acts ("/?add-to-cart=12", "/order-now"): a page that shows a basket is no more than that.
+ * where its address says that it acts ("/?add-to-basket=12", "/buy-now"): a page that shows a basket is no more than that.
  */
 export function sentFor(method: string, address: string, body: string, out: readonly RuledOut[]): RuledOut | undefined {
   if (out.length === 0) return undefined;
@@ -108,7 +108,7 @@ export function sentFor(method: string, address: string, body: string, out: read
   return out.find((one) => ON_A_SITE[one].sent.test(says));
 }
 
-/** Whether opening an address does something, by its own words ("/?add-to-cart=12"): what it did is then in no record of what was sent. */
+/** Whether opening an address does something, by its own words ("/?add-to-basket=12"): what it did is then in no record of what was sent. */
 export const actsAsOpened = (address: string): boolean => sentFor("GET", address, "", RULED_OUT) !== undefined;
 
 /** What it is told as, before the test: "add nothing to the basket". */

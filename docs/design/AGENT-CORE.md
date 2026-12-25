@@ -1026,7 +1026,7 @@ page, picture and box, as before. The limits on the log's length and pictures ar
 ## A test that may change the website
 
 A manifest with the scope `functional` lets the agent do what a visitor does: sign up and sign in with made-up
-accounts, send the site's own forms, fill a basket, and go through a checkout with a test card. Everything above
+accounts, send the site's own forms, fill a basket, and buy with a test card. Everything above
 holds for it, and a read-only test is told and does exactly what it did before. What is different:
 
 - *Accounts* (`agent/accounts.ts`). Three made-up people at `example.com` are made once for the run, where the
