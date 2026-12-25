@@ -269,30 +269,43 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
 
    Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
    there now and that it was not pressed. The run does not press again by itself. Each of two or three clicks is judged
-   by itself, and so are a drag, a box that is ticked, and the keys that press what has the focus. A page that heard the
-   button go down is told that it came up, also where the rest was stopped: a layer it laid over what is pressed goes
-   away by it. It is not told where the button, or a key, comes up on another control or on something that the rules
-   speak of: nobody checked that one. Where the page heard no click of a press, for it took away what was pressed, the
-   agent is told that as well. The browser follows a link, or sends a form, only once the page has heard of the click.
-   So where it leads is looked at after each thing the page changes meanwhile, and once more as the browser says where
-   it is going.
+   by itself, and so are a drag, a box that is ticked, and the keys that press what has the focus. The button or the key
+   coming up is a part of the press like any other: where it comes up on something else, the page does not hear of it.
+   Where the browser made no click of a press, for the page took away what was pressed, the agent is told that as well.
+   The browser follows a link, or sends a form, only once the page has heard of the click. So where it leads is looked
+   at after each thing the page changes meanwhile, and once more as the browser says where it is going.
 
    This costs a turn on some ordinary pages, and a few presses for good. A button of its own that a row or a card shows
    while the pointer is on it is no part of what the row says, and changes nothing. Plain words do. A card that comes to
    say "Buy now" is stopped at the first press. The agent then looks again, and a second press is judged on what the
    card says by then. A row that comes to say "Delete", or a button with the hint "Edit, share or delete" in it, is
    stopped at the first press, and the safeguards refuse each one after it. A control that a layer covers for a moment
-   as the pointer comes is stopped once.
+   as the pointer comes is stopped once. Where a page lays a layer over what is pressed while the button is down, and
+   waits for it to come up there, the press is stopped and the layer may stay: the page behaves as if the button were
+   still down, until it hears of another press or is loaded again.
 
    A link that a site gives another address as it is pressed ("/out?url=/teas") is stopped as well, each time it is
-   given another one. The agent is told the address the link had, where it can open that by itself. A form that is given
-   another address is stopped the first time, and a second press sends it where it goes by then. Where a list grows by a
-   link that is given its next address before the page takes the press for itself, it does not grow for the agent.
+   given another one. The agent is told the address the link had, to open it by itself, where that is a plain path of
+   the site ("/teas/green") and nothing in it names something that acts. One that asks for something ("/teas?page=2"),
+   or that names an order or a basket, is not told: the agent hears that a second press goes where the link leads by
+   then. A form that is given another address is stopped the first time, and a second press sends it where it goes by
+   then. Where a list grows by a link that is given its next address before the page takes the press for itself, it does
+   not grow for the agent.
 
-   A drag is judged where it begins as a press is, and where it is to end by what that place says of itself, not by the area
-   around it or by what else lies there. A place that says it deletes, pays or the like is refused before anything is held.
-   Where it comes to say so while something is drawn to it, that is taken back to where it began and let go there, and the
-   agent is told: the page is never left holding it.
+   A drag is judged where it begins as a press is. Where it ends it is held to the words there: those on the place, and
+   those on the small part of the page around it, whichever card or part they stand on. Where any of them deletes, pays
+   or the like, the page does not hear that it was let go. Nor does it where a drag ends in the page of another frame. A
+   place that says so of itself is refused before anything is held. Nothing is taken back to where it began: that would
+   press what lies there.
+
+   This costs most on boards and in lists that are put in order by hand. Where the cards speak of none of that, they are
+   dragged as usual. Where one card of a short column says "Pay invoice 12", "Invite Anna to the demo" or "Remove the
+   old banner", no card is let go of anywhere in that column, and one line that says "Cancel the gym" does the same to a
+   short list. That can be common on a real board, and an ordinary drag is then not made. Nothing is dragged into a
+   frame. A page that draws by a script of its own may be left holding the card, until it is loaded again. The agent is
+   told each time that the drag was not done, or that the page heard only a part of it, not to repeat it, and to report
+   what depends on it as something that could not be checked. The report lists it among the actions that were declined,
+   so that nobody reads it as a fault of the site.
 
    The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
    frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. The run speaks to the gate from
