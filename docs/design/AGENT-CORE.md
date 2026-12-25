@@ -903,7 +903,8 @@ are four browsers with six checks each. More browsers than that share the checks
 and where there are fewer, one browser takes several devices or answers in turn, as a test with one browser does, and is
 told in which of them each check is asked for. Where a clean browser for each check is asked for, one check is enough for
 a browser. A look for any problem is never cut up, for no part of it is the whole: it goes to one browser on each device,
-after the first cookie answer it is asked for after, and its note says after which it was done and after which it was not.
+with the first cookie answer it is asked for after. Its note names the answer that browser was told to give, and those that
+no browser was told to give for it.
 Each agent is given the instructions whole, with every limit in them, its own part, and what the others cover. A device
 or a cookie answer that nothing is asked for on or after is given to none, also where one browser carries out the whole
 test, and the report says of it that nothing was read as asked for there.
@@ -912,7 +913,8 @@ test, and the report says of it that nothing was read as asked for there.
 and their answers, not by how many browsers there were. An answer that nothing is asked for after is no part's, and is
 among them. A notice is answered once in each browser session. Where a part had fewer of them on a device than answers to
 give there, a check's row does not name the answers as where it was looked at: it says that not each is known to have been
-tried. What was seen to hold still holds, for a notice does not always come up.
+tried. What was seen to hold still holds, for a notice does not always come up. No code checks how a notice was answered,
+so a part is named by what it was told to do and not by what it did: "Told to refuse cookies: holds."
 
 *What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
 cases of the calls that are open. One that does not fit only because others are open waits for them. One set of

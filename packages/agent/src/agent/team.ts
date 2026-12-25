@@ -143,13 +143,19 @@ export function ofTheWhole(brief: Brief, lane: Lane, outcome: AgentOutcome): Age
   return { ...outcome, brief, devices: brief.devices.map((device) => outcome.devices.find((one) => one.id === device.id) ?? { ...device, sessions: [] }), ...(untried.length > 0 ? { untried } : {}) };
 }
 
-const COOKIES_SAID: Record<CookieAnswer["answer"], string> = { accept: "with cookies accepted", reject: "with cookies refused", manage: "with cookies chosen in the notice's settings" };
+/** What a part is told to do with a cookie notice, for each answer. No code checks how one was answered, so nothing below says more than that a part was told to. */
+const TOLD_TO: Record<CookieAnswer["answer"], string> = { accept: "to accept cookies", reject: "to refuse cookies", manage: "to choose in the notice's settings" };
 const capital = (words: string): string => `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`;
 const sentence = (words: string): string => (/[.!?]["')\]]*$/.test(words) ? words : `${words}.`);
 const clip = (words: string, most: number): string => (words.length > most ? `${words.slice(0, Math.max(0, most))}…` : words);
 
+const listed = (words: readonly string[], last = "and"): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} ${last} ${words.at(-1)}`);
+
 const devicesInWords = ({ brief }: Lane): string => `on ${brief.devices.map(deviceWords).join(" and ")}`;
-const cookiesInWords = ({ brief }: Lane): string => [...new Set(brief.cookies?.map((one) => COOKIES_SAID[one.answer]))].join(" and ");
+const cookiesInWords = ({ brief }: Lane): string => {
+  const answers = [...new Set(brief.cookies?.map((one) => TOLD_TO[one.answer]))];
+  return answers.length === 0 ? "" : `told ${listed(answers)}${answers.length > 1 ? " in turn" : ""}`;
+};
 
 /** The answers to a cookie notice that a part has to give on one of its devices, and in how many browser sessions it looked at the website there. A notice is answered once in each: with fewer of them than answers, which were given is not known. */
 const answersIn = ({ brief }: Lane, device: string): CookieAnswer["answer"][] => casesOn(brief, device).filter((answer) => answer !== undefined);
@@ -162,16 +168,16 @@ function forCheck({ askedOnly }: Brief["checks"][number], { brief }: Lane): Lane
   return { brief: { ...brief, devices, ...(brief.cookies ? { cookies: brief.cookies.filter((one) => after.includes(one.answer)) } : {}) } };
 }
 
-/** After which of the answers to a cookie notice that a check is asked for after it was given to no part, on the devices of one of those it was given to (`having`), in words. "" where there are none. */
-function notGivenAfter(check: Brief["checks"][number], whole: Brief, { brief }: Lane, having: readonly Lane[]): string {
+/** With which of the answers to a cookie notice that a check is asked for after it was given to no part, on the devices of one of those it was given to (`having`): what no part was told to do, in words. "" where there are none. */
+function notGivenWith(check: Brief["checks"][number], whole: Brief, { brief }: Lane, having: readonly Lane[]): string {
   const left = brief.devices.flatMap(({ id }) => {
     const given = having.flatMap((lane) => (lane.brief.devices.some((one) => one.id === id) ? askedAfter(check, lane.brief.cookies, id) : []));
-    return askedAfter(check, whole.cookies, id).flatMap((answer) => (answer === undefined || given.includes(answer) ? [] : [COOKIES_SAID[answer]]));
+    return askedAfter(check, whole.cookies, id).flatMap((answer) => (answer === undefined || given.includes(answer) ? [] : [TOLD_TO[answer]]));
   });
-  return [...new Set(left)].join(" or ");
+  return listed([...new Set(left)], "or");
 }
 
-/** What tells each of some parts from the others, in words: its devices, its answers to a cookie notice, and its items where those are alike. */
+/** What tells each of some parts from the others, in words that follow "the part": its devices, what it was told to do with a cookie notice, and its items where those are alike. */
 function partsInWords(lanes: readonly Lane[]): string[] {
   const devices = lanes.map(devicesInWords);
   const cookies = lanes.map(cookiesInWords);
@@ -262,22 +268,22 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     const [first, ...others] = seenBy;
     const kept = { ...first!.finding, ...seenAs(first!), id: index + 1 };
     if (others.length === 0) return kept;
-    return { ...kept, seen: `${sentence(kept.seen)} (Also recorded ${others.map(({ part }) => names[part]).join("; ")}.)`, also: others.map(seenAs) };
+    return { ...kept, seen: `${sentence(kept.seen)} (Also recorded ${others.map(({ part }) => `by the part ${names[part]}`).join("; ")}.)`, also: others.map(seenAs) };
   });
 
   const several = brief.devices.length > 1;
-  /** Where a part looked: on what, and after which answer to a cookie notice. Not after which, where that is not known (`unsure`): on the only device of a test how often it was looked at tells it from the others. */
+  /** Where a part looked: on what, and what it was told to do with a cookie notice. Not that, where it is not known to have tried each (`unsure`): on the only device of a test how often it was looked at tells it from the others. */
   const placeOf = (lane: Lane, part: number, unsure: boolean): string => {
     const sessions = sessionsOn(outcomes[part]!, lane.brief.devices[0]!.id) ?? 0;
     const after = !unsure ? cookiesInWords(lane) : several || sessions === 0 ? "" : `in ${sessions} browser session${sessions === 1 ? "" : "s"}`;
     return [several ? devicesInWords(lane) : "", after].filter(Boolean).join(", ") || names[part]!;
   };
-  /** What is said of a check on the devices of a part where it is not known after which of the answers it was looked at (`unsure`). "" for none. */
+  /** What is said of a check on the devices of a part that is not known to have tried each answer to a cookie notice there (`unsure`). "" for none. */
   const untriedWords = (check: Brief["checks"][number], { brief: { cookies, devices } }: Lane, unsure: readonly Device[]): string => {
-    const after = [...new Set(unsure.flatMap(({ id }) => askedAfter(check, cookies, id)))].flatMap((answer) => (answer === undefined ? [] : [COOKIES_SAID[answer]]));
+    const after = [...new Set(unsure.flatMap(({ id }) => askedAfter(check, cookies, id)))].flatMap((answer) => (answer === undefined ? [] : [TOLD_TO[answer]]));
     if (after.length === 0) return "";
     const where = unsure.length < devices.length ? ` on ${unsure.map(deviceWords).join(" and ")}` : several ? " there" : "";
-    return after.length === 1 ? ` Not known to have been tried${where} ${after[0]}.` : ` Not each is known to have been tried${where}: ${after.join(" and ")}.`;
+    return ` ${after.length === 1 ? "Not" : "Not each is"} known to have been tried${where}: ${listed(after)}.`;
   };
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
   const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)").replace(FOUND_THERE, "(Its answer named no view of a device that this is asked for on: only a finding recorded for it was seen there.)").replace(NOT_SEEN, "(Its answer that it holds named nothing seen on $1.)");
@@ -310,8 +316,8 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       return { ...answer, status: answer.status === "holds" ? "could not tell" : answer.status, note: [note === "" ? "" : sentence(note), recorded, atOdds ? AT_ODDS : ""].filter(Boolean).join(" ") };
     };
     if (having.length === 0) return { ...check, status: "not checked", note: "", findings: [] };
-    // A look for any problem is done after one answer to a cookie notice alone (`lanesOf`): what it says is of that answer, and the others are named.
-    const left = having.map(({ lane }) => notGivenAfter(check, brief, lane, having.map((one) => one.lane)));
+    // A look for any problem is given with one answer to a cookie notice alone (`lanesOf`): what it says is of the part that was told to give that one, and the others are named.
+    const left = having.map(({ lane }) => notGivenWith(check, brief, lane, having.map((one) => one.lane)));
     const byPlace = left.some((words) => words !== "") || having.some(({ unsure }) => unsure.length > 0);
     if (having.length === 1 && !byPlace) {
       const { part, answer } = having[0]!;
@@ -331,7 +337,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       .map(({ part, answer, stopped, on, unsure, unseen, some, half }, index) => {
         // An answer that it holds, of some of its devices alone, is one all the same on those it was seen on.
         const how = some && half ? "holds" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
-        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}${untriedWords(check, on, unsure)}${some ? ` Not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
+        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` No browser ${several ? "there " : ""}was told ${left[index]} for this.`}${untriedWords(check, on, unsure)}${some ? ` Not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
       })
       .sort((one, other) => Number(other.first) - Number(one.first));
     const room = fairly(pieces.map(({ words }) => words.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
@@ -359,7 +365,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   const environments = outcomes.flatMap(({ environment }) => environment ?? []);
   const environment = Object.fromEntries(Object.entries(environments[0] ?? {}).filter(([key, value]) => environments.every((one) => one[key as keyof typeof one] === value)));
   const stopped = whyStopped(parts, names);
-  const reachCutShort = outcomes.flatMap((outcome, part) => (outcome.reachCutShort === undefined ? [] : [`${sentence(outcome.reachCutShort)} (${capital(names[part]!)}.)`])).join(" ");
+  const reachCutShort = outcomes.flatMap((outcome, part) => (outcome.reachCutShort === undefined ? [] : [`${sentence(outcome.reachCutShort)} (This was the part ${names[part]}.)`])).join(" ");
   const summary = closingWords(parts, names, retold);
   const counted = {
     siteRefused: sum((one) => one.siteRefused),
@@ -439,7 +445,8 @@ function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
 function endedInTime(parts: readonly Carried[], names: readonly string[]): string[] {
   return [...new Set(parts.flatMap(({ near }) => near ?? []))].map((limit) => {
     const told = names.filter((_name, part) => parts[part]!.near === limit);
-    return `${told.length === 1 ? "This part" : "These parts"} of the test ${told.length === 1 ? "was" : "were"} asked to end because the limit on ${limit} was near: ${told.join("; ")}.`;
+    // A results page finds this sentence by how it begins, up to "because the limit on": that beginning is not to change.
+    return `${told.length === 1 ? "This part" : "These parts"} of the test ${told.length === 1 ? "was" : "were"} asked to end because the limit on ${limit} was near: ${told.map((name) => `the part ${name}`).join("; ")}.`;
   });
 }
 
@@ -488,7 +495,7 @@ export function laneWords(lanes: readonly Lane[], part: number): string {
   const byItems = (index: number): boolean => names[index]!.endsWith(`for ${lanes[index]!.brief.checks.map((check) => check.id).join(", ")}`);
   const others = lanes.flatMap(({ brief }, index) => (index === part ? [] : [`- ${names[index]}${byItems(index) ? "" : `: ${brief.checks.map((check) => check.id).join(", ")}`}`]));
   return [
-    `This test is shared out among ${lanes.length} testers who work at the same time, each in a browser of its own. You are one of them. The instructions above are for the whole test. Your part of it is this: ${names[part]}. Carry out the items listed below, and nothing else.`,
+    `This test is shared out among ${lanes.length} testers who work at the same time, each in a browser of its own. You are one of them. The instructions above are for the whole test. Your part of it is the one ${names[part]}. Carry out the items listed below, and nothing else.`,
     "The others carry out the rest:",
     ...others,
     "Do not do their part, and do not write that it was not done: what they record is put together with what you record. A problem you come upon that belongs to an item of theirs is still yours to record, with that item's id. Say what you saw, never what another part may show. Every limit in the instructions holds for you as well.",
