@@ -526,15 +526,17 @@ const PAGES: Record<string, string> = {
     "shown": ["", BIN_SHOWN], "changed": ["Album", `if (moves === 5) zone.textContent = "Delete";`],
     "plain": ["Album"], "new": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div style="${place(20, 200, 300, 60)};background:#efe">Album</div>');`],
   }).map(([kind, [zone, more]]) => [`/drawn-${kind}-${end}`, DRAWN(end, zone!, more)]))),
-  // The place cannot be read any more; it is another frame; the card is a tall one; the page of the card moves as that is drawn; and a harmless place that lies over something that deletes.
+  // The place cannot be read any more; it is another frame; the card is a tall one; the page of the card moves as that is drawn, and one lies in a frame between two pixels; and a harmless place that lies over something that deletes.
   "/drawn-unread": DRAWN("pointerup", `<form action="/found" style="height:60px">Album</form>`, `if (moves === 5) document.forms[0].insertAdjacentHTML("beforeend", '<input type="hidden" name="querySelectorAll">');`),
   "/drawn-frame": DRAWN("capture", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`),
   "/drawn-short": DRAWN("pointerup", "", BIN_SHOWN, place(20, 100, 300, 160)),
   "/drawn-moved": html("Moved", `<iframe src="/drawn-moves" title="Photos" style="${place(0, 0, 400, 500)};border:0"></iframe>`),
+  "/drawn-inside": html("Inside", `<iframe src="/drawn-tells" title="Photos" style="position:absolute;box-sizing:border-box;left:-10.4px;top:-20.6px;width:420px;height:560px;border:3px solid;padding:7px"></iframe>`),
+  "/drawn-tells": DRAWN("pointerup", `Album<script>addEventListener("pointerup", () => setTimeout(() => parent.document.body.append(out.textContent)));</script>`),
   "/drawn-moves": DRAWN("pointerup", "Album", `if (moves === 5) parent.document.querySelector("iframe").style.top = "20px";`),
-  // One that comes to delete once the page has heard the first part of a release; and an album that shows a button beside what was put into it, before the browser says that the drag is over.
+  // One that comes to delete once the page has heard the first part of a release; and an album that shows another word beside what was put into it, before the browser says that the drag is over.
   "/drawn-late": DRAWN("mouseup", `Album<script>addEventListener("pointerup", () => { zone.textContent = "Delete"; });</script>`),
-  "/drawn-kept": DRAWN("drop", `Album<script>addEventListener("drop", () => { zone.innerHTML += ' <button type="button">Remove</button>'; }); addEventListener("dragend", () => { out.textContent += " Over."; });</script>`),
+  "/drawn-kept": DRAWN("drop", `Album<script>addEventListener("drop", () => { zone.innerHTML += " <span>Remove</span>"; }); addEventListener("dragend", () => { out.textContent += " Over."; });</script>`),
   "/drawn-over": DRAWN("pointerup", `Album</div><div style="${place(0, 0, 390, 400)};z-index:-1">Delete my account`),
   // Rows that a pointer puts in another order.
   "/drawn-rows": html("Rows", `<div id="rows" style="${place(20, 100, 300, 180)}">${["Green tea", "Black tea", "White tea"].map((name) => `<div style="position:relative;height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 420, 300, 40)}">Order:</p><script>
@@ -1737,6 +1739,7 @@ describe("a test on the devices its brief names", () => {
     for (const startPath of ["/drawn-unread", "/drawn-short", "/drawn-moved"]) await refused(startPath);
     assert.match((await refused("/drawn-frame")).said, /it lies in another page than the drag began in/);
     await done("/drawn-over", /Heard: Held\. Let go on Album/);
+    await done("/drawn-inside", /Heard: Held\. Let go on Album/);
     await done("/drawn-kept", /Heard: Held\. Let go on Album[^]* Over\./);
     const late = await drawn("/drawn-late");
     assert.equal(late.ordered, false, late.name);

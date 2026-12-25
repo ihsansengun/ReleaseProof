@@ -96,7 +96,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   });
   const corner = (one) => { const { left, top } = one.getBoundingClientRect(); return [left, top]; };
   const near = (one, other) => one.every((part, i) => Math.abs(part - other[i]) <= 1);
-  /** Notes what lies where a drag is to end (\`step.to\`), and where each of it is: as the finger or the button that draws goes down, before the page hears of that. */
+  /** Notes what lies where a drag is to end (\`step.to\`), and where each of it is: as the drag begins, before the page hears of that. */
   const settle = () => { step.ground = new Map(lying(document, step.to).map((one) => [one, corner(one)])); };
   /**
    * What a finger or a pointer is not to let go on, at the place it was drawn to. The place itself is judged, and not only
@@ -358,11 +358,11 @@ function voiced(): Promise<void> {
 
 /**
  * What of a press the gate stopped. `kind`: at which event of it ("touch": before a finger was told of, by what it was
- * put on; "touchend": before the end of one was, by the place it was drawn to, as at each event that ends a drag; "leads": it was made, and where it led
- * changed as the page heard of it, so the browser did not go there). `clicks`: how many clicks were made before.
- * `elsewhere`: on another page or in another frame than the one it began in. `on`: what it would have landed on, where
- * that can be told. `led`: nothing has changed but where it leads, or how and where to it sends its form (`submits`):
- * where that was when it was let through.
+ * put on; "touchend": before the end of one was, by the place it was drawn to, as at each event that ends a drag;
+ * "leads": it was made, and where it led changed as the page heard of it, so the browser did not go there). `clicks`:
+ * how many clicks were made before. `elsewhere`: on another page or in another frame than the one it began in. `on`:
+ * what it would have landed on, where that can be told. `led`: nothing has changed but where it leads, or how and where
+ * to it sends its form (`submits`): where that was when it was let through.
  */
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element>; readonly led?: Led };
 type Led = { readonly submits: boolean; readonly to: string | null };
