@@ -22,7 +22,7 @@ import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAg
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
 import { LiveLog, type LiveEvent } from "../src/live.ts";
-import { agentRoutingFromEnv, HAIKU, OPUS, SONNET } from "../src/routing.ts";
+import { agentRoutingFromEnv, HAIKU, OPUS, SONNET, SONNET_NEXT } from "../src/routing.ts";
 import { Manifest } from "../src/schema.ts";
 
 const page = (body: string) => ({ type: "text/html; charset=utf-8", body: `<!doctype html><html><head><title>Corner</title></head><body>${body}<script src="t.js" defer></script></body></html>` });
@@ -143,7 +143,12 @@ type Line = (turn: Turn) => Block[] | Error | Promise<Block[] | Error>;
 
 /** How many results marked as errors the scripted model was sent, over the whole file: the rule above is exercised. */
 let errorResultsSeen = 0;
-process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}`));
+/** The most parts one conversation had when it was held to what was sent before, and how often one was not kept to. */
+let longestConversation = 0;
+let conversationsChanged = 0;
+// Asked once more at the end: within a run the agent takes the error above it for a model that could not be asked.
+after(() => assert.equal(conversationsChanged, 0, "no request changed what was sent before it"));
+process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}; longest conversation: ${longestConversation} parts`));
 
 class Scripted implements Driver {
   readonly label = "scripted";
@@ -152,6 +157,8 @@ class Scripted implements Driver {
   briefAskedAt = 0;
   /** Set to have the reading of the instructions fail. */
   briefFails?: Error;
+  /** What every later request has to begin with: all that was sent and answered so far, as it was written then. */
+  private sent: string[] = [];
   constructor(private readonly brief: BriefDraft, private readonly script: Line[]) {}
   async task<T>(job: TaskJob<T>): Promise<T> {
     this.briefAskedAt = Date.now();
@@ -174,9 +181,16 @@ class Scripted implements Driver {
         assert.deepEqual((block.content ?? []).filter((part) => part.type !== "text").map((part) => part.type), [], "an error result holds text only");
       }
     }
+    // Nothing said earlier in the conversation is ever changed or left out: the newest models refuse a request that does.
+    const now = [turn.system, turn.tools, ...turn.messages].map((part) => JSON.stringify(part));
+    const changed = this.sent.findIndex((part, at) => now[at] !== part);
+    if (changed !== -1) conversationsChanged++;
+    assert.equal(changed, -1, `what was sent before stays as it was (part ${changed} of ${this.sent.length} differs)`);
+    longestConversation = Math.max(longestConversation, now.length);
     const next = this.script.shift();
     const content = next ? await next(turn) : [says("Nothing more to do.")];
     if (content instanceof Error) throw content;
+    this.sent = [...now, JSON.stringify({ role: "assistant", content })];
     return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: content.some((block) => block.type === "tool_use") ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
   }
   async close(): Promise<void> {}
@@ -3354,6 +3368,7 @@ describe("the agent core's model", () => {
     assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: "gpt-9" }));
     assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: OPUS }));
     assert.equal(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: OPUS, RELEASEPROOF_ALLOW_OPUS: "on" }).model, OPUS);
+    assert.deepEqual(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: SONNET_NEXT }), { model: SONNET_NEXT, effort: "medium" });
     assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_EFFORT_AGENT: "extreme" }));
   });
 
@@ -3361,6 +3376,7 @@ describe("the agent core's model", () => {
     assert.deepEqual(configOf("agent").env, {});
     assert.deepEqual(configOf("agent:model=claude-haiku-5-5,effort=low").env, { RELEASEPROOF_MODEL: HAIKU, RELEASEPROOF_EFFORT: "low" });
     assert.deepEqual(configOf("agent:model=claude-opus-5-5").env, { RELEASEPROOF_MODEL: OPUS, RELEASEPROOF_ALLOW_OPUS: "on" });
+    assert.deepEqual(configOf("agent:model=claude-sonnet-5-6").env, { RELEASEPROOF_MODEL: SONNET_NEXT });
     assert.throws(() => configOf("agent:model=claude-haiku-9"), /is not a model/);
     // The agent core has no stages to give a model each.
     assert.throws(() => configOf("agent:execute=claude-haiku-5-5"), /not a model setting of agent: model, effort,/);
