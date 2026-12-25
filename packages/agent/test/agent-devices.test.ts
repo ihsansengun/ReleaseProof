@@ -231,6 +231,8 @@ const TURNS: Record<string, string> = {
 };
 
 const PAGES: Record<string, string> = {
+  // Fields the browser itself divides into parts, and one of plain text: what each holds is said on the page as it changes.
+  "/dates": `<!doctype html><title>Dates</title><h1>Dates</h1>${[["Arrival", "date"], ["Hour", "time"], ["Month of travel", "month"], ["Week of travel", "week"], ["Meeting", "datetime-local"], ["Reference", "text"]].map(([name, type]) => `<p><label>${name} <input type="${type}" aria-label="${name}" oninput="this.closest('p').querySelector('output').textContent = '${name} is [' + this.value + ']'"></label> <output></output></p>`).join("")}`,
   ...NO_ORDER,
   ...Object.fromEntries(PRESSES.map((when) => [`/under-${when}`, html("Notice", noticeOver(ORDER, when))])),
   // The same where the browser waits to see whether a second tap follows, as it does on a page that can be drawn larger.
@@ -2213,6 +2215,41 @@ describe("a test on the devices its brief names", () => {
       assert.equal(typed.ordered, false, typed.name);
       assert.match(typed.said, name, typed.name);
       assert.doesNotMatch(typed.said, /"Pressed"/, typed.name);
+    }
+  });
+
+  test("a date or a time goes into its field whole however it is entered, and one that the field does not take is told, not entered as another", async () => {
+    const steps: [string, "type" | "form_input", string, RegExp, string][] = [
+      ["Arrival", "type", "2027-01-04", /Typed 10 characters\. The field now holds 2027-01-04\./, "Arrival is [2027-01-04]"],
+      ["Arrival", "form_input", "01/04/2027", /Not entered: this field takes a date written as 2027-01-31, and nothing else\. What it holds was left as it was\./, "Arrival is [2027-01-04]"],
+      ["Arrival", "form_input", "2027-02-05", /Entered a value in /, "Arrival is [2027-02-05]"],
+      ["Hour", "type", "18:30", /The field now holds 18:30\./, "Hour is [18:30]"],
+      ["Month of travel", "type", "2027-03", /The field now holds 2027-03\./, "Month of travel is [2027-03]"],
+      ["Week of travel", "type", "2027-W02", /The field now holds 2027-W02\./, "Week of travel is [2027-W02]"],
+      ["Meeting", "type", "2027-01-04T18:30", /The field now holds 2027-01-04T18:30\./, "Meeting is [2027-01-04T18:30]"],
+      ["Reference", "type", "2027-01-04", /Typed 10 characters\.(?! The field)/, "Reference is [2027-01-04]"],
+      ["Reference", "form_input", "01/04/2027", /Entered a value in /, "Reference is [01/04/2027]"],
+      ["Hour", "form_input", "", /Entered a value in /, "Hour is []"],
+      ["Hour", "type", "noon", /The field holds no whole time now\. It takes one written as 18:30\./, "Hour is []"],
+    ];
+    const said: string[] = [];
+    const pages: string[] = [];
+    await run({ devices: [wide()] }, [
+      ...steps.flatMap(([name, how, value]): Line[] => [
+        () => [use("read_page", { filter: "all" })],
+        (turn) => {
+          const target = { type: "ref", ref: new RegExp(`"${name}"[^\\n]*\\[(ref_\\d+)\\]`).exec(wordsOf(turn))![1]! };
+          return how === "type" ? [use("left_click", { target }), use("type", { text: value })] : [use("form_input", { target, value })];
+        },
+        (turn) => { said.push(wordsOf(turn)); return [use("get_page_text")]; },
+        (turn) => { pages.push(wordsOf(turn)); return [use("wait", { duration: 0.1 })]; },
+      ]),
+      () => [answered(), finish()],
+    ], { startPath: "/dates" });
+    for (const [index, [name, how, value, told, holds]] of steps.entries()) {
+      const step = `${name}, ${how} ${value}`;
+      assert.match(said[index]!, told, step);
+      assert.equal(pages[index]!.includes(holds), true, `${step}: ${pages[index]}`);
     }
   });
 

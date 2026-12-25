@@ -293,6 +293,11 @@ const PERSONAL_NAME = /(?:^|[^a-z])(?:e ?mail|mail|correo|courriel|phone|tel|mob
 const PERSONAL_WORDS = /\b(?:e-?mail|correo|courriel|(?:tele)?phone|mobile number|pass ?(?:word|code|phrase)|pin|one-time code|(?:your|first|last|full|user) ?name|surname|street|(?:your|home|postal|billing|delivery) address|post ?code|postal code|zip code|date of birth|birthday|card number|(?:credit|debit) card|security code|secret|token)\b/i;
 /** Kinds of field a visitor fills in or chooses: a form that looks something up has one, and is more than hidden fields and a button. */
 const FILL_KINDS = ["text", "search", "number", "range", "date", "month", "week", "time", "datetime-local", "checkbox", "radio", "select"];
+/**
+ * Kinds of field the browser divides into parts of its own, in the order of the machine's language: what each takes as a
+ * whole, by an example, and what that is called. Typed key by key a date lands in other parts than was meant.
+ */
+const PARTED = new Map([["date", ["date", "2027-01-31"]], ["time", ["time", "18:30"]], ["month", ["month", "2027-01"]], ["week", ["week", "2027-W05"]], ["datetime-local", ["date and time", "2027-01-31T18:30"]]] as const);
 /** Kinds of field that make a form one to list for a look over the site: a search box, a list, a box to tick. */
 const LIST_KINDS = ["text", "search", "checkbox", "radio", "select"];
 /** Kinds of field that are a choice among what the page offers, or are set by the page: a form of only these asks for no words. */
@@ -2304,6 +2309,8 @@ export class AgentBrowser {
         await guard?.before("fill", { element, text: String(value) });
         this.hold(element);
         this.session.acting = "fill";
+        const parted = await this.parted(element, String(value));
+        if (parted && !parted.takes && value !== "") throw new Failed(`Not entered: this field takes a ${parted.what} written as ${parted.example}, and nothing else. What it holds was left as it was.`, "form");
         await field.fill(String(value), { timeout: 4_000 });
         return this.acted("fill", `Entered a value in ${target.ref}.`, await this.describe(element));
       }
@@ -2389,6 +2396,8 @@ export class AgentBrowser {
     if (!focus.element || !focus.editable) throw new Failed("Nothing that takes text is focused, or what is focused lies where this run cannot look (a closed component, a frame that is edited as a whole), so what it would hold could not be checked. Nothing was typed. Click a field first.", "form");
     const element = focus.element;
     const pieces = typed.split(/\r\n|\r|\n/);
+    // A whole date, or a time, goes in as one; anything else is typed into the parts, and what came of it is told.
+    const parted = await this.parted(element, pieces[0]!);
     // The safeguards read what the field would hold once this is typed, not this piece of it alone: an address or
     // a number is refused whole, however many pieces it was typed in.
     const whole = await element
@@ -2401,20 +2410,49 @@ export class AgentBrowser {
         return `${node.textContent ?? ""}${added}`;
       }, pieces.join(" "))
       .catch(() => pieces.join(" "));
-    await guard?.before("fill", { element, text: whole.slice(0, 20_000) });
+    await guard?.before("fill", { element, text: parted?.takes ? pieces.join(" ") : whole.slice(0, 20_000) });
     this.hold(element);
+    let holds = "";
     for (const [index, piece] of pieces.entries()) {
       // A line break is the Enter key: it goes through the same checks as a press of it (`press`).
       if (index > 0) await this.press(ENTER);
       if (piece === "") continue;
       this.session.acting = "fill";
+      if (index === 0 && parted?.takes) {
+        await element.fill(piece, { timeout: 4_000 });
+        holds = await this.heldNow(element, parted);
+        continue;
+      }
       await this.gate.openForKeys([(await element.ownerFrame().catch(() => null)) ?? this.page.mainFrame()]);
       await this.page.keyboard.type(piece, { delay: 8 });
       // A space presses what has come to have the focus meanwhile, where that is no field.
       const stopped = await this.gate.over();
       if (stopped) throw new Failed(`Not all of it was typed: something else came to have the focus meanwhile. ${await this.instead(stopped)} See what the field holds, then go on from there.`, "browser");
+      if (index === 0 && parted) holds = await this.heldNow(element, parted);
     }
-    return this.acted("fill", done, await this.describe(element));
+    return this.acted("fill", `${done}${holds}`, await this.describe(element));
+  }
+
+  /** Of a field that the browser divides into parts (`PARTED`): what it takes, and whether it takes this as a whole. */
+  private async parted(element: ElementHandle<Element>, text: string): Promise<{ what: string; example: string; takes: boolean } | undefined> {
+    const seen = await element
+      .evaluate((node, given) => {
+        if (!(node instanceof HTMLInputElement)) return undefined;
+        const alike = document.createElement("input");
+        alike.type = node.type;
+        alike.value = given;
+        return { type: node.type, takes: given !== "" && alike.value !== "" };
+      }, text)
+      .catch(() => undefined);
+    const kind = seen && PARTED.get(seen.type as "date");
+    return kind && { what: kind[0], example: kind[1], takes: seen.takes };
+  }
+
+  /** What such a field holds once something was typed into it: said with the step, as a picture shows it in another order. */
+  private async heldNow(element: ElementHandle<Element>, { what, example }: { what: string; example: string }): Promise<string> {
+    const value = await element.evaluate((node) => String((node as HTMLInputElement).value)).catch(() => undefined);
+    if (value === undefined) return "";
+    return /^[\dTW:.-]{1,40}$/.test(value) ? ` The field now holds ${value}.` : ` The field holds no whole ${what} now. It takes one written as ${example}.`;
   }
 
   /**
