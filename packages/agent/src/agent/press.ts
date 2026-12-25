@@ -73,7 +73,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   /**
    * Whether all that is new about a control is what it shows while the pointer is on it: a hint, the tools of a row, the
    * button of a card. So it is the very same control; everything it said before is still there, word for word; what has
-   * come says by itself what a rule speaks of, and not only together with that; and the pointer is not on it.
+   * come says by itself what a rule speaks of, and not only together with that; and the pointer is not on it. What has come and says nothing of the kind may lie under the pointer.
    */
   const showsMore = (now, was) => {
     if (!now.thing || now.thing !== was.thing || now.said.given.join("|") !== was.said.given.join("|")) return false;
@@ -87,7 +87,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     const says = (node) => [...(node.getAttribute("alt") ? [now.piece(" " + node.getAttribute("alt") + " ")] : []), ...now.seenOn(node).flat()];
     let at = now.el;
     while (at && at !== now.thing && !says(at).length) at = at.parentElement;
-    if (!at || (at !== now.thing && !says(at).some((one) => had.includes(one)))) return false;
+    if (!at || (at !== now.thing && !says(at).some((one) => had.includes(one)) && acting(says(at)).length)) return false;
     return !acting(Array.from(at.childNodes).filter((node) => node.nodeType === 3).map((node) => now.piece(node.nodeValue)).filter((one) => !had.includes(one))).length;
   };
   /** Which of the things the step was let through on something still reads as, if any. \`arriving\`: the pointer has only just come to it. */

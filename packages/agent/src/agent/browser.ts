@@ -47,6 +47,19 @@ const scrollsUnder = (one: Element, [across, down]: readonly [number, number]): 
   return false;
 };
 
+/** Where in an element the first of some words are drawn that it says, from its own corner. */
+const wordsAt = (one: Element, words: string[]): { x: number; y: number } | undefined => {
+  const walker = document.createTreeWalker(one, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    if (!words.includes((walker.currentNode.nodeValue ?? "").replace(/\s+/g, " "))) continue;
+    const range = document.createRange();
+    range.selectNodeContents(walker.currentNode);
+    const [drawn, box] = [range.getBoundingClientRect(), one.getBoundingClientRect()];
+    if (drawn.width >= 1) return { x: drawn.left + drawn.width / 2 - box.left, y: drawn.top + drawn.height / 2 - box.top };
+  }
+  return undefined;
+};
+
 /** What lies at a place in the window (`AgentBrowser.at`). `place`: that place in the page it lies in, a frame's own where it lies in one. */
 type Found = { readonly element: ElementHandle<Element>; readonly closed: boolean; readonly slot?: ElementHandle<Element>; readonly place: readonly [number, number] };
 
@@ -2743,11 +2756,12 @@ export class AgentBrowser {
     return changed && done.words === "" ? { verb: "Touched", words: " The page went away as it was touched, or could not be told of the touch: nothing was pressed. See what it did." } : done;
   }
 
-  /** What came of a press once it is over, by what the gate stopped of it. Where the page heard nothing of it, the step has failed. */
-  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean): Promise<Struck> {
+  /** What came of a press once it is over, by what the gate stopped of it. Where the page heard nothing of it, it may be made once more (`again`), or the step has failed. */
+  private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean, again?: () => Promise<Struck>): Promise<Struck> {
     const stopped = await this.gate.over();
-    if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The browser made no click of it, as where what is pressed is switched off, goes away or is covered meanwhile. See what the page did." };
+    if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The page heard no click of it, as where what is pressed is switched off, goes away or is covered meanwhile, or is a part that the browser works by itself. See what came of it." };
     if (!stopped) return { verb: "Clicked", words: "" };
+    if (again && stopped.kind === "pointerdown" && stopped.clicks === 0) return again();
     const other = await this.instead(stopped, spot);
     const see = "See what the page did, and click that by itself if you mean to.";
     const made = stopped.clicks - (stopped.kind === "leads" ? 1 : 0);
@@ -2967,9 +2981,18 @@ export class AgentBrowser {
       if (spot && aim) done = await this.strike(spot, aim.slot ?? aim.element, aim.place, count);
       // By reference the browser checks first that the click would reach the element: one covered by another is not clicked, and the model is told what covers it.
       else if (target.type === "ref") {
-        const clicked = await this.locator(target.ref).click({ timeout: 4_000 }).catch((error: unknown) => ({ error }));
-        done = await this.struck(count, undefined, false, clicked === undefined);
-        if (clicked && done.words === "") throw clicked.error;
+        const press = async (position?: { x: number; y: number }, again?: () => Promise<Struck>): Promise<Struck> => {
+          const clicked = await this.locator(target.ref).click({ timeout: 4_000, ...(position ? { position } : {}) }).catch((error: unknown) => ({ error }));
+          const made = await this.struck(count, undefined, false, clicked === undefined, again);
+          if (clicked && made.words === "") throw clicked.error;
+          return made;
+        };
+        // Something else was there as the pointer came: a layer that passes, or a hint in the middle. Nothing was pressed, so it is tried once more, on the words it had.
+        done = await press(undefined, async () => {
+          const words = await element!.evaluate(wordsAt, (this.session.guard?.passed ?? []).flatMap(({ facts }) => facts?.said.own.flat() ?? [])).catch(() => undefined);
+          await this.opened("Not clicked");
+          return press(words);
+        });
       }
     } catch (error) {
       if (error instanceof Failed) throw error;

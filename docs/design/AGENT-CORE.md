@@ -269,14 +269,15 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    - it says nothing a rule of the safeguards speaks of that it did not say before. A button that goes from "Show more" to
      "Loading" is still pressed. One that comes to say "Place order" is not. What the very same control shows only while the
      pointer is on it (a hint, the tools of a row, the button of a card) is let be as the pointer arrives, if all it said
-     before is still there word for word and the pointer is not on the new words themselves.
+     before is still there word for word and the pointer is not on the new words themselves. A click by reference that is
+     stopped as the pointer arrives has pressed nothing, and is tried once more, on the words the control had.
 
    Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
    there now and that it was not pressed. Each of two or three clicks is judged by itself, and so are a drag, a box that is
    ticked, and the keys that press what has the focus. A page that heard the button go down is told that it came up, also
    where the rest was stopped: a layer it laid over what is pressed goes away by it. Only a place that says something the
-   rules speak of is not told. Where the browser makes no click of a press, for the page took away what was pressed, the
-   agent is told that as well. The browser follows a link, or sends a form, only once the page has
+   rules speak of is not told. Where the page heard no click of a press, for it took away what was pressed, the agent
+   is told that as well. The browser follows a link, or sends a form, only once the page has
    heard of the click. So where it leads is looked at after each thing the page changes meanwhile, and once more as the
    browser says where it is going.
 

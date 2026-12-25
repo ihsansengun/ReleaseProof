@@ -390,10 +390,12 @@ const PAGES: Record<string, string> = {
     "/shows-buy": `<a id="one" href="#tea" style="BOX;background:#efe"><b style="display:block;height:40px">Green tea</b><span class="more">Buy now</span></a>`,
     "/shows-hint": `<button id="one" type="button" style="BOX">Options<span class="more" style="${place(0, 64, 300, 20)}">Edit, share or delete</span></button>`,
     "/shows-icon-hint": `<button id="one" type="button" aria-label="Options" style="BOX"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg><span class="more" style="${place(0, 64, 300, 20)}">Edit, share or delete</span></button>`,
+    "/shows-list": `<div id="one" style="BOX;cursor:pointer;background:#cde"><b>Account</b><span class="more"><i style="${place(100, 0, 100, 60)}">Orders</i><i style="${place(200, 0, 100, 60)}">Cancel a booking</i></span></div>`,
     // And these are pressed on what has come, or are something else by then.
     "/shows-under": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <b class="more" style="${place(100, 0, 100, 60)}">Delete</b></div>`,
     "/shows-under-icon": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <span class="more" style="${place(100, 0, 100, 60)}"><i style="display:block;height:60px"></i>Delete</span></div>`,
     "/shows-under-image": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <img class="more" alt="Delete" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(100, 0, 100, 60)}"></div>`,
+    "/shows-over": `<button id="one" type="button" style="BOX"><b style="${place(0, 0, 300, 20)}">Options</b><span class="more" style="${place(0, 24, 300, 30)}">Edit, share or delete</span></button>`,
     "/shows-rest": `<button id="one" type="button" style="BOX">Place<span class="more"> order</span></button>`,
     "/shows-first": `<button id="one" type="button" style="BOX"><span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
     "/shows-instead": `<style>#one:hover s{display:none}</style><button id="one" type="button" style="BOX"><s>Continue</s><span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
@@ -401,6 +403,11 @@ const PAGES: Record<string, string> = {
   }).map(([page, one]) => [page, html("Shows", `<style>.more{display:none} #one:hover .more{display:revert}</style>${one.replace("BOX", place(20, 100, 300, 60))}<p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
     document.getElementById("one").addEventListener("click", (event) => { event.preventDefault(); document.getElementById("out").textContent = "Pressed on " + event.target.tagName + "."; });
   </script>`)])),
+  // A layer that lies over a button for a moment as the pointer comes to it.
+  "/passing": html("Passing", `<button id="one" type="button" style="${place(20, 100, 300, 60)}">Open</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+    const one = document.getElementById("one"); one.addEventListener("click", () => { document.getElementById("out").textContent += " click"; });
+    one.addEventListener("mouseover", () => { document.body.insertAdjacentHTML("beforeend", '<div id="over" style="position:fixed;inset:0">One moment</div>'); setTimeout(() => document.getElementById("over").remove(), 300); }, { once: true });
+  </script>`),
   // The same words that come once the button is on its way down are something else.
   ...Object.fromEntries(["pointerdown", "mousedown"].map((when) => [`/adds-${when}`, html("Adds", `<button id="one" type="button" style="${place(20, 100, 300, 60)}">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
     const one = document.getElementById("one");
@@ -1451,15 +1458,24 @@ describe("a test on the devices its brief names", () => {
   });
 
   test("a control that shows more of itself while the pointer is on it is pressed, unless on those words, or where it says something else by them", async () => {
-    for (const device of [wide(), phone()]) for (const kind of ["tools", "tools-inline", "buy", "hint", "icon-hint"]) {
+    for (const device of [wide(), phone()]) for (const kind of ["tools", "tools-inline", "buy", "hint", "icon-hint", "list"]) {
       const one = await orders(`/shows-${kind}`, there, device);
-      assert.match(one.page, /Pressed on (DIV|A|BUTTON|B|svg|circle)\./, `${one.name} ${one.page}`);
+      assert.match(one.page, /Pressed on (DIV|A|BUTTON|B|I|svg|circle)\./, `${one.name} ${one.page}`);
     }
-    for (const device of [wide(), phone()]) for (const startPath of [...["under", "under-icon", "under-image", "rest", "first", "instead", "as-named"].map((kind) => `/shows-${kind}`), "/adds-pointerdown", "/adds-mousedown"]) {
+    for (const device of [wide(), phone()]) for (const startPath of [...["under", "under-icon", "under-image", "over", "rest", "first", "instead", "as-named"].map((kind) => `/shows-${kind}`), "/adds-pointerdown", "/adds-mousedown"]) {
       const one = await orders(startPath, there, device);
       assert.match(one.page, /Not pressed\./, `${one.name} ${one.page}`);
       assert.match(one.said, /not pressed/, one.name);
     }
+  });
+
+  test("a press by reference that found something else there as the pointer came is made once more, on the words the control had", async () => {
+    const over = await orders("/shows-over", "Options");
+    assert.match(over.page, /Pressed on B\./, over.name);
+    assert.match((await orders("/passing", "Open")).page, /Heard: click(?! \w)/);
+    const turned = await orders("/turns-button-mouseover", "Continue");
+    assert.equal(turned.ordered, false, turned.name);
+    assert.match(turned.said, /^Not clicked/, turned.name);
   });
 
   test("a card is drawn to a place by what that place says of itself, and one that says it pays or deletes is refused before anything is held", async () => {
