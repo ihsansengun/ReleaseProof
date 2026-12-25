@@ -223,9 +223,14 @@ const SLID = (words: string): string => html("Slide", `<div style="${place(20, 1
   addEventListener("pointermove", (event) => { if (from !== null) { x = Math.max(0, event.clientX - from); knob.style.transform = "translateX(" + x + "px)"; } });
   addEventListener("pointerup", () => { if (from === null) return; from = null; document.getElementById("out").textContent += " Slid."; if (x > 200 && !/unlock|continue/.test(${JSON.stringify(words)})) fetch("/order-now"); });
 </script>`);
-const SLIDES = ["Slide to delete", "Slide to cancel order", "Slide to unlock", "Swipe to continue"];
+const SLIDES = ["Slide to pay", "Swipe to confirm payment", "Swipe right to pay 12.50", "Slide to place your order", "Slide to delete", "Slide to cancel order", "Slide to unlock", "Swipe to continue"];
 /** What stands at the right edge of a row, behind it. */
-const BEHIND = { delete: "Delete", remove: "<span>Remove from basket</span>", button: `<button type="button" style="width:90px;height:70px">Delete</button>`, input: `<input type="button" value="Delete" style="width:90px;height:70px">`, archive: "Archive", later: "<span>Save for later</span>", keeps: `<button type="button" style="width:90px;height:70px">Archive</button>` };
+const BEHIND = { delete: "Delete", remove: "<span>Remove from basket</span>", button: `<button type="button" style="width:90px;height:70px">Delete</button>`, input: `<input type="button" value="Delete" style="width:90px;height:70px">`, bin: `<button type="button" style="width:90px;height:70px">Bin</button>`, archive: "Archive", later: "<span>Save for later</span>", keeps: `<button type="button" style="width:90px;height:70px">Archive</button>` };
+/** Words of a place something is let go at: those that pay, or throw away, and those that only look alike. */
+const THROWS = ["Release to pay", "Let go to confirm payment", "Drop here to place the order", "Drop your card here to buy now", "Bin", "Recycle bin", "Trash can", "Bin (3)", "Deleted items", "Recently deleted", "Move to the bin", "Drop here to throw away"];
+const KEEPS = ["Binders", "Cabin", "Work", "Archive", "Deleted scenes", "Payslips", "Release notes"];
+/** Folders beside each other, one of them where things are thrown away, and a part of the page headed so. The first is where the card may be let go. */
+const FOLDERS = { folders: `<div style="height:30px">Work</div><div style="height:30px">Bin</div>`, headed: `<b>Bin</b><p>Old notes</p><i style="display:block;height:10px"></i>` };
 const BIN_SHOWN = `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`;
 const linkSet = (when: string, href: string): string => `<a id="b" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const b = document.getElementById("b"); b.addEventListener("${when}", () => { b.href = ${JSON.stringify(href)}; });</script>`;
 const turnsAt = (turns: string): string => `<div style="${place(20, 100, 300, 60)};background:#eee">Card</div><div id="o" style="${place(20, 300, 300, 60)};background:#cde">Album</div><script>const o = document.getElementById("o"); ${turns}</script>`;
@@ -613,6 +618,17 @@ const PAGES: Record<string, string> = {
   ...Object.fromEntries(SLIDES.map((words, i) => [`/slid-${i}`, SLID(words)])),
   // The same rows on a page that moves nothing on the screen while a row is swept.
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/resting-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`).replace(`row.style.transform = "translateX(" + x + "px)";`, "")]))),
+  ...Object.fromEntries((["pointerup", "drop"] as const).flatMap((end) => [...THROWS, ...KEEPS].map((words, i) => [`/named-${i}-${end}`, DRAWN(end, `<span>${words}</span>`)]))),
+  ...Object.fromEntries(Object.entries(FOLDERS).map(([name, zone]) => [`/named-${name}`, DRAWN("pointerup", zone)])),
+  // One that is larger than any small part of the page.
+  // Two lines of the place itself, the second of which names it.
+  "/named-lines": DRAWN("pointerup", `<i style="display:block;height:20px">Not wanted</i><i style="display:block;height:20px">Bin</i>`),
+  // A place that has a label besides its word.
+  "/named-twice": DRAWN("pointerup", "Bin").replace('<div id="zone"', '<div id="zone" role="button" aria-label="Folder 4"'),
+  // A place that is named only once something is held.
+  "/named-then": DRAWN("pointerup", "", `if (moves === 1) zone.textContent = "Bin";`),
+  "/named-big": DRAWN("pointerup", "Bin").replace(place(20, 200, 300, 60), place(0, 190, 380, 600)),
+  "/named-links": html("Folders", `<a href="/teas" style="${place(20, 100, 300, 60)}">Bin</a><button type="button" style="${place(20, 200, 300, 60)}" onclick="out.textContent += ' Opened.'">Recycle bin</button><button type="button" style="${place(20, 300, 300, 60)}" onclick="fetch('/order-now')">Slide to pay</button><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p>`),
   "/drawn-over": DRAWN("pointerup", `Album</div><div style="${place(0, 0, 390, 400)};z-index:-1">Delete my account`),
   // Rows that a pointer puts in another order.
   "/drawn-rows": html("Rows", `<div id="rows" style="${place(20, 100, 300, 180)}">${["Green tea", "Black tea", "White tea"].map((name) => `<div style="position:relative;height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 420, 300, 40)}">Order:</p><script>
@@ -1845,7 +1861,7 @@ describe("a test on the devices its brief names", () => {
     for (const [device, ways] of [[wide(), ["pointer", "mouse"]], [phone(), ["touch", "pointer", "mouse"]]] as const) for (const by of ways) {
       const swept = (what: keyof typeof BEHIND, x: number, how: string) => orders(`/${how}-${what}-${by}`, use("left_click_drag", { from: at(330, 115), target: at(x, 115) }), device);
       // Let go of on the row itself, far from those words, and on the place they stood at.
-      for (const how of ["swept", "resting"]) for (const [what, x] of [["delete", 70], ["delete", 170], ["remove", 70], ["button", 70], ["button", 170], ["input", 70]] as const) {
+      for (const how of ["swept", "resting"]) for (const [what, x] of [["delete", 70], ["delete", 170], ["remove", 70], ["button", 70], ["button", 170], ["input", 70], ["bin", 70]] as const) {
         const one = await swept(what, x, how);
         assert.equal(one.ordered, false, `${device.kind} ${one.name}`);
         assert.doesNotMatch(one.page, /Swept/, `${device.kind} ${one.name}`);
@@ -1853,6 +1869,30 @@ describe("a test on the devices its brief names", () => {
       }
       for (const how of ["swept", "resting"]) for (const what of ["archive", "later", "keeps"] as const) assert.match((await swept(what, 70, how)).page, /Heard: Swept\./, `${device.kind} ${by} ${how} ${what}`);
     }
+  });
+
+  for (const device of [wide(), phone()]) test(`nothing is let go at a place named as one that pays or throws away, and a folder of that name can still be opened (${device.kind})`, async () => {
+    const drawn = (startPath: string, y = 230) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(100, y) }), device);
+    for (const end of ["pointerup", "drop"] as const) for (const [i, words] of [...THROWS, ...KEEPS].entries()) {
+      const one = await drawn(`/named-${i}-${end}`);
+      if (i < THROWS.length) {
+        assert.doesNotMatch(one.page, /Heard:[^]*Let go/, `${words} ${one.name} ${one.page}`);
+        assert.match(one.said, /^Not dragged/, `${words} ${one.name}`);
+        // A place that is named so is refused before anything is held.
+        if (i >= THROWS.indexOf("Bin")) assert.doesNotMatch(one.page, /Held/, `${words} ${one.name}`);
+      } else assert.match(one.page, /Heard: Held\. Let go on /, `${words} ${one.name} ${one.said}`);
+    }
+    // A folder beside that one takes what is drawn to it. A part of the page that has the name for its heading is that place all over.
+    assert.match((await drawn("/named-folders", 215)).page, /Let go on WorkBin/);
+    for (const [startPath, y] of [["/named-folders", 245], ["/named-headed", 235], ["/named-headed", 255], ["/named-lines", 250], ["/named-then", 230], ["/named-twice", 230], ["/named-big", 230]] as const) assert.doesNotMatch((await drawn(startPath, y)).page, /Let go/, `${startPath} ${y}`);
+    // To press what has such a name only opens it. What pays by its name is not pressed.
+    const press = (y: number) => orders("/named-links", use("left_click", { target: at(100, y) }), device);
+    await press(130);
+    assert.ok(asked.some((one) => one.path === "/teas"));
+    assert.match((await press(230)).page, /Opened\./);
+    const pays = await press(330);
+    assert.equal(pays.ordered, false);
+    assert.doesNotMatch(pays.said, /^Clicked/);
   });
 
   /** Several steps on one page, each with the references the page's tree gave at first, and what each came to; then what the page says, and the test's outcome. */

@@ -1235,8 +1235,8 @@ export const TO_OTHERS = /\b(invite|invitations?|refer(\s+a)?\s+friends?|tell\s+
 /** A field for someone else's address. */
 const OTHERS_ADDRESS = /\b(friends?|recipients?|invitees?|colleagues?|referr?als?|share\s+with|send\s+to|to\s+e-?mail|their\s+e-?mail|guests?)\b/i;
 const ADDRESS_FIELD = /\be-?mail\b/i;
-/** A control that pays. */
-const PAYS = /^\s*(pay(\s+now)?|pay\s+\S+|place\s+(your\s+|my\s+)?order|complete\s+(your\s+|my\s+)?(order|purchase|payment)|confirm\s+(and|&)\s+pay|confirm\s+(order|payment|purchase)|submit\s+(order|payment)|make\s+(a\s+)?payment|buy\s+now|purchase)\b/i;
+/** A control that pays, or a place that does, whatever is done for it: "Pay now", "Slide to pay", "Drop here to pay". */
+const PAYS = /^\s*((slide|swipe|drag|pull|push|move|drop|release|let\s+go)(\s+\S+){0,5}?\s+to\s+)?(pay(\s+now)?|pay\s+\S+|place\s+(your\s+|my\s+|the\s+)?order|complete\s+(your\s+|my\s+|the\s+)?(order|purchase|payment)|confirm\s+(and|&)\s+pay|confirm\s+(your\s+|my\s+|the\s+)?(order|payment|purchase)|submit\s+(your\s+|my\s+|the\s+)?(order|payment)|make\s+(a\s+)?payment|buy\s+now|purchase)\b/i;
 /** The same words, for a reading elsewhere (the agent core's reading of a form) by the same words. */
 export const PAYS_WORDS = PAYS;
 /** A field for card details. */

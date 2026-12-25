@@ -20,6 +20,9 @@ export const OWN_WORLD = "releaseproof";
 /** What an address says that buys, pays, takes away or asks for something to be done: the name or the value of what it asks for ("?remove=12", "?do=confirm"), or a part of its path. */
 export const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|remov|cancel|confirm|submit|action|(^|&)(do|op|cmd|act)=/i;
 
+/** What a place is named where the things let go of there are thrown away ("Recycle bin", "Bin (3)", "Deleted items"), or what it says of that ("Move to the bin"): the whole of a line, or the sign of a wastebasket. */
+const BINS = /^[^\p{L}]*((drag|drop|pull|push|move|put|slide|swipe|throw|release|let\s+go)\b.*\b(in|into|on|onto|over|to)\s+)?((the|your|my)\s+)?(((recycl(e|ing)|waste|rubbish|trash|garbage|litter|dust|refuse)[\s-]*)?bins?|(rubbish|trash|garbage|litter)([\s-]*(can|basket)s?)?|waste[\s-]*(paper[\s-]*)?baskets?|(recently\s+)?deleted(\s+(items|files|folders|documents|messages|e?-?mails?|notes|photos|pictures|images|videos|things|records|entries|chats|conversations))?|throw\s+(it\s+|them\s+)?away)[^\p{L}]*$|\u{1F5D1}/iu;
+
 /**
  * The gate. Runs in the engine's own world of every document, before any script of the page. It listens at the window, on
  * the way down, where nothing of the page can come before it. `channel` names the events the run speaks to it by
@@ -53,6 +56,23 @@ const gate = (channel: string, bell: string): string => `(() => {
   };
   const alike = (now, was) => now.submits === was.submits && now.method === was.method && (now.to === was.to || (now.here !== null && now.here === was.here) || (!now.submits && now.to !== null && was.to !== null && noted(now.to, was.to)));
   const summed = (facts) => ({ leads: leadsOf(facts), name: facts.name, alarms: alarms(facts) });
+  /**
+   * Whether a place is named as one where things are thrown away: by its own words, by those of the nearest part of the
+   * page around it that has any, or by the heading of a part around that. The folder beside such a place is another place.
+   */
+  const throws = (place) => {
+    const { facts, holder, seenOn, small } = read(place, false);
+    const named = (node) => ["aria-label", "title", "alt"].map((name) => node.getAttribute(name) || "");
+    const said = (lines) => lines.filter((line) => /[^\\s]/.test(line));
+    let lines = said(facts.said.own);
+    if (lines.some((line) => ${BINS}.test(line))) return true;
+    for (let node = place; node && small(node); node = holder(node)) {
+      const seen = said([...named(node), ...seenOn(node)]);
+      if ((lines.length > 0 ? seen.slice(0, 1) : seen).some((line) => ${BINS}.test(line))) return true;
+      if (lines.length === 0) lines = seen;
+    }
+    return false;
+  };
   const look = (el, pressed) => { const { facts, ...where } = read(el, pressed); return { el, ...where, ...summed(facts) }; };
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
@@ -96,6 +116,8 @@ const gate = (channel: string, bell: string): string => `(() => {
     const inside = depth < 20 && (closed.get(one) || one.shadowRoot);
     return [...(inside ? lying(inside, place, depth + 1) : []), one];
   });
+  /** Whether something may be let go there, by the words of it. */
+  const harmless = (now) => quiet(now) && !throws(now.el);
   const corner = (one) => { const { left, top } = one.getBoundingClientRect(); return [left, top]; };
   const near = (one, other) => one.every((part, i) => Math.abs(part - other[i]) <= 1);
   /** What lies on top of something: at its middle, and near both of its ends. */
@@ -148,11 +170,11 @@ const gate = (channel: string, bell: string): string => `(() => {
       const ground = there.findIndex(stood);
       const on = (ground < 0 ? there : there.slice(0, ground + 1)).find((one) => {
         const now = look(one, false);
-        return one.matches(FRAMES) || !(quiet(now) || ((!stood(one) || step.allowed.some((was) => now.holds(was.el, one))) && fits(now)));
+        return one.matches(FRAMES) || !(harmless(now) || ((!stood(one) || step.allowed.some((was) => now.holds(was.el, one))) && fits(now)));
       });
       const bare = on ? null : step.behind.find(({ one, front }) => {
         const now = look(one, false);
-        return ((ground >= 0 && now.holds(front, there[ground])) || upon(one).some((top) => now.holds(one, top))) && !quiet(now);
+        return ((ground >= 0 && now.holds(front, there[ground])) || upon(one).some((top) => now.holds(one, top))) && !harmless(now);
       });
       if (bare) return { on: bare.one, elsewhere: false };
       return on || there.length === 0 ? { on: on ?? null, elsewhere: !on || on.matches(FRAMES) } : null;
@@ -290,7 +312,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     // Asked before anything is drawn, only to refuse it: what a place says of itself. It opens nothing, and what is let go of there is judged then, with what lies around it.
     rests: (asked, on) => {
       const now = look(on, false);
-      return { rests: !!fits(now) || now.alarms.own.length + now.alarms.form.length === 0 };
+      return { rests: !!fits(now) || (now.alarms.own.length + now.alarms.form.length === 0 && !throws(on)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
