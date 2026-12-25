@@ -1161,7 +1161,7 @@ describe("a test in several browsers at the same time", () => {
           assert.match(lastWords(own.at(-2)!), words);
         }
         assert.deepEqual(outcome.checks.map((one) => one.status), Array.from({ length: 12 }, (_, index) => (index % 3 === 0 ? "holds" : "could not tell")));
-        assert.match(report.results[0]!.reason, new RegExp(`The limit on ${limit} was near before all of the test was done\\.`));
+        assert.match(report.results[0]!.reason, new RegExp(`These parts of the test were asked to end because the limit on ${limit} was near: for c1, c2, c3; for c4, c5, c6; for c7, c8, c9; for c10, c11, c12\\.`));
         const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = budget.summary().total;
         assert.equal(inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens < budget.limits.maxTokens && budget.costUsd() < budget.limits.maxUsd, true);
         // Not told long before it was needed either: most of it was used.

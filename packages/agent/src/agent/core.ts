@@ -491,7 +491,7 @@ export function tokensOf(text: string): number {
 const SHARED_TOOLS = structuredClone(CUSTOM_TOOLS);
 (SHARED_TOOLS.find((tool) => tool.name === "update_checklist")!.input_schema.properties as { items: { items: { properties: Record<string, unknown> } } }).items.items.properties.not_asked_here = {
   type: "boolean",
-  description: "true, with could_not_tell, only where the item's own words ask for this on another device or after another cookie answer than any of your part, so that it is not yours to look at. Say in the note which.",
+  description: `true, with could_not_tell, only where the item's own words say plainly that it is for a device or a cookie answer that your part does not have ("On mobile, the menu opens."), so that it is not yours to look at. Say in the note which.`,
 };
 
 const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
