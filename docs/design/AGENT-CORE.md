@@ -262,19 +262,33 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    reading, and nothing of the page runs in between. What still reads as what was let through goes on:
 
    - it is the same control, or one that reads the same, as in a list drawn anew, or the part of the page around it;
-   - it does the same: it sends its form the same way to the same address, or leads to the same page. A link may take a
-     note along as it is pressed ("?from=menu"), as sites do to count visits, if nothing in the note orders, pays or acts;
+   - it does the same: it sends its form the same way to the same address, or leads to the same page. Sites set an address
+     as something is pressed, to count visits ("/out?url=/teas") or to send what is written to a preview. So the very same
+     link or form may be given another address on its site, where the safeguards' rules on addresses refuse neither the
+     whole of it nor what is new in it, and nothing new in it orders, pays or acts;
    - it says nothing a rule of the safeguards speaks of that it did not say before. A button that goes from "Show more" to
-     "Loading" is still pressed. One that comes to say "Place order" is not.
+     "Loading" is still pressed. One that comes to say "Place order" is not. What the very same control shows only while the
+     pointer is on it (a hint, the tools of a row, the button of a card) is let be as the pointer arrives, if all it said
+     before is still there word for word and the pointer is not on the new words themselves.
 
    Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
    there now and that it was not pressed. Each of two or three clicks is judged by itself, and so are a drag, a box that is
-   ticked, and the keys that press what has the focus. The browser follows a link, or sends a form, only once the page has
+   ticked, and the keys that press what has the focus. A page that heard the button go down is told that it came up, also
+   where the rest was stopped: a layer it laid over what is pressed goes away by it. Only a place that says something the
+   rules speak of is not told. Where the browser makes no click of a press, for the page took away what was pressed, the
+   agent is told that as well. The browser follows a link, or sends a form, only once the page has
    heard of the click. So where it leads is looked at after each thing the page changes meanwhile, and once more as the
    browser says where it is going.
 
+   A drag is judged where it begins as a press is, and where it is to end by what that place says of itself, not by the area
+   around it or by what else lies there. A place that says it deletes, pays or the like is refused before anything is held.
+   Where it comes to say so while something is drawn to it, that is taken back to where it began and let go there, and the
+   agent is told: the page is never left holding it.
+
    The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
-   frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. What a page's script presses by
+   frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. The run speaks to the gate from
+   outside the page's own world of script, so the page hears nothing of it, and what the page has done to its own events is
+   not in the way. What a page's script presses by
    itself is no press of the run: it is held by the request rules, as all a page sends is.
 
    A phone is the same browser in a window of a phone's size, which tells the website it has a touch screen and nothing
