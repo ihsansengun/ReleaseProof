@@ -1,7 +1,7 @@
 import type { ElementHandle, Locator, Page, Request, Response, Route } from "playwright";
 import { livePath, type LiveAttempt } from "../live.ts";
 import type { AssertionResult, Manifest } from "../schema.ts";
-import { browserRequestAllowed, type RequestPolicy } from "./request-policy.ts";
+import { browserRequestAllowed, type RequestPolicy, type BrowserRequest } from "./request-policy.ts";
 import { locate, requestAllowed, settlingSince, type Session } from "./tools.ts";
 
 /**
@@ -2699,7 +2699,7 @@ export class SessionGuard {
     const asks = this.mayChange && asksToRead(body);
     const sends = asks ? "" : body;
     // Deleting and cancelling, under any name: this run cannot tell that what is deleted is its own, so nothing is.
-    if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), sends) || setsEndedState(sends) || (this.mayChange && asksToDelete(url, sends))) {
+    if (this.wouldDelete(url, method, request.headers(), sends)) {
       this.noteRefused(url, method, type, "would delete or cancel");
       if (!this.refusedQuietly(request, url, method)) this.interfere("deletes-or-cancels", sent, type);
       return route.abort("blockedbyclient");
@@ -2768,6 +2768,40 @@ export class SessionGuard {
     this.writes.push(write);
     this.answered.set(request, write);
     return route.fallback();
+  }
+
+  /** Whether a write deletes or cancels, by its method, its address, its headers or what it holds. */
+  private wouldDelete(url: URL, method: string, headers: Record<string, string>, body: string): boolean {
+    return method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, headers, body) || setsEndedState(body) || (this.mayChange && asksToDelete(url, body));
+  }
+
+  /**
+   * The website's answer sends a request on to another address (`FilterNotices.followed`), in an agent's functional
+   * test: that was its answer. A write that is carried on reaches the website twice, and is in the record twice; and no
+   * request is carried on to an address that deletes. A page the browser goes on to is judged as it is asked for
+   * (`agent/browser.ts`).
+   */
+  followed(request: Request, status: number, next: BrowserRequest): boolean {
+    if (!this.mayChange) return true;
+    const entry = this.answered.get(request);
+    if (entry) entry.status = status;
+    const method = next.method.toUpperCase();
+    const reads = READ_METHODS.has(method);
+    if (reads && next.isNavigation) return true;
+    const url = new URL(next.url);
+    const body = reads ? "" : (request.postDataBuffer()?.toString("latin1") ?? "");
+    if (reads ? deletesWhenOpened(url.href) : this.wouldDelete(url, method, request.headers(), asksToRead(body) ? "" : body)) {
+      this.noteRefused(url, method, request.resourceType(), "would delete or cancel");
+      this.interfere("deletes-or-cancels", this.sentOf(url, method), request.resourceType());
+      return false;
+    }
+    if (reads || entry?.method === undefined) return true;
+    const again = { ...(entry as ActionWrite), ...this.sentOf(url, method) };
+    delete again.status;
+    const { submissions, writes } = this.run.record.created;
+    (submissions.find(({ requests }) => requests.includes(entry as ActionWrite))?.requests ?? writes).push(again);
+    this.answered.set(request, again);
+    return true;
   }
 
   /** A request that only asks, on its way to the website in an agent's functional test: a made-up account in it is given to the website all the same, and is counted. */

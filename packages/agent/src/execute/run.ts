@@ -251,6 +251,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
         redirectRefused: pageSentAway,
         refused: (request, why) => session.guard?.refusedOnTheWay(request, why),
         answering: (request) => session.guard?.answering(request),
+        followed: (request, status, next) => session.guard?.followed(request, status, next) ?? true,
         accessCookies: withholdCookies,
       },
       (request) => session.guard?.pageRead(request) ?? false,

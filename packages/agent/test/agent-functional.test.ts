@@ -148,6 +148,51 @@ test("a question that is sent by its number is known as one that cannot be read,
   for (const body of [sent({ operationName: "ItemAdd" }), sent({ operationName: "UpdateProfile" }), sent({ operationName: "SaveItemMutation" }), sent({ operationName: "ItemList", query: "mutation { a }" }), `[${sent({ operationName: "ItemList" })},${sent({ operationName: "ItemAdd" })}]`, "id=5", "", "[]", JSON.stringify({ query: "{ a }" }), JSON.stringify({ id: 5 })]) assert.equal(askedByNumber(body), false, body);
 });
 
+test("a form that the website has sent on to a second address is in the record twice, and an answer that was not followed is an answer", async () => {
+  const on = (response: ServerResponse, status: number, location: string) => void response.writeHead(status, { location }).end();
+  const shop = await site((hit, response) => {
+    if (hit.path === "/save") return on(response, 307, "/kept");
+    if (hit.path === "/api/save") return on(response, 308, "/api/kept");
+    if (hit.path === "/over") return on(response, 303, "/items/5/delete");
+    if (hit.path === "/carry") return on(response, 307, "/items/5/delete");
+    if (hit.path === "/api/ask") return on(response, 303, "/api/items/5/delete");
+    if (hit.path === "/done") return on(response, 303, "/");
+    const form = (action: string, name: string) => `<form method="post" action="${action}"><button>${name}</button></form>`;
+    return page(response, `<h1>Shop</h1>${form("/save", "Keep")}${form("/over", "Finish")}${form("/done", "Done")}${form("/carry", "Carry")}<button onclick="fetch('/api/ask', { method: 'POST' })">Loudly</button><button onclick="fetch('/api/save', { method: 'POST' })">Quietly</button>`);
+  });
+  const safeguards = quick();
+  const at = await browserOn(shop.baseUrl, { safeguards, limits: functional() });
+  const { created } = safeguards.record;
+  const forms = () => created.submissions.map(({ requests }) => requests.map(({ path, status }) => [path, status]));
+  try {
+    assert.equal((await at.click("Keep")).error, false);
+    assert.deepEqual(forms(), [[["/save", 307], ["/kept", 200]]]);
+    assert.equal(safeguards.submissionsLeft, WRITE_LIMITS.submissions - 1, "it is one form all the same");
+    await at.browser.run("navigate", { url: "/" });
+    await at.click("Finish");
+    await at.click("Done");
+    await at.session.page.waitForTimeout(150);
+    assert.deepEqual(forms().slice(1), [[["/over", 303]], [["/done", 303]]]);
+    await at.click("Quietly");
+    await at.session.page.waitForTimeout(150);
+    assert.deepEqual(created.writes.map(({ path, status, sentBy }) => [path, status, sentBy]), [["/api/save", 308, undefined], ["/api/kept", 200, undefined]]);
+    // Neither is carried on to an address that deletes.
+    await at.browser.run("navigate", { url: "/" });
+    await at.click("Loudly");
+    await at.session.page.waitForTimeout(150);
+    await at.click("Carry");
+    await at.session.page.waitForTimeout(150);
+    assert.deepEqual(at.session.guard!.refusedRequests().kept.map(({ why, address }) => [why, new URL(address).pathname]).filter(([why]) => why === "would delete or cancel"), [["would delete or cancel", "/api/items/5/delete"], ["would delete or cancel", "/items/5/delete"]]);
+    assert.deepEqual([created.writes.at(-1), forms().at(-1)].map((one) => (Array.isArray(one) ? one : [[one!.path, one!.status]])), [[["/api/ask", 303]], [["/carry", 307]]]);
+    assert.equal(shop.hits.some(({ path }) => path.endsWith("/delete")), false);
+    // As many as the website was sent.
+    assert.equal(shop.writes().length, created.writes.length + forms().flat().length);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 test("queries sent with POST use up none of what a test may send, and are no change in its record", async () => {
   const ask = (name: string, body: object) => `<button onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '${JSON.stringify(body).replace(/"/g, "&quot;")}' })">${name}</button>`;
   const byNumber = { extensions: { persistedQuery: { sha256Hash: "0a" } } };
