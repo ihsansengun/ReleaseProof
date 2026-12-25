@@ -429,6 +429,8 @@ export const Step = z.object({
    * like either. Absent means the value is hidden, which is the default.
    */
   shown: z.literal(true).optional(),
+  /** In a test that several browsers shared at the same time (`agent/team.ts`): which of them took the step, counted from 1. Absent where there was one. */
+  browser: z.number().int().positive().optional(),
 });
 export type Step = z.infer<typeof Step>;
 

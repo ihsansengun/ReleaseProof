@@ -17,7 +17,7 @@ export type View = {
 };
 
 /** What the pictures of a test's views may take of memory together, in bytes: about two hundred windows of an ordinary site. */
-const MOST_BYTES = 30_000_000;
+export const MOST_BYTES = 30_000_000;
 
 /** A view's number as the agent may write it: 7, "7", "View 7" or "[View 7.]". */
 const AS_WRITTEN = /^\s*\[?\s*(?:view\s*)?(\d{1,6})\s*\.?\s*\]?\s*$/i;

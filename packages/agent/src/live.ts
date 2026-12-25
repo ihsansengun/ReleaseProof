@@ -93,7 +93,10 @@ export type LiveEvent =
    * shown, the value it entered. Absent for every other step: the value is hidden. `box`: where the element the step
    * acted on or read lies in `frame`, in CSS pixels from the top left of the viewport the frame shows, measured after
    * the action, just before the frame was taken. Only with a frame, and only when that element was still in the page,
-   * shown, and at least partly within the viewport; a place and a size, never anything the element shows.
+   * shown, and at least partly within the viewport; a place and a size, never anything the element shows. `browser`: in
+   * a test that several browsers share at the same time (`agent/team.ts`), which of them took the step, counted from 1:
+   * the steps of all of them are in the one log, in the order they were told. Absent where there is one browser, and
+   * nothing for a reader that does not know it to mind: each step names its own page, picture and box, as ever.
    */
   | {
       kind: "step";
@@ -111,6 +114,7 @@ export type LiveEvent =
       box?: { x: number; y: number; width: number; height: number };
       shown?: true;
       value?: string;
+      browser?: number;
     }
   /** One planned comparison was made, by code, against the expectation fixed in the plan. */
   | { kind: "check"; scenario: string; attempt: LiveAttempt; check: string; description: string; matched: boolean; expected: string; observed: string }

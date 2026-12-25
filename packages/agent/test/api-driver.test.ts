@@ -153,3 +153,85 @@ test("a structured task is parsed against its schema, charged to the budget and 
   assert.equal(api.seen.length, 1, "no request is made once the budget is spent");
   api.server.close();
 });
+
+/** A stand-in that holds each request until it is let go, so that a test can see which are under way together. */
+async function heldApi(): Promise<{ url: string; underWay: () => number; answered: () => number; most: () => number; letGo: (status?: number, usage?: { input_tokens: number; output_tokens: number }) => void; close: () => void }> {
+  const held: import("node:http").ServerResponse[] = [];
+  let most = 0;
+  let answered = 0;
+  const server = createServer((request, response) => {
+    request.resume().on("end", () => {
+      held.push(response);
+      most = Math.max(most, held.length);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    underWay: () => held.length,
+    answered: () => answered,
+    most: () => most,
+    letGo: (status = 200, usage = { input_tokens: 1_000, output_tokens: 1_000 }) => {
+      const response = held.shift()!;
+      answered += 1;
+      response.writeHead(status, { "content-type": "application/json", "x-should-retry": "false" });
+      response.end(JSON.stringify(status === 200 ? { ...message([finishCall], "tool_use", usage), model: "claude-sonnet-5-5" } : { type: "error", error: { type: "api_error", message: "no" } }));
+    },
+    close: () => { server.closeAllConnections(); server.close(); },
+  };
+}
+const until = async (what: () => boolean, words: string) => {
+  for (const from = Date.now(); !what(); await new Promise((resolve) => setTimeout(resolve, 5))) if (Date.now() - from > 5_000) throw new Error(`never: ${words}`);
+};
+const aWhile = () => new Promise((resolve) => setTimeout(resolve, 80));
+
+test("turns of several conversations asked at once never together pass the cost limit: one that would waits for the others' bills", async (t) => {
+  const api = await heldApi();
+  t.after(api.close);
+  // The dearest answer to a turn costs 10,000 × $2.50 and 10,000 × $10 a million: $0.125. Two fit in $0.30, three do not.
+  const budget = new Budget({ maxTokens: 1e6, maxUsd: 0.3, maxMinutes: 10 }, DEFAULT_PRICES);
+  budget.enter("agent");
+  const driver = driverFor(api.url, budget);
+  const turn = { system: "s", tools: [], messages: [{ role: "user" as const, content: "x" }], promptTokens: 10_000, maxTokens: 10_000 };
+  const answers = [1, 2, 3].map(() => driver.converse(turn).then(() => "answered", (error: Error) => error.message));
+  await until(() => api.underWay() === 2, "two under way");
+  await aWhile();
+  assert.equal(api.underWay(), 2, "the third is not asked while the first two could still cost what is left");
+  api.letGo();
+  await until(() => api.underWay() === 2 && api.answered() === 1, "the third asked once a bill was known");
+  api.letGo();
+  api.letGo();
+  assert.deepEqual(await Promise.all(answers), ["answered", "answered", "answered"]);
+  assert.equal(api.most(), 2);
+  assert.equal(budget.costUsd() <= 0.3, true, `spent ${budget.costUsd()}`);
+  // What they really cost is spent now, and the dearest answer to a fourth still fits: a fifth beside it does not, and
+  // is refused once the fourth has cost what it could.
+  const last = [1, 2].map(() => driver.converse({ ...turn, maxTokens: 20_000 }).then(() => "answered", (error: Error) => error.message));
+  await until(() => api.underWay() === 1, "the fourth under way");
+  await aWhile();
+  assert.equal(api.underWay(), 1);
+  api.letGo(200, { input_tokens: 10_000, output_tokens: 20_000 });
+  const said = await Promise.all(last);
+  assert.equal(said[0], "answered");
+  assert.match(said[1]!, /^Run budget exhausted: cost limit of \$0\.3 would be passed by the next model call/);
+  assert.equal(api.answered(), 4, "the fifth was never asked");
+  assert.equal(budget.costUsd() <= 0.3, true, `spent ${budget.costUsd()}`);
+});
+
+test("a call that fails gives back the room it held", async (t) => {
+  const api = await heldApi();
+  t.after(api.close);
+  const budget = new Budget({ maxTokens: 1e6, maxUsd: 0.2, maxMinutes: 10 }, DEFAULT_PRICES);
+  const driver = driverFor(api.url, budget);
+  const turn = { system: "s", tools: [], messages: [{ role: "user" as const, content: "x" }], promptTokens: 10_000, maxTokens: 10_000 };
+  const first = driver.converse(turn).then(() => "answered", () => "failed");
+  const second = driver.converse(turn).then(() => "answered", () => "failed");
+  await until(() => api.underWay() === 1, "one under way");
+  await aWhile();
+  assert.equal(api.underWay(), 1);
+  api.letGo(400);
+  assert.equal(await first, "failed");
+  await until(() => api.underWay() === 1, "the second asked");
+  api.letGo();
+  assert.equal(await second, "answered");
+});

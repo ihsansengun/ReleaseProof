@@ -44,7 +44,8 @@ export interface Driver {
   session(session: Session, job: SessionJob & { name: string }): Promise<Usage | undefined>;
   /**
    * One turn of the agent core's conversation, charged to the run's budget. Throws a `BudgetExceeded` before asking
-   * when the dearest possible answer could take the run past a limit. Absent in drivers that cannot hold one.
+   * when the dearest possible answer could take the run past a limit. Several conversations may ask at once: one that
+   * does not fit only because others are being answered waits for them. Absent in drivers that cannot hold one.
    */
   converse?(turn: Turn): Promise<Anthropic.Beta.BetaMessage>;
   close(): Promise<void>;
@@ -148,11 +149,20 @@ export class ApiDriver implements Driver {
   }
 
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
+    // Asked before every call: could the dearest possible answer take the run past a limit? Several conversations may
+    // ask at once (agent/team.ts), so the call holds that much of the limit until its bill is recorded, or it failed.
+    const { model } = this.options.agent ?? DEFAULT_AGENT_ROUTING;
+    const done = await this.options.budget.reserve(Budget.worstCase(model, turn.promptTokens, turn.maxTokens), turn.promptTokens + turn.maxTokens);
+    try {
+      return await this.ask(turn);
+    } finally {
+      done();
+    }
+  }
+
+  private async ask(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
     const { model, effort } = this.options.agent ?? DEFAULT_AGENT_ROUTING;
     const { budget } = this.options;
-    // Asked before every call: could the dearest possible answer take the run past a limit?
-    const over = budget.refuses(Budget.worstCase(model, turn.promptTokens, turn.maxTokens));
-    if (over) throw new BudgetExceeded(over);
     const asked = Date.now();
     const response = await this.client.beta.messages
       .create({

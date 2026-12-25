@@ -30,6 +30,7 @@ import { limitsInWords, readBrief, type Brief, type CookieAnswer } from "./brief
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
+import { lanesOf, runTeam } from "./team.ts";
 import { Views, type View } from "./views.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
@@ -50,6 +51,10 @@ export type Check = {
    * Absent while there is no answer.
    */
   devices?: string[];
+  /** The devices it was looked at on with another answer than this one, in a test that several browsers shared (`team.ts`): the note says which. Absent where there are none. */
+  otherwiseOn?: string[];
+  /** Only within one part of such a test, and never in its outcome: the agent answered that the item asks this of another part alone (`mergeOutcomes`). */
+  notAskedHere?: true;
 };
 
 export const FINDING_KINDS = ["broken image", "overlapping elements", "visible error", "missing content", "content not loading", "control does not work", "layout", "cannot dismiss overlay", "other"] as const;
@@ -92,6 +97,11 @@ export type Finding = {
    * it, code confirmed that the request was refused, and that it explains what was seen is the agent's reading.
    */
   ownRefusalTied?: true;
+  /**
+   * The same problem as other browsers of the same test recorded it: the same kind and title on the same page, which
+   * code alone joined (`mergeOutcomes`). Each with its own words, place and picture. Absent where no other did.
+   */
+  also?: Pick<Finding, "seen" | "where" | "picture" | "step" | "seenAt" | "session" | "device" | "again">[];
 };
 
 export type AgentOutcome = {
@@ -106,6 +116,10 @@ export type AgentOutcome = {
   turns: number;
   /** Browser sessions the test opened: the one it ran in, and each fresh one after it. */
   sessions: number;
+  /** How many browsers the test was shared out among, each with an agent of its own at the same time (`team.ts`). Absent where there was one. */
+  browsers?: number;
+  /** What a part of such a test did not try as the instructions say, where the whole does not show it. Absent where there is nothing of the kind. */
+  untried?: string[];
   /**
    * What the test was to look at the website on, as the instructions name it, the first first (`Brief.devices`), each with
    * the browser sessions, counted from 1, in which the page under test opened on it and the agent was shown it. None where
@@ -171,11 +185,37 @@ export type AgentOptions = {
   maxTurns?: number;
   /** The most fresh browser sessions the agent may ask for. */
   maxFresh?: number;
+  /** The most browsers the test may use at the same time, each with an agent of its own (`team.ts`): 1 where left out. */
+  browsers?: number;
   /** How long one step may take before the page is taken to have stopped responding, in milliseconds. */
   stepDeadlineMs?: number;
 };
 
-const MAX_TURNS = 60;
+/**
+ * What each part of a test that several browsers share is given by the whole (`team.ts`): what the parts have in common,
+ * and what each may take of it. A test with one browser has none, and nothing here then changes it.
+ */
+export type Share = {
+  /** What the agent is told of the parts: that others test the rest, and what its own is. */
+  words: string;
+  safeguards: Safeguards | undefined;
+  /** What any part has read out of fields that hold a secret. `learned` is told of it, whichever part read it. */
+  held: (learned: (values: string[]) => void) => Held;
+  views: Views;
+  /** The parts count their findings together, so that no two of them, and no two pictures, have the same number. */
+  nextFinding: () => number;
+  mostTurns: () => number;
+  /** The most fresh sessions this part may open as things stand, those it has opened included. */
+  mostFresh: () => number;
+  /** Told when a fresh session is about to be opened. */
+  opensFresh: () => void;
+  /** Told of a step written down, by its number in this part, where there is no live log to tell. */
+  stepped: (step: number) => void;
+  /** Given the outcome as the part begins: what a part that fails recorded until then is not lost. */
+  began: (outcome: AgentOutcome) => void;
+};
+
+export const MAX_TURNS = 60;
 /**
  * Finish waits for a look over the rest of the site within reach only while this many turns are left, and no more
  * than half of the run's money and time is spent: a look the run's limits would cut short is not asked for.
@@ -195,7 +235,9 @@ const MOST_PICTURES = 85;
  * browser for each. All together never more than `MOST_FRESH_EVER`.
  */
 export const MOST_FRESH = 2;
-const MOST_FRESH_EVER = 8;
+export const MOST_FRESH_EVER = 8;
+/** How many sessions what a test is to look at calls for beyond the first: one for each device, answer to a cookie notice and check that wants its own. */
+export const calledFor = (brief: Brief): number => brief.devices.length * Math.max(1, new Set(brief.cookies?.map((one) => one.answer)).size) * (brief.cleanEach ? Math.max(1, brief.checks.length) : 1) - 1;
 export const SCENARIO_ID = "agent";
 /** Where a test keeps its evidence, under the run's directory: where every scenario of a run keeps its own. */
 export const EVIDENCE_DIR = `scenarios/${SCENARIO_ID}`;
@@ -283,7 +325,7 @@ class StepAbandoned extends Error {
 }
 
 /** A copy of a value with `scrub` applied to every string in it. Numbers are left as they are. */
-function scrubbed<T>(value: T, scrub: (words: string) => string): T {
+export function scrubbed<T>(value: T, scrub: (words: string) => string): T {
   if (typeof value === "string") return scrub(value) as T;
   if (Array.isArray(value)) return value.map((item) => scrubbed(item, scrub)) as T;
   if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item, scrub)])) as T;
@@ -437,6 +479,16 @@ export function tokensOf(text: string): number {
   return Math.ceil((text.length - other) / 3) + other;
 }
 
+/**
+ * The same tools for one part of a test that several browsers share. An item can ask for something on one device, or after
+ * one answer to a cookie notice, that is another part's alone: that is no failure to tell, and is said apart from one.
+ */
+const SHARED_TOOLS = structuredClone(CUSTOM_TOOLS);
+(SHARED_TOOLS.find((tool) => tool.name === "update_checklist")!.input_schema.properties as { items: { items: { properties: Record<string, unknown> } } }).items.items.properties.not_asked_here = {
+  type: "boolean",
+  description: "true, with could_not_tell, only where the item asks for this on another device or after another cookie answer than any of your part, so that it is not yours to look at. Say in the note which.",
+};
+
 const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
 /** The agent's tools whose answer is of the page itself. */
 const READS: ReadonlySet<string> = new Set([...LOOKS, "inspect"]);
@@ -449,7 +501,7 @@ const WENT_ON = "The window went to another address, or loaded its page anew, me
 for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
 
 // A model may send null where a field is optional: it is read as left out.
-const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish(), views: z.unknown().optional() })).min(1).max(40) });
+const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish(), views: z.unknown().optional(), not_asked_here: z.unknown().optional() })).min(1).max(40) });
 // Which view is named is read by `Views.named`, whatever was sent: a finding is never refused for it.
 const FindingInput = z.object({ view: z.unknown().optional(), title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
 const FreshInput = z.object({ reason: z.string().max(1_000), device: z.string().max(200).nullish() });
@@ -483,9 +535,9 @@ export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices
 }
 
 /** The checks with an answer that does not rest on every device the website was looked at on: what each was seen on is with it. None in a test on one device. */
-export function notOnEach(checks: readonly Pick<Check, "id" | "status" | "devices">[], devices: LookedAt): Pick<Check, "id" | "devices">[] {
+export function notOnEach(checks: readonly Pick<Check, "id" | "status" | "devices" | "otherwiseOn">[], devices: LookedAt): Pick<Check, "id" | "devices">[] {
   const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : [];
-  return checks.filter((check) => check.status !== "not checked" && looked.some(({ id }) => !check.devices?.includes(id)));
+  return checks.filter((check) => check.status !== "not checked" && looked.some(({ id }) => !check.devices?.includes(id) && !check.otherwiseOn?.includes(id)));
 }
 
 /** The devices of a test, for its first message: what the window is, and what others there are to look at. */
@@ -506,10 +558,10 @@ function windowWords(brief: Brief, mostFresh: number): string[] {
 }
 
 /** The note code puts on a check it took back from "does not hold": see `settle`. */
-const OWN_DOING = "[Set by the run, not by the agent: the only finding this answer rests on was caused by a request this run itself refused, so it says nothing about the website.]";
+export const OWN_DOING = "[Set by the run, not by the agent: the only finding this answer rests on was caused by a request this run itself refused, so it says nothing about the website.]";
 
 /** The note code puts on a check answered "holds" while a finding about the website is recorded against it. */
-const AT_ODDS = "[Set by the run, not by the agent: the agent answered that this holds, and also recorded a finding about the website against it. The two are at odds, so it is left as could not tell.]";
+export const AT_ODDS = "[Set by the run, not by the agent: the agent answered that this holds, and also recorded a finding about the website against it. The two are at odds, so it is left as could not tell.]";
 
 /**
  * A passage written in the form of a note of the run's own: the bracket such a note opens with and its first words
@@ -602,7 +654,9 @@ function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsL
 export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
   let outcome: AgentOutcome;
   try {
-    outcome = await carryOut(options);
+    const begun = await begin(options);
+    const lanes = "over" in begun ? [] : lanesOf(begun.brief, options.browsers ?? 1);
+    outcome = "over" in begun ? begun.over : lanes.length > 1 ? await runTeam(options, begun, lanes) : await carryOut(options, begun);
   } catch (error) {
     // As every run's log ends, also one that failed: with that it did not get to its end.
     options.live?.emit({ kind: "ended", stopped: "The run failed before the test ended." });
@@ -613,7 +667,14 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
   return outcome;
 }
 
-async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
+/** A test whose instructions are read and that has no browser yet. `notBegun`: what is left of one that never had a page. */
+export type Begun = { brief: Brief; start: URL; startedAt: Date; briefMs: number; notBegun: (why: string, read?: Brief, sessions?: number) => AgentOutcome };
+
+/** What went wrong, in a few words. */
+export const wordsOf = (error: unknown): string => (error instanceof BudgetExceeded ? error.message : error instanceof Anthropic.APIError || error instanceof Anthropic.APIConnectionError ? `The model API ${describeApiError(error)}.` : ((error as Error).message ?? String(error)).split("\n")[0]!.slice(0, 300));
+
+/** Reads the instructions, once for the whole test. `over`: the test ended there. */
+async function begin(options: AgentOptions): Promise<Begun | { over: AgentOutcome }> {
   const { manifest, driver, budget, outDir, live } = options;
   if (!driver.converse) throw new Error("This driver cannot hold the agent's conversation.");
   const startedAt = new Date();
@@ -653,26 +714,33 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   // this core does not hold (accounts, forms that are sent, writes that are counted), so it does not start.
   if (manifest.scope !== "read_only") {
     live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: 0 });
-    return notBegun("The agent core carries out read-only tests, and this run's scope is not read-only, so nothing was tested.");
+    return { over: notBegun("The agent core carries out read-only tests, and this run's scope is not read-only, so nothing was tested.") };
   }
-  const wordsOf = (error: unknown) => (error instanceof BudgetExceeded ? error.message : error instanceof Anthropic.APIError || error instanceof Anthropic.APIConnectionError ? `The model API ${describeApiError(error)}.` : ((error as Error).message ?? String(error)).split("\n")[0]!.slice(0, 300));
   let brief: Brief;
   try {
     brief = await readBrief(driver, options.instructions, `${start.pathname}${start.search}`);
   } catch (error) {
     live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
-    return notBegun(`The instructions could not be read into a checklist, so nothing was tested. ${wordsOf(error)}`);
+    return { over: notBegun(`The instructions could not be read into a checklist, so nothing was tested. ${wordsOf(error)}`) };
   }
   live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
   // The brief is the model's reading, in words the report repeats: held to what every other word of the model's is.
   const asRead = (words: string): string => ownWordsOnly(plain(words));
   brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead), ...(brief.cookies ? { cookies: brief.cookies.map(({ answer, words }) => ({ answer, words: asRead(words) })) } : {}), devices: brief.devices.map((one) => (one.models ? { ...one, models: one.models.map(asRead) } : one)) };
+  return { brief, start, startedAt, briefMs: Date.now() - briefAsked, notBegun };
+}
 
+/** Carries out a test whose instructions are read, in one browser at a time: the whole of it, or with a `share` one part of it. */
+export async function carryOut(options: AgentOptions, { brief, start, startedAt, briefMs, notBegun }: Begun, share?: Share): Promise<AgentOutcome> {
+  const { manifest, budget, outDir, live } = options;
+  const driver = options.driver as Driver & Required<Pick<Driver, "converse">>;
+  const evidenceDir = path.join(outDir, EVIDENCE_DIR);
   const checks: Check[] = brief.checks.map((check) => ({ ...check, status: "not checked", note: "", findings: [] }));
   const findings: Finding[] = [];
-  const outcome: AgentOutcome = { instructions: options.instructions, brief, checks, findings, turns: 0, sessions: 0, devices: brief.devices.map((one) => ({ ...one, sessions: [] })), steps: [], refused: [], refusedNotListed: 0, refusedNotListedMay: 0, declined: [], startedAt: startedAt.toISOString(), durationMs: 0, briefMs: Date.now() - briefAsked, startPath: `${start.pathname}${start.search}` };
+  const outcome: AgentOutcome = { instructions: options.instructions, brief, checks, findings, turns: 0, sessions: 0, devices: brief.devices.map((one) => ({ ...one, sessions: [] })), steps: [], refused: [], refusedNotListed: 0, refusedNotListedMay: 0, declined: [], startedAt: startedAt.toISOString(), durationMs: 0, briefMs, startPath: `${start.pathname}${start.search}` };
+  share?.began(outcome);
 
-  const safeguards = Safeguards.of(manifest);
+  const safeguards = share ? share.safeguards : Safeguards.of(manifest);
   type Opened = Awaited<ReturnType<typeof openSession>>;
   /** What the open session is on: the first device the instructions name, until a fresh session is opened on another. */
   let device: Device = brief.devices[0]!;
@@ -710,14 +778,15 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   // longer values itself from then on, in whatever is written to it; a short one (a three-digit code) is taken out of
   // each event's words here, where it stands as a word of its own, so that it does not take a number of the log with it.
   // And every picture taken before then is let go, for the page may have drawn that value as text in one of them.
-  const views = new Views();
+  const views = share?.views ?? new Views();
   /** How often the run has learned of a secret. A picture is kept only where this is the same once it is taken: what was learned meanwhile may be in it, uncovered. */
   let learned = 0;
-  const held = new Held((values) => {
+  const onLearned = (values: string[]): void => {
     live?.withhold(values.filter((value) => value.length >= 8));
     learned += 1;
     views.forgetPictures();
-  });
+  };
+  const held = share ? share.held(onLearned) : new Held(onLearned);
   // What of the site within reach the test has looked at, kept for all of its sessions as `held` is.
   const reach = new Reach();
   let open: Opened;
@@ -829,8 +898,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let warnedFew = false;
   /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), the agent's stopping without a call, a reply cut off, or a model that could not be asked. */
   let stoppedByRun = false;
+  /** The most turns this conversation may take: of a test that several share, its part. */
+  const mostTurns = (): number => share?.mostTurns() ?? options.maxTurns ?? MAX_TURNS;
   /** Whether there is room left for a look over the rest of the site: turns, and half of the money and of the time. */
-  const roomToLookOver = (): boolean => (options.maxTurns ?? MAX_TURNS) - outcome.turns >= REACH_TURNS_LEFT && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
+  const roomToLookOver = (): boolean => mostTurns() - outcome.turns >= (share ? Math.min(REACH_TURNS_LEFT, Math.ceil(mostTurns() / 3)) : REACH_TURNS_LEFT) && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
   let pictures = 0;
   let toldRefused = 0;
   let toldSiteRefused = 0;
@@ -859,8 +930,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** That view, for as long as that turn goes on. */
   const seenLast = (): View | undefined => (outcome.turns <= openedAtTurn ? before : undefined);
   /** The most fresh sessions this test may open (`MOST_FRESH`). */
-  const calledFor = brief.devices.length * Math.max(1, new Set(brief.cookies?.map((one) => one.answer)).size) * (brief.cleanEach ? Math.max(1, checks.length) : 1) - 1;
-  const mostFresh = options.maxFresh ?? Math.min(MOST_FRESH + calledFor, MOST_FRESH_EVER);
+  const mostFresh = (): number => share?.mostFresh() ?? options.maxFresh ?? Math.min(MOST_FRESH + calledFor(brief), MOST_FRESH_EVER);
 
   /** A digest of the bytes of the last picture the live log shows, of any kind (`tellLive`). */
   let lastKept: string | undefined;
@@ -906,6 +976,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const failed = result.error && !result.held;
       const step: Step = { tool: name, input: keptInput(name, input, modelsWords), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
       session.steps.push(step);
+      if (!live) share?.stepped(session.steps.length);
       // A step a limit of the test refused is listed in the report with the other limits the run met.
       if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
       // A finish sent back for answers left nothing written down (its summary is not kept): it is in the run's record alone.
@@ -1103,6 +1174,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const same = check.status === STATUS[item.status] ? (check.devices ?? []) : [];
         check.status = STATUS[item.status]!;
         check.note = modelsWords(item.note.trim());
+        if (share && item.not_asked_here === true && item.status === "could_not_tell") check.notAskedHere = true;
+        else delete check.notAskedHere;
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
@@ -1132,7 +1205,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const parsed = FindingInput.safeParse(input);
       if (!parsed.success) return { parts: [said(`Invalid input for report_finding: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
       const given = parsed.data;
-      const id = findings.length + 1;
+      const id = share?.nextFinding() ?? findings.length + 1;
       // The view the agent saw it in, whole: its page, its picture, its step and its session. Which one is the agent's
       // word; that the four belong together is code's. With none it names, all four are of now.
       const named = views.named(given.view);
@@ -1186,11 +1259,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     if (name === "fresh_session") {
       const parsed = FreshInput.safeParse(input);
       if (!parsed.success) return { parts: [said("Invalid input for fresh_session: say why a clean start is needed.")], error: true, failure: "form" };
-      if (outcome.sessions > mostFresh) return { parts: [said(`Not opened: this test has used its ${mostFresh} fresh session${mostFresh === 1 ? "" : "s"}. Carry on in this one.`)], error: true, failure: "form" };
+      const most = mostFresh();
+      if (outcome.sessions > most) return { parts: [said(share ? "Not opened: no fresh session is left for your part of this test. Carry on in this one." : `Not opened: this test has used its ${most} fresh session${most === 1 ? "" : "s"}. Carry on in this one.`)], error: true, failure: "form" };
       const asked = parsed.data.device?.trim().toLowerCase();
       const on = asked ? brief.devices.find((one) => one.id === asked) : device;
       if (!on) return { parts: [said(`Not opened: no device "${modelsWords(asked!).slice(0, 40)}" in this test, which is on ${brief.devices.map(namedDevice).join(", ")}. This browser is still open.`)], error: true, failure: "form" };
       const several = brief.devices.length > 1;
+      share?.opensFresh();
       // The steps so far are carried over, so that a step's number means the same thing in every session.
       const steps = session.steps;
       await closeSession();
@@ -1268,9 +1343,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       // A device the instructions name and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
       const unlooked = outcome.devices.filter((one) => one.sessions.length === 0);
       const justOpened = browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
-      const unseenOn = outcome.sessions > mostFresh ? [] : unlooked.filter((one) => one !== justOpened);
-      const answersLeft = outcome.sessions > mostFresh ? undefined : cookiesUntriedWords(brief, outcome.devices);
-      const partly = outcome.sessions > mostFresh ? [] : notOnEach(checks, outcome.devices);
+      const noneLeft = outcome.sessions > mostFresh();
+      const unseenOn = noneLeft ? [] : unlooked.filter((one) => one !== justOpened);
+      const answersLeft = noneLeft ? undefined : cookiesUntriedWords(brief, outcome.devices);
+      const partly = noneLeft ? [] : notOnEach(checks, outcome.devices);
       const unseenWords = [
         justOpened ? `${namedDevice(justOpened)} has only just opened, and you have not seen the website on it yet. Look at it, and bring the answers up to date.` : "",
         unseenOn.length === 0 ? "" : `the instructions name ${unseenOn.map(namedDevice).join(" and ")}, and nothing was looked at on ${unseenOn.length === 1 ? "it" : "them"}. Open ${unseenOn.length === 1 ? "it" : "each"} with fresh_session and its id as device, look at what is asked for there, and bring the answers up to date. Or say in your summary why not.`,
@@ -1297,7 +1373,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
         reachHeld += 1;
         heldSummary = modelsWords(parsed.data.summary.trim());
-        return { parts: [said(reachWords(brief, unseen, (options.maxTurns ?? MAX_TURNS) - outcome.turns, reachHeld > 1, (words) => browser.takenOut(words)))], error: true, held: "noted" };
+        return { parts: [said(reachWords(brief, unseen, mostTurns() - outcome.turns, reachHeld > 1, (words) => browser.takenOut(words)))], error: true, held: "noted" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
@@ -1331,7 +1407,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   };
 
   const messages: Anthropic.Beta.BetaMessageParam[] = [];
-  const tools: Anthropic.Beta.BetaToolUnion[] = [browserToolset(), ...CUSTOM_TOOLS];
+  const ownTools = share ? SHARED_TOOLS : CUSTOM_TOOLS;
+  const tools: Anthropic.Beta.BetaToolUnion[] = [browserToolset(), ...ownTools];
   /**
    * The one place a message for the model is put together and sent on. Every text in it, at any depth, has the run's
    * secrets and every value read from a field that holds a secret taken out. A tool result marked as an error holds
@@ -1401,6 +1478,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             options.instructions.slice(0, 20_000),
             "</customer_instructions>",
             "",
+            ...(share ? [share.words, ""] : []),
             "Read into a checklist (use these ids with update_checklist):",
             ...checks.map((check) => `- ${check.id} [${check.kind}] ${check.text}`),
             "",
@@ -1411,7 +1489,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             `- Submitting forms: ${brief.noFormSubmission && brief.noLookups ? "not allowed by the instructions. Before the test began, they were also read as ruling out searching, sorting or filtering, so code lets no form through, a search, a sort and a filter included. Keep to what the instructions say: where an item needs one of those, answer could_not_tell and say why." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : `not ruled out by the instructions; the run's own limits still refuse anything that would change the site.${brief.noLookups ? " Before the test began, the instructions were read as ruling out searching, sorting or filtering, so code holds back a form that looks something up (a search, a sort, a filter). Keep to what they say: where an item needs one of those, answer could_not_tell and say why." : ""}`}`,
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             "",
-            ...windowWords(brief, mostFresh),
+            ...windowWords(brief, mostFresh()),
             ...(brief.cookies ? ["", "How the instructions say to answer a cookie notice:", ...brief.cookies.map(({ answer, words }) => `- ${COOKIE_WORDS[answer]}${words === "" ? "" : `: ${words}`}`)] : []),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",
@@ -1428,15 +1506,21 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       pictures += 1;
       tell(first);
 
-      let promptTokens = tokensOf(SYSTEM) + tokensOf(JSON.stringify(CUSTOM_TOOLS)) + tokensOf(JSON.stringify(first[0])) + 8_500;
+      let promptTokens = tokensOf(SYSTEM) + tokensOf(JSON.stringify(ownTools)) + tokensOf(JSON.stringify(first[0])) + 8_500;
       /** What the last message added to the prompt, roughly: its text, and a picture's worth for each picture. */
       let added = pictureTokens(device);
       const sizeOf = (parts: readonly Part[]): number => parts.reduce((sum, part) => sum + (part.type === "text" ? tokensOf(part.text) : pictureTokens(device)), 0);
       let quiet = 0;
       while (!finished && outcome.stopped === undefined) {
-        if (outcome.turns >= (options.maxTurns ?? MAX_TURNS)) {
-          outcome.stopped = `The test reached its limit of ${options.maxTurns ?? MAX_TURNS} turns before the agent finished.`;
+        if (outcome.turns >= mostTurns()) {
+          outcome.stopped = `${share ? "This part of the test" : "The test"} reached its limit of ${mostTurns()} turns before ${share ? "its" : "the"} agent finished.`;
           stoppedByRun = true;
+          break;
+        }
+        // Another part of the test may have met what ends all of them: nothing more is asked, or paid for, then.
+        const ended = share && session.guard?.halted();
+        if (ended) {
+          outcome.stopped = await stoppedFor(ended);
           break;
         }
         let response: Anthropic.Beta.BetaMessage;
@@ -1557,7 +1641,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         if (saidNoNow) extra.push(said(saidNoNow));
         if (away) extra.push(said(`[${away}]`));
         for (const note of browser.takeNotes()) extra.push(said(`[${note}]`));
-        const turnsLeft = (options.maxTurns ?? MAX_TURNS) - outcome.turns;
+        const turnsLeft = mostTurns() - outcome.turns;
         if (heldSummary !== undefined && !finished && !warnedFew && turnsLeft <= FEW_TURNS_LEFT) {
           warnedFew = true;
           extra.push(said(`[${turnsLeft} ${turnsLeft === 1 ? "turn is" : "turns are"} left in this test. Call finish soon, with your summary brought up to date: the test ends at its limit whether or not you have.]`));

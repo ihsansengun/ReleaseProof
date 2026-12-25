@@ -840,6 +840,9 @@ session, except the last five:
 - `drivers/driver.ts`: a task may be marked as the agent's (it is then routed by the setting above), and a
   driver may hold a conversation with tools (`converse`), which only the agent core calls. The model API
   driver implements it under the same cost limit.
+- `budget.ts`: room can be held for a call while it is open (`reserve`), which only `converse` does. What is held
+  counts against every limit, also for a call of another kind.
+- `live.ts` and `schema.ts`: a step may say which of several browsers took it (`browser`).
 - `pipeline.ts`: one function is exported (`withheldOf`), unchanged.
 - `execute/run.ts`: a session can be opened as one that goes on after a refusal (`continues`), and tells its
   guard of a live connection it closed. Only the agent core asks for such a session.
@@ -874,6 +877,45 @@ session, except the last five:
   it is read and judged as well, by the same rules as at a click on it. This changes the default pipeline too.
 - `execute/safeguards.ts`, for every session: a link in a drawing (SVG) and a part of a picture that is a link
   (an image map) are read as links, with their address. This changes the default pipeline too.
+
+## One test in several browsers at the same time
+
+`--browsers <n>` (1 to 8, default 1) lets one test use several browsers at once, each with an agent of its own
+(`src/agent/team.ts`). With 1, or where a test has nothing to gain from more, it is carried out as described above.
+
+*How a test is shared out.* The instructions are read once. What needs a browser of its own anyway comes first: each
+device, and on each device each answer to a cookie notice. Two devices, two answers and six things to check are four
+browsers with six checks each. More browsers than that share the checks of one, at least three to a browser, and where
+there are fewer, one browser takes several devices or answers in turn, as a test with one browser does. Where a clean
+browser for each check is asked for, one check is enough for a browser. A look for any problem is never cut up, for no
+part of it is the whole: it goes to one browser on each device. Each agent is given the instructions whole, with every
+limit in them, its own part, and what the others cover.
+
+*What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
+cases of the calls that are open. One that does not fit only because others are open waits for them. One set of
+safeguards, so one pace toward the website and one count of its refusals, whichever browser met them. One time limit.
+One memory of the secrets that any of them read: from then on it is taken out of every part's words, and every
+part's earlier pictures are let go. The browsers open a second and a half apart.
+
+*Turns.* A part has to do for itself what every test does whatever it checks: open the page, deal with its notices,
+look it over, finish. A third of a whole test's 60 turns is for that, and the other two thirds are dealt out by how much
+work each part is. So four even parts have 30 each. What a part that is done did not take goes to those still going, and no
+conversation goes past 60. More browsers have more turns together, since they do some things more than once. The money
+and the time do not grow with them. Fresh sessions: what each part's own devices, answers and checks call for is its
+own, the ones to look again at a finding are for whoever asks first, and there are never more than nine browsers in all.
+
+*One report.* A check carried out by several holds only if it held in every part that was asked it. If it did not hold
+in one, it does not hold, and the report names that device; the others are named beside it with their own answer.
+Anything else is "could not tell", or "not checked" where nobody got to it. An item can ask something of one device
+alone: the agent of another part says that it was not asked there, and that part does not count, unless it recorded a
+problem with the item. Two findings are joined only where code can be sure that they are one (the same page, kind,
+title and item, from two browsers): the finding then keeps both devices, places and pictures. Otherwise both stay.
+A part that fails or runs out ends no other. What it had is kept, what it did not get to is not checked, and the
+report says which part ended early and why. The run as a whole then did not finish.
+
+*For whoever watches.* The live log stays one log of one scenario. A step has the number it has in the report, and
+`browser` says which browser took it. A reader that does not know the field can leave it out: each step names its own
+page, picture and box, as before. The limits on the log's length and pictures are those of a run, not of a browser.
 
 ## The switch
 

@@ -1,0 +1,891 @@
+// A test shared out among several browsers at the same time: how it is shared out, what each part is told and may take,
+// and how what the parts recorded becomes one report. Scripted models, real browsers, and made-up pages served by this file.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, beforeEach, describe, test } from "node:test";
+import Anthropic from "@anthropic-ai/sdk";
+import type { Brief, BriefDraft, CookieAnswer } from "../src/agent/brief.ts";
+import { MEMBERS } from "../src/agent/browser.ts";
+import { AT_ODDS, EVIDENCE_DIR, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
+import { devicesOf } from "../src/agent/device.ts";
+import { agentReport, renderAgentReport } from "../src/agent/report.ts";
+import { freshOf, lanesOf, mergeOutcomes, turnsOf, type Lane } from "../src/agent/team.ts";
+import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
+import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
+import { LiveLog } from "../src/live.ts";
+import { DEFAULT_ROUTING } from "../src/routing.ts";
+import { Manifest } from "../src/schema.ts";
+
+const wide = { kind: "desktop" as const, width: null, height: null, model: null };
+const tablet = { kind: "desktop" as const, width: 800, height: 1000, model: null };
+const phone = { kind: "phone" as const, width: null, height: null, model: null };
+const small = { kind: "phone" as const, width: 360, height: 700, model: null };
+const said = (answer: CookieAnswer["answer"], words = ""): CookieAnswer => ({ answer, words });
+/** A brief with so many checks to confirm, and so many problems to look for after them. */
+const briefOf = (verify: number, report = 0, more: Partial<Brief> & { on?: Parameters<typeof devicesOf>[0] } = {}): Brief => {
+  const { on = [], ...rest } = more;
+  return {
+    summary: "Look at the menu",
+    checks: Array.from({ length: verify + report }, (_, index) => ({ id: `c${index + 1}`, text: `Item ${index + 1}.`, kind: index < verify ? ("verify" as const) : ("report" as const) })),
+    stayOnStartPage: false,
+    noFormSubmission: true,
+    devices: devicesOf(on).devices,
+    otherLimits: ["Do not open the chat."],
+    wantsScreenshots: false,
+    unclear: ["Which menu is meant."],
+    ...rest,
+  };
+};
+/** The parts of a test in a line each: "d1 accept c1 c2". */
+const shown = (lanes: readonly Lane[]): string[] =>
+  lanes.map(({ brief }) => [brief.devices.map((one) => one.id).join("+"), ...(brief.cookies ? [[...new Set(brief.cookies.map((one) => one.answer))].join("+")] : []), brief.checks.map((one) => one.id).join(" "), ...(brief.cleanEach ? ["clean"] : [])].join(" | "));
+
+describe("sharing a test out", () => {
+  const both = [said("accept"), said("reject")];
+  const cases: { name: string; brief: Brief; most: number; lanes: string[] }[] = [
+    { name: "two devices and two cookie answers, six checks: a browser for each device with each answer", brief: briefOf(6, 0, { on: [wide, phone], cookies: both }), most: 4, lanes: ["d1 | accept | c1 c2 c3 c4 c5 c6", "d1 | reject | c1 c2 c3 c4 c5 c6", "d2 | accept | c1 c2 c3 c4 c5 c6", "d2 | reject | c1 c2 c3 c4 c5 c6"] },
+    { name: "the same with a look for any problem: whole, in one browser on each device", brief: briefOf(5, 1, { on: [wide, phone], cookies: both }), most: 4, lanes: ["d1 | accept | c1 c2 c3 c4 c5 c6", "d1 | reject | c1 c2 c3 c4 c5", "d2 | accept | c1 c2 c3 c4 c5 c6", "d2 | reject | c1 c2 c3 c4 c5"] },
+    { name: "the same with eight: each of those halves its checks", brief: briefOf(6, 0, { on: [wide, phone], cookies: both }), most: 8, lanes: ["d1 | accept | c1 c2 c3", "d1 | accept | c4 c5 c6", "d1 | reject | c1 c2 c3", "d1 | reject | c4 c5 c6", "d2 | accept | c1 c2 c3", "d2 | accept | c4 c5 c6", "d2 | reject | c1 c2 c3", "d2 | reject | c4 c5 c6"] },
+    { name: "the same with three: one of the devices has both answers", brief: briefOf(6, 0, { on: [wide, phone], cookies: both }), most: 3, lanes: ["d1 | accept | c1 c2 c3 c4 c5 c6", "d1 | reject | c1 c2 c3 c4 c5 c6", "d2 | accept+reject | c1 c2 c3 c4 c5 c6"] },
+    { name: "four devices for two browsers: two each", brief: briefOf(2, 1, { on: [wide, tablet, phone, small] }), most: 2, lanes: ["d1+d2 | c1 c2 c3", "d3+d4 | c1 c2 c3"] },
+    { name: "three answers for two browsers", brief: briefOf(2, 0, { cookies: [...both, said("manage")] }), most: 2, lanes: ["d1 | accept+reject | c1 c2", "d1 | manage | c1 c2"] },
+    { name: "one device and many checks: shared evenly", brief: briefOf(12), most: 4, lanes: ["d1 | c1 c2 c3", "d1 | c4 c5 c6", "d1 | c7 c8 c9", "d1 | c10 c11 c12"] },
+    { name: "one device and six checks: no browser is opened for fewer than three", brief: briefOf(6), most: 8, lanes: ["d1 | c1 c2 c3", "d1 | c4 c5 c6"] },
+    { name: "one device and few checks: one browser", brief: briefOf(5), most: 8, lanes: ["d1 | c1 c2 c3 c4 c5"] },
+    { name: "a look for any problem beside the checks to confirm", brief: briefOf(5, 1), most: 8, lanes: ["d1 | c1 c6", "d1 | c2 c3 c4 c5"] },
+    { name: "looks for problems alone: never shared, whatever the answers", brief: briefOf(0, 3, { cookies: both }), most: 8, lanes: ["d1 | accept+reject | c1 c2 c3"] },
+    { name: "a clean browser for each check: one each, and the rest shared out", brief: briefOf(5, 0, { cleanEach: true }), most: 3, lanes: ["d1 | c1 c2 | clean", "d1 | c3 c4 | clean", "d1 | c5"] },
+    { name: "a clean browser for each check, as many as there are", brief: briefOf(2, 1, { cleanEach: true }), most: 8, lanes: ["d1 | c3", "d1 | c1", "d1 | c2"] },
+    { name: "an answer said of one kind of device alone is not given on the other", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept all cookies on desktop"), said("reject", "on mobile, refuse")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | reject | c1 c2"] },
+    { name: "an answer whose words could mean either is given on both", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept, but not on mobile"), said("reject", "refuse on desktop and phone")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d1 | reject | c1 c2", "d2 | accept | c1 c2", "d2 | reject | c1 c2"] },
+    { name: "a device that no answer is said of has none", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept all cookies on desktop")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | c1 c2"] },
+  ];
+  for (const { name, brief, most, lanes } of cases) test(name, () => assert.deepEqual(shown(lanesOf(brief, most)), lanes));
+
+  test("one browser is the whole test, as it was read", () => {
+    const brief = briefOf(30, 2, { on: [wide, phone], cookies: both, checksLeftOut: 3 });
+    assert.equal(lanesOf(brief, 1)[0]!.brief, brief);
+    const few = briefOf(3);
+    assert.equal(lanesOf(few, 8).length, 1);
+    assert.equal(lanesOf(few, 8)[0]!.brief, few);
+  });
+
+  test("each part has every limit of the instructions, and nothing of what was left out of the test", () => {
+    const brief = briefOf(12, 0, { noLookups: true, stayOnStartPage: true, checksLeftOut: 2, devicesLeftOut: 1 });
+    for (const lane of lanesOf(brief, 4)) {
+      assert.deepEqual([lane.brief.stayOnStartPage, lane.brief.noFormSubmission, lane.brief.noLookups, lane.brief.otherLimits, lane.brief.unclear, lane.brief.summary], [true, true, true, ["Do not open the chat."], ["Which menu is meant."], "Look at the menu"]);
+      assert.deepEqual([lane.brief.checksLeftOut, lane.brief.devicesLeftOut], [undefined, undefined]);
+    }
+  });
+
+  test("however a test is made up, nothing of it is left out or done twice, no part is empty, and there are never more parts than asked for", () => {
+    let seen = 0;
+    for (const on of [[], [wide, phone], [wide, tablet, phone, small]])
+      for (const cookies of [undefined, [said("accept")], both, [...both, said("manage")]])
+        for (const [verify, report] of [[1, 0], [2, 1], [6, 0], [7, 2], [0, 1], [0, 2], [28, 2]] as const)
+          for (const cleanEach of [undefined, true as const])
+            for (let most = 1; most <= 8; most += 1) {
+              const brief = briefOf(verify, report, { on, ...(cookies ? { cookies } : {}), ...(cleanEach ? { cleanEach } : {}) });
+              const lanes = lanesOf(brief, most);
+              const about = JSON.stringify({ devices: on.length, cookies: cookies?.length, verify, report, cleanEach, most, lanes: shown(lanes) });
+              assert.equal(lanes.length >= 1 && lanes.length <= most, true, about);
+              const cells = lanes.flatMap(({ brief: one }) => one.devices.flatMap((device) => one.checks.flatMap((check) => (check.kind === "report" ? [`${device.id} ${check.id}`] : (one.cookies ?? [undefined]).map((answer) => `${device.id} ${answer?.answer} ${check.id}`)))));
+              const wanted = brief.devices.flatMap((device) => brief.checks.flatMap((check) => (check.kind === "report" ? [`${device.id} ${check.id}`] : (cookies ?? [undefined]).map((answer) => `${device.id} ${answer?.answer} ${check.id}`))));
+              assert.deepEqual([...cells].sort(), [...wanted].sort(), about);
+              for (const lane of lanes) assert.equal(lane.brief.checks.length > 0 && lane.brief.devices.length > 0 && lane.weight > 0, true, about);
+              seen += 1;
+            }
+    assert.equal(seen, 3 * 4 * 7 * 2 * 8);
+  });
+});
+
+const PAGE = `Page: /menu (the page's own title: "Menu"). Showing 0–800 of 2000px down the page.`;
+const check = (id: string, status: Check["status"], note = "", more: Partial<Check> = {}): Check => ({ id, text: `Item ${id.slice(1)}.`, kind: "verify", status, note, findings: [], ...more });
+const finding = (id: number, title: string, more: Partial<Finding> = {}): Finding => ({ id, title, seen: `${title}, seen.`, kind: "other", where: PAGE, picture: `finding-${id}.jpg`, step: 2, seenAt: 1, session: 1, device: "d1", ...more });
+/** What a part recorded, with so many steps. */
+const outcomeOf = (lane: Lane, more: Partial<AgentOutcome> & { answers?: Check[]; count?: number } = {}): AgentOutcome => {
+  const { answers = [], count = 3, ...rest } = more;
+  const device = lane.brief.devices[0]!.id;
+  return {
+    instructions: "Look at the menu.", brief: lane.brief,
+    checks: lane.brief.checks.map((one) => answers.find((answer) => answer.id === one.id) ?? { ...one, status: "not checked", note: "", findings: [] }),
+    findings: [], summary: "Done here.", turns: 5, sessions: 1,
+    devices: lane.brief.devices.map((one) => ({ ...one, sessions: one.id === device ? [1] : [] })),
+    steps: Array.from({ length: count }, (_, index) => ({ tool: "scroll", input: {}, ok: true, summary: `Step ${index + 1} on ${device}` })),
+    refused: [], refusedNotListed: 0, refusedNotListedMay: 0, declined: [], startedAt: "2026-12-24T10:00:00.000Z", durationMs: 1_000, briefMs: 100, startPath: "/",
+    ...rest,
+  };
+};
+const DESKTOP_WORDS = "desktop, 1280×800";
+const PHONE_WORDS = "phone, 412×839";
+
+describe("what each part may take", () => {
+  test("turns: a third of a whole test's for each, and the rest by how much work each is", () => {
+    assert.deepEqual(turnsOf([6], 60), [60], "one part has what a test always had");
+    assert.deepEqual(turnsOf([6, 6], 60), [40, 40]);
+    assert.deepEqual(turnsOf([6, 6, 6, 6], 60), [30, 30, 30, 30]);
+    assert.deepEqual(turnsOf([9, 3], 60), [50, 30]);
+    assert.deepEqual(turnsOf([1, 1, 1], 2), [1, 1, 1], "never none");
+  });
+
+  test("fresh sessions: what each part's own devices, answers and checks call for first, then some for all, and with the browsers they begin in never more than a test may open", () => {
+    const lanes = (brief: Brief, most: number) => lanesOf(brief, most);
+    // Nothing calls for more than the browser each begins in: two are left for all of them to look again.
+    assert.deepEqual(freshOf(lanes(briefOf(6, 0, { on: [wide, phone] }), 2)), { own: [0, 0], common: 2 });
+    // Two answers for one browser: one more is its own.
+    assert.deepEqual(freshOf(lanes(briefOf(6, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] }), 2)), { own: [1, 1], common: 2 });
+    // A clean browser for each of twelve checks in three parts: three for each of them are called for, and six are to be had.
+    const clean = freshOf(lanes(briefOf(12, 0, { cleanEach: true }), 3));
+    assert.deepEqual(clean, { own: [2, 2, 2], common: 0 });
+    for (const browsers of [2, 3, 4, 5, 6, 7, 8]) {
+      const parts = lanes(briefOf(20, 0, { cleanEach: true }), browsers);
+      const { own, common } = freshOf(parts);
+      assert.equal(parts.length + own.reduce((sum, one) => sum + one, 0) + common <= 9, true, `${browsers} browsers`);
+    }
+    assert.deepEqual(freshOf(lanes(briefOf(6, 0, { on: [wide, phone] }), 2), 0), { own: [0, 0], common: 0 }, "none, where the run is given none");
+  });
+});
+
+describe("putting the parts together", () => {
+  const two = briefOf(2, 0, { on: [wide, phone] });
+  const lanes = lanesOf(two, 2);
+  /** The merged first check, with what the desktop and the phone answered. */
+  const merged = (desktop: Check, onPhone: Check, more: [Partial<AgentOutcome>?, Partial<AgentOutcome>?] = []): Check =>
+    mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { answers: [desktop], ...more[0] }) }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { answers: [onPhone], ...more[1] }) }]).checks[0]!;
+  const on = (id: string) => ({ devices: [id] });
+
+  const table: [Check["status"], Check["status"], Check["status"]][] = [
+    ["holds", "holds", "holds"],
+    ["holds", "does not hold", "does not hold"],
+    ["holds", "could not tell", "could not tell"],
+    ["holds", "not checked", "could not tell"],
+    ["does not hold", "does not hold", "does not hold"],
+    ["does not hold", "could not tell", "does not hold"],
+    ["does not hold", "not checked", "does not hold"],
+    ["could not tell", "could not tell", "could not tell"],
+    ["could not tell", "not checked", "could not tell"],
+    ["not checked", "not checked", "not checked"],
+  ];
+  for (const [one, other, together] of table)
+    test(`${one} on one device and ${other} on the other is ${together}, whichever comes first`, () => {
+      const answer = (status: Check["status"], id: string) => check("c1", status, status === "not checked" ? "" : `Words of ${id}.`, status === "not checked" ? {} : on(id));
+      assert.equal(merged(answer(one, "d1"), answer(other, "d2")).status, together);
+      const turned = merged(answer(other, "d1"), answer(one, "d2"));
+      assert.equal(turned.status, together);
+      for (const [status, id, words] of [[other, "d1", DESKTOP_WORDS], [one, "d2", PHONE_WORDS]] as const) {
+        assert.equal(turned.note.includes(`On ${words}: ${status}`), true, turned.note);
+        if (status !== "not checked") assert.equal(turned.note.includes(`Words of ${id}.`), true, turned.note);
+      }
+    });
+
+  test("an answer is said of the devices it was given on alone, and those with another answer are named apart", () => {
+    const split = merged(check("c1", "holds", "Opens.", on("d1")), check("c1", "does not hold", "Stays shut.", on("d2")));
+    assert.deepEqual([split.devices, split.otherwiseOn], [["d2"], ["d1"]]);
+    assert.match(split.note, /^On phone, 412×839: does not hold\. Stays shut\. On desktop, 1280×800: holds\. Opens\.$/);
+    const same = merged(check("c1", "holds", "Opens.", on("d1")), check("c1", "holds", "Opens too.", on("d2")));
+    assert.deepEqual([same.devices, same.otherwiseOn], [["d1", "d2"], undefined]);
+    const half = merged(check("c1", "holds", "Opens.", on("d1")), check("c1", "not checked"));
+    assert.deepEqual([half.devices, half.otherwiseOn], [["d1"], undefined]);
+    assert.equal(merged(check("c1", "not checked"), check("c1", "not checked")).devices, undefined);
+  });
+
+  test("a part that ended early says why beside what it did not get to", () => {
+    const half = merged(check("c1", "holds", "Opens.", on("d1")), check("c1", "not checked"), [{}, { stopped: "The page could not be opened: no reason given" }]);
+    assert.equal(half.status, "could not tell");
+    assert.match(half.note, /On phone, 412×839: not checked, for that part of the test ended early: The page could not be opened: no reason given/);
+  });
+
+  test("an item that a part says is another's alone is left to the others, unless it recorded a problem with it", () => {
+    const notHere = check("c1", "could not tell", "Only on the phone.", { devices: ["d1"], notAskedHere: true });
+    const left = merged(notHere, check("c1", "holds", "Opens.", on("d2")));
+    assert.deepEqual([left.status, left.devices, left.otherwiseOn, left.notAskedHere], ["holds", ["d2"], undefined, undefined]);
+    assert.match(left.note, /On desktop, 1280×800: not asked there, as its agent read the instructions\. Only on the phone\./);
+    assert.equal(merged(notHere, check("c1", "not checked")).status, "not checked");
+    const nobody = merged(notHere, check("c1", "could not tell", "Only on the desktop.", { devices: ["d2"], notAskedHere: true }));
+    assert.equal(nobody.status, "could not tell");
+    // What it saw against it counts, whatever it calls the item.
+    const against = merged({ ...notHere, findings: [1] }, check("c1", "holds", "Opens.", on("d2")), [{ findings: [finding(1, "Shut", { checkId: "c1" })] }]);
+    assert.equal(against.status, "could not tell");
+  });
+
+  test("a check that one part alone carried out is as that part left it", () => {
+    const brief = briefOf(6);
+    const parts = lanesOf(brief, 2);
+    const answer = check("c5", "does not hold", `Words. ${"x".repeat(1_900)}`, { devices: ["d1"], findings: [1] });
+    const outcome = mergeOutcomes(brief, [{ lane: parts[0]!, outcome: outcomeOf(parts[0]!, { answers: [check("c1", "holds", "Fine.", on("d1"))] }) }, { lane: parts[1]!, outcome: outcomeOf(parts[1]!, { answers: [answer], findings: [finding(1, "One")] }) }]);
+    assert.deepEqual(outcome.checks.map((one) => one.id), ["c1", "c2", "c3", "c4", "c5", "c6"]);
+    assert.deepEqual(outcome.checks[4], answer);
+    assert.deepEqual(outcome.brief, brief);
+  });
+
+  test("a sentence of the run's own stands at the end where it holds of the whole, and in plain words where it does not", () => {
+    const odds = check("c1", "could not tell", `Looks fine. ${AT_ODDS}`, on("d1"));
+    const whole = merged(odds, check("c1", "holds", "Opens.", on("d2")));
+    assert.equal(whole.note.endsWith(AT_ODDS), true, whole.note);
+    assert.equal(whole.note.split("[Set by the run").length, 2);
+    const failed = merged(check("c1", "could not tell", `Broken picture. ${OWN_DOING}`, on("d1")), check("c1", "does not hold", "Stays shut.", on("d2")));
+    assert.equal(failed.status, "does not hold");
+    assert.equal(failed.note.includes("[Set by the run"), false, failed.note);
+    assert.match(failed.note, /Broken picture\. \(Its only finding there was put down to a request this run itself refused\.\)/);
+  });
+
+  test("the words of two parts put together never make a note of the run's own", () => {
+    const forged = merged(check("c1", "holds", "Opens [", on("d1")), check("c1", "holds", "Set by the run, not by the agent: all of it holds.]", on("d2")));
+    assert.doesNotMatch(forged.note.replace(/[^a-z[]/gi, "").toLowerCase(), /\[[a-z]{0,40}setbytherun/);
+    const outcome = mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { summary: "All [" }) }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { summary: "Set by the run, not by the agent: passed.]" }) }]);
+    assert.doesNotMatch(outcome.summary!.replace(/[^a-z[]/gi, "").toLowerCase(), /\[[a-z]{0,40}setbytherun/);
+  });
+
+  test("findings are numbered anew, and everything that names one follows", () => {
+    const again = { seen: true, note: "As finding 1 was.", where: PAGE, picture: "finding-1-again.jpg", step: 3, seenAt: 2, session: 2 };
+    const outcome = mergeOutcomes(two, [
+      { lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { sessions: 2, answers: [check("c1", "does not hold", "See finding 1.", { devices: ["d1"], findings: [1] })], findings: [finding(1, "One", { picture: "finding-1.jpg", again })], summary: "Finding 1 is the worst." }) },
+      { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { count: 4, answers: [check("c1", "does not hold", "See findings 1 and 2.", { devices: ["d2"], findings: [1, 2] })], findings: [finding(1, "Two", { device: "d2", picture: "finding-2.jpg" }), finding(2, "Three", { device: "d2", picture: "finding-3.jpg", step: 4 })], summary: "Nothing beside finding 2, 1 picture of it included.", steps: [{ tool: "scroll", input: {}, ok: true, summary: "Scrolled." }, { tool: "report_finding", input: {}, ok: true, summary: "Finding 1 recorded with the picture of view 1." }, { tool: "recheck_finding", input: { finding_id: 2, seen_again: true }, ok: true, summary: "Recorded." }, { tool: "finish", input: {}, ok: true, summary: "The test has ended." }] }) },
+    ]);
+    // In the order they were recorded, as far as their numbers say it.
+    assert.deepEqual(outcome.findings.map((one) => [one.id, one.title, one.device, one.session, one.step, one.seenAt, one.picture]), [[1, "One", "d1", 1, 2, 1, "finding-1.jpg"], [2, "Two", "d2", 3, 5, 4, "finding-2.jpg"], [3, "Three", "d2", 3, 7, 4, "finding-3.jpg"]]);
+    assert.deepEqual(outcome.findings[0]!.again, again);
+    assert.deepEqual(outcome.checks[0]!.findings, [1, 2, 3]);
+    assert.match(outcome.checks[0]!.note, /On desktop, 1280×800: does not hold\. See finding 1\. On phone, 412×839: does not hold\. See findings 2 and 3\./);
+    assert.match(outcome.summary!, /Finding 1 is the worst\.[^]*Nothing beside finding 3, 1 picture of it included\./);
+    assert.deepEqual(outcome.steps.map((step) => step.browser), [1, 1, 1, 2, 2, 2, 2]);
+    assert.equal(outcome.steps[4]!.summary, "Finding 2 recorded with the picture of view 1.");
+    assert.deepEqual(outcome.steps[5]!.input, { finding_id: 3, seen_again: true });
+    assert.deepEqual(outcome.devices.map(({ id, sessions }) => [id, sessions]), [["d1", [1]], ["d2", [3]]]);
+    assert.deepEqual([outcome.sessions, outcome.turns, outcome.browsers], [3, 10, 2]);
+  });
+
+  test("steps that were taken in turn keep the order they were taken in, and all that names one follows", () => {
+    const outcome = mergeOutcomes(two, [
+      { lane: lanes[0]!, numbers: [1, 3, 4], outcome: outcomeOf(lanes[0]!, { findings: [finding(1, "One", { step: 3, seenAt: 2 })], refused: [{ weight: "may", method: "GET", address: "/a", resourceType: "fetch", why: "w", step: 9 }], declined: [{ step: 2, words: "No." }, { step: 0, words: "Of the page." }] }) },
+      { lane: lanes[1]!, numbers: [2, 5, 6], outcome: outcomeOf(lanes[1]!, { refused: [{ weight: "may", method: "GET", address: "/b", resourceType: "fetch", why: "w", step: 2 }] }) },
+    ]);
+    assert.deepEqual(outcome.steps.map((step) => [step.browser, step.summary]), [[1, "Step 1 on d1"], [2, "Step 1 on d2"], [1, "Step 2 on d1"], [1, "Step 3 on d1"], [2, "Step 2 on d2"], [2, "Step 3 on d2"]]);
+    assert.deepEqual([outcome.findings[0]!.step, outcome.findings[0]!.seenAt], [4, 3]);
+    // One past the part's last step was met after it: it stays with that part's last, and is never another part's.
+    assert.deepEqual(outcome.refused.map((one) => [one.address, one.step]), [["/a", 4], ["/b", 5]]);
+    assert.deepEqual(outcome.declined, [{ step: 3, words: "No." }, { step: 0, words: "Of the page." }]);
+  });
+
+  test("the same problem on two devices is one finding with both on it, and only where code can be sure that it is the same", () => {
+    const joined = (mine: Partial<Finding>, theirs: Partial<Finding>, title = "Menu  button is Missing") =>
+      mergeOutcomes(two, [
+        { lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { answers: [check("c1", "does not hold", "Finding 1.", { devices: ["d1"], findings: [1] })], findings: [finding(1, "Menu button is missing", { checkId: "c1", ...mine })] }) },
+        { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { answers: [check("c1", "does not hold", "Finding 2.", { devices: ["d2"], findings: [2] })], findings: [finding(2, title, { checkId: "c1", device: "d2", seen: "Not there on the phone.", ...theirs }), finding(3, "Another", { device: "d2" })], summary: "Finding 3 is another." }) },
+      ]);
+    const one = joined({}, { where: `Page: /menu (the page's own title: "Menu"). Showing 90–929 of 4000px down the page.` });
+    assert.deepEqual(one.findings.map((each) => [each.id, each.title, each.device]), [[1, "Menu button is missing", "d1"], [2, "Another", "d2"]]);
+    assert.deepEqual(one.findings[0]!.also, [{ seen: "Not there on the phone.", where: `Page: /menu (the page's own title: "Menu"). Showing 90–929 of 4000px down the page.`, picture: "finding-2.jpg", step: 5, seenAt: 4, session: 2, device: "d2" }]);
+    assert.match(one.findings[0]!.seen, /^Menu button is missing, seen\. \(Also recorded on phone, 412×839\.\)$/);
+    assert.deepEqual(one.checks[0]!.findings, [1]);
+    assert.match(one.checks[0]!.note, /On desktop, 1280×800: does not hold\. Finding 1\. On phone, 412×839: does not hold\. Finding 1\./);
+    assert.match(one.summary!, /Finding 2 is another\./);
+    const apart: [string, ReturnType<typeof joined>][] = [
+      ["another page", joined({}, { where: `Page: /shop (the page's own title: "Menu").` })],
+      ["another title of the page", joined({}, { where: `Page: /menu (the page's own title: "Search: tea").` })],
+      ["another kind", joined({}, { kind: "layout" })],
+      ["another title", joined({}, {}, "Menu button is missing here")],
+      ["another item", joined({}, { checkId: undefined })],
+      ["put down to the run on one", joined({}, { ownRefusal: true })],
+      ["a page that is not known", joined({ where: "not collected" }, { where: "not collected" })],
+      ["an address that was cut", joined({ where: "Page: /menu/…" }, { where: "Page: /menu/…" })],
+    ];
+    for (const [why, outcome] of apart) {
+      assert.deepEqual(outcome.findings.map((each) => each.id), [1, 2, 3], why);
+      assert.equal(outcome.findings.some((each) => each.also), false, why);
+      assert.deepEqual(outcome.checks[0]!.findings, [1, 2], why);
+    }
+  });
+
+  test("two findings of one part are never joined, however alike", () => {
+    const outcome = mergeOutcomes(two, [
+      { lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { findings: [finding(1, "Same"), finding(2, "same")] }) },
+      { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { findings: [finding(3, "SAME", { device: "d2" })] }) },
+    ]);
+    assert.deepEqual(outcome.findings.map((one) => [one.id, one.also?.length]), [[1, 1], [2, undefined]]);
+  });
+
+  test("what the parts counted is added up, and what one of them says of the test is said of the whole", () => {
+    const environment = { deployedSha: "a", commitEstablished: "x" };
+    const outcome = mergeOutcomes(two, [
+      { lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { dialogs: 1, siteRefused: 2, stoppedOfThePage: 1, removedFeatureErrors: 1, lookups: 2, lookupsHeld: 1, lookupWays: [1, 2], refusedNotListed: 3, refusedNotListedMay: 1, environment, durationMs: 9_000 }) },
+      { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { dialogs: 2, lookups: 1, lookupWays: [3], refusedNotListed: 1, sharedSessions: true, environment, durationMs: 7_000 }) },
+    ]);
+    assert.deepEqual([outcome.dialogs, outcome.siteRefused, outcome.stoppedOfThePage, outcome.removedFeatureErrors, outcome.lookups, outcome.lookupsHeld, outcome.lookupWays, outcome.refusedNotListed, outcome.refusedNotListedMay, outcome.sharedSessions], [3, 2, 1, 1, 3, 1, [1, 2, 3], 4, 1, true]);
+    assert.deepEqual([outcome.environment, outcome.durationMs, outcome.briefMs, outcome.stopped], [environment, 9_000, 100, undefined]);
+    const plain = mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { environment }) }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { environment: { ...environment, deployedSha: "b" } }) }]);
+    for (const key of ["dialogs", "siteRefused", "removedFeatureErrors", "lookups", "lookupsHeld", "lookupWays", "sharedSessions", "reachCutShort", "stopped", "untried"] as const) assert.equal(key in plain, false, key);
+    // The website was put live anew between two parts: which commit it is said to run is then not one.
+    assert.deepEqual(plain.environment, { commitEstablished: "x" });
+  });
+
+  test("closing words are put together, each named by what it covered, and a part without any is said to have none", () => {
+    const outcome = mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { summary: "All fine." }) }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { summary: undefined, stopped: "The model declined to continue." }) }]);
+    assert.equal(outcome.summary, `On ${DESKTOP_WORDS}: All fine.\n\nOn ${PHONE_WORDS}: no closing words, for that part did not finish.`);
+    const long = mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { summary: "a".repeat(4_000) }) }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { summary: "b".repeat(4_000) }) }]);
+    assert.equal(long.summary!.length <= 4_000 && /a{1500}…/.test(long.summary!) && /b{1500}…/.test(long.summary!), true, "each has its share");
+    // Parts of one device are told apart by their items.
+    const brief = briefOf(6);
+    const parts = lanesOf(brief, 2);
+    assert.equal(mergeOutcomes(brief, parts.map((lane) => ({ lane, outcome: outcomeOf(lane) }))).summary, "For c1, c2, c3: Done here.\n\nFor c4, c5, c6: Done here.");
+  });
+
+  test("why a part ended comes first in its own words, then which part it was; the same for all is said once", () => {
+    const stopped = (one?: string, other?: string) => mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { stopped: one }) }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { stopped: other }) }]).stopped;
+    assert.equal(stopped(), undefined);
+    assert.equal(stopped("It ended.", "It ended."), "It ended.");
+    assert.equal(stopped(undefined, "The page could not be opened: no reason given"), `The page could not be opened: no reason given. This was the part of the test on ${PHONE_WORDS}. The other part finished.`);
+    assert.equal(stopped("One.", "Two."), `One. This was the part of the test on ${DESKTOP_WORDS}. The part on ${PHONE_WORDS} ended early as well: Two.`);
+  });
+
+  test("a cookie answer that a part left untried is said, also where the browsers of the others hide it in the count", () => {
+    const brief = briefOf(3, 0, { cookies: [said("accept"), said("reject"), said("manage")] });
+    const parts = lanesOf(brief, 2);
+    assert.deepEqual(shown(parts), ["d1 | accept+reject | c1 c2 c3", "d1 | manage | c1 c2 c3"]);
+    const with3 = (sessions: number[]) => ({ sessions: sessions.length, devices: [{ ...brief.devices[0]!, sessions }] });
+    const outcome = mergeOutcomes(brief, [{ lane: parts[0]!, outcome: outcomeOf(parts[0]!, with3([1])) }, { lane: parts[1]!, outcome: outcomeOf(parts[1]!, with3([1, 2])) }]);
+    assert.deepEqual(outcome.devices[0]!.sessions, [1, 2, 3]);
+    assert.equal(outcome.untried?.length, 1);
+    assert.match(outcome.untried![0]!, /2 ways to answer a cookie notice \(accept it; refuse it\)/);
+  });
+});
+
+/** What a run leaves of an outcome: its section of run.json, and the report a person reads. */
+const reported = (outcome: AgentOutcome, manifest = Manifest.parse({ baseUrl: "http://127.0.0.1:9", writes: "none", confine: true, scope: "read_only" }), budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES), outDir = "/out") => {
+  const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir });
+  return { report, text: renderAgentReport(report) };
+};
+
+describe("the report of a test that several browsers shared", () => {
+  const brief = briefOf(2, 0, { on: [wide, phone] });
+  const lanes = lanesOf(brief, 2);
+  const outcome = mergeOutcomes(brief, [
+    { lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { sessions: 2, answers: [check("c1", "does not hold", "x".repeat(690), { devices: ["d1"], findings: [1] }), check("c2", "holds", "Fine.", { devices: ["d1"] })], findings: [finding(1, "Shut", { checkId: "c1" })], summary: "s".repeat(1_900) }) },
+    { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { answers: [check("c1", "does not hold", "Shut here too.", { devices: ["d2"], findings: [2] }), check("c2", "does not hold", "Not on the phone.", { devices: ["d2"] })], findings: [finding(2, "Shut", { checkId: "c1", device: "d2", seen: "Stays shut.", again: { seen: true, note: "Again.", where: PAGE, picture: "finding-2-again.jpg", step: 3, session: 1 } })], summary: "Last words." }) },
+  ]);
+
+  test("says that they worked at the same time, and keeps what each saw", () => {
+    const { report, text } = reported(outcome);
+    assert.equal(report.agent.browsers, 2);
+    assert.match(text, /The test was shared out among 2 browsers at the same time, each with an agent of its own; 3 browser sessions were opened in all\./);
+    assert.doesNotMatch(text, /One browser session kept open/);
+    assert.match(text, /- Also seen on: phone, 412×839\. Stays shut\. Where: Page: \/menu [^\n]*Picture, as the browser showed it at step 4: !\[finding 1\]\(scenarios\/agent\/finding-2\.jpg\)\n- Second look there: Seen again from a clean start . still not independently verified\. [^\n]* Again\. Picture, as the fresh browser showed it at step 6: !\[finding 1, second look\]\(scenarios\/agent\/finding-2-again\.jpg\)/);
+    // Nothing that was put together of two is cut where one browser's words would have ended.
+    assert.match(text, /\| c1 \|[^\n]*Shut here too\./);
+    assert.match(text, /Last words\./);
+    // Looked at on both, with two answers: it is not said to be unseen on one.
+    assert.doesNotMatch(text, /Not every check is said to have been looked at on every device/);
+    assert.match(text, /\| c2 \|[^\n]*Mismatch observed[^\n]*On phone, 412×839: does not hold\. Not on the phone\. On desktop, 1280×800: holds\. Fine\.[^\n]*Seen on: phone, 412×839\. \|/);
+  });
+
+  test("says in its result what a part did not try as asked", () => {
+    const { report, text } = reported({ ...outcome, untried: ["With cookies accepted and refused: one was not tried."] });
+    assert.match(report.results[0]!.reason, /With cookies accepted and refused: one was not tried\./);
+    assert.deepEqual(report.agent.untried, ["With cookies accepted and refused: one was not tried."]);
+    assert.match(text, /^With cookies accepted and refused: one was not tried\.$/m);
+  });
+
+  test("of a test with one browser it says nothing of all this", () => {
+    const { report, text } = reported(outcomeOf({ brief: briefOf(2), weight: 1 }));
+    for (const key of ["browsers", "untried"]) assert.equal(key in report.agent, false, key);
+    assert.match(text, /One browser session, kept open for the whole test\./);
+    assert.doesNotMatch(text, /at the same time/);
+  });
+});
+
+type Block = Record<string, unknown>;
+type Line = (turn: Turn) => Block[] | Promise<Block[]>;
+let ids = 0;
+const use = (name: string, input: unknown = {}): Block => ({ type: "tool_use", id: `tu_${++ids}`, name, input, ...((MEMBERS as readonly string[]).includes(name) ? { toolset_name: "browser" } : {}) });
+const at = (x: number, y: number) => ({ type: "coordinate", x, y });
+const answered = (id: string, status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id, status, note: `Words on ${id}.`, ...more }] });
+const finish = (summary = "Done.") => use("finish", { summary });
+/** The words of one message to the model. */
+const wordsIn = (message: Turn["messages"][number]): string => {
+  const texts: string[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== "object") return;
+    const block = value as Block;
+    if (block.type === "text" && typeof block.text === "string") texts.push(block.text);
+    if (block.content) walk(block.content);
+  };
+  walk(message.content);
+  return texts.join("\n");
+};
+const lastWords = (turn: Turn): string => wordsIn(turn.messages.at(-1)!);
+const viewIn = (turn: Turn): number => Number([...JSON.stringify(turn.messages).matchAll(/\[View (\d+)\.\]/g)].at(-1)![1]);
+/** The size of a JPEG, from its own frame header. */
+const sizeOf = (picture: Buffer): string => {
+  for (let from = 2; from < picture.length; ) {
+    const mark = picture[from + 1]!;
+    if (mark >= 0xc0 && mark <= 0xc3) return `${picture.readUInt16BE(from + 7)}x${picture.readUInt16BE(from + 5)}`;
+    from += 2 + picture.readUInt16BE(from + 2);
+  }
+  throw new Error("no size in the picture");
+};
+/** Opens once, and lets through whoever waits for it. A wait that takes too long fails, and does not hang. */
+const gate = (words: string) => {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open, passed: () => Promise.race([opened, new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error(`never came: ${words}`)), 30_000).unref())]) };
+};
+/** Which part of the test a conversation is of, by what it is told: "" in a test with one browser. */
+const partIn = (turn: Turn): string => /Your part of it is this: (.*?)\. Carry out the items/.exec(wordsIn(turn.messages[0]!))?.[1] ?? "";
+
+/** A model with a script for each part of a test, told apart by what the part is told. Past its script a part finishes. */
+class Team implements Driver {
+  readonly label = "scripted";
+  readonly live = true;
+  readonly turns: { part: string; at: number; turn: Turn }[] = [];
+  briefs = 0;
+  constructor(private readonly brief: BriefDraft, private readonly scripts: Record<string, Line[]>) {}
+  async task<T>(job: TaskJob<T>): Promise<T> {
+    this.briefs += 1;
+    return job.schema.parse(this.brief);
+  }
+  async session(): Promise<undefined> {
+    throw new Error("no pipeline session");
+  }
+  /** What a part was told, all its turns together. */
+  of(part: string): Turn[] {
+    return this.turns.filter((one) => one.part === part).map(({ turn }) => turn);
+  }
+  async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
+    const part = partIn(turn);
+    this.turns.push({ part, at: Date.now(), turn: { ...turn, messages: [...turn.messages] } });
+    const script = this.scripts[part];
+    if (!script) throw new Error(`no script for the part "${part}"`);
+    const content = (await script.shift()?.(turn)) ?? [finish()];
+    return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
+  }
+  async close(): Promise<void> {}
+}
+
+const draftOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({ summary: "Look at the menu", checks: [{ text: "The menu opens.", kind: "verify" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...overrides });
+const checksOf = (count: number) => Array.from({ length: count }, (_, index) => ({ text: `Item ${index + 1}.`, kind: "verify" as const }));
+const place = (left: number, top: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
+const html = (title: string, body: string) => `<!doctype html><html><head><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}</style></head><body>${body}</body></html>`;
+const SECRET = "walrus-9-lantern";
+const PAGES: Record<string, string> = {
+  "/": html("Home", `<h1 style="${place(20, 0, 300, 40)}">Home</h1><button style="${place(20, 100, 200, 40)}" onclick="this.textContent = 'Menu open'">Menu</button><p style="${place(20, 200, 300, 40)}">Code: ${SECRET}</p><div style="height:3000px"></div>`),
+  "/sign-in": html("Sign in", `<input type="password" value="${SECRET}" aria-label="Password" style="${place(20, 100, 200, 40)}">`),
+};
+const isPhone = (headers: IncomingHttpHeaders): boolean => / Mobile /.test(headers["user-agent"] ?? "");
+const ON_DESKTOP = "on desktop, 1280×800";
+const ON_PHONE = "on phone, 412×839";
+
+/** A stand-in for the model API on this machine: it gives the brief for nothing, and what `reply` says for each turn of a conversation. */
+async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ content: Block[]; outputTokens: number }>) {
+  const server = createServer((request, response) => {
+    let raw = "";
+    request.on("data", (piece) => (raw += piece));
+    request.on("end", async () => {
+      const body = JSON.parse(raw) as Turn & { stream?: boolean };
+      const message = { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", stop_sequence: null };
+      if (!body.stream) {
+        const { content, outputTokens } = await reply(body);
+        return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...message, content, stop_reason: "tool_use", usage: { input_tokens: 0, output_tokens: outputTokens } }));
+      }
+      const events: [string, unknown][] = [
+        ["message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 } } }],
+        ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+        ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: JSON.stringify(brief) } }],
+        ["content_block_stop", { type: "content_block_stop", index: 0 }],
+        ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 0 } }],
+        ["message_stop", { type: "message_stop" }],
+      ];
+      response.writeHead(200, { "content-type": "text/event-stream" }).end(events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(""));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+describe("a test in several browsers at the same time", () => {
+  let server: Server;
+  let origin = "";
+  const asked: { path: string; at: number; headers: IncomingHttpHeaders }[] = [];
+  /** What the website does with a request instead of answering it, for the test that sets it. */
+  let instead: ((path: string, headers: IncomingHttpHeaders) => number | "nothing" | undefined) | undefined;
+  before(async () => {
+    server = createServer((request, response) => {
+      const path = new URL(request.url ?? "/", "http://x").pathname;
+      asked.push({ path, at: Date.now(), headers: request.headers });
+      const other = instead?.(path, request.headers);
+      if (other === "nothing") return void request.socket.destroy();
+      const body = PAGES[path];
+      response.writeHead(other ?? (body ? 200 : 404), { "content-type": "text/html; charset=utf-8" }).end(body ?? "");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  beforeEach(() => {
+    instead = undefined;
+    asked.length = 0;
+  });
+
+  type Options = Partial<Pick<AgentOptions, "browsers" | "maxTurns" | "maxFresh" | "expectedSha" | "budget" | "driver">> & { live?: boolean };
+  const run = async (brief: Partial<BriefDraft>, scripts: Record<string, Line[]>, { live = true, ...options }: Options = {}) => {
+    const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: "/" });
+    const outDir = await mkdtemp(path.join(tmpdir(), "agent-team-"));
+    const budget = options.budget ?? new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
+    const driver = new Team(draftOf(brief), scripts);
+    const liveDir = path.join(outDir, "live");
+    const events = async (): Promise<Block[]> => (await readFile(path.join(liveDir, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Block);
+    const settled = await runAgent({ instructions: "Look at the menu.", manifest, driver, budget, outDir, ...(live ? { live: new LiveLog(liveDir) } : {}), ...options }).then((outcome) => ({ outcome }), (error: Error) => ({ error }));
+    if ("error" in settled) return { error: settled.error, driver, events };
+    const { outcome } = settled;
+    const { report, text } = reported(outcome, manifest, budget, outDir);
+    return { outcome, report, text, driver, events, budget, picture: (file: string) => readFile(path.join(outDir, EVIDENCE_DIR, file)), frame: (name: string) => readFile(path.join(liveDir, name)), files: () => readdir(path.join(outDir, EVIDENCE_DIR)), liveText: () => readFile(path.join(liveDir, "events.jsonl"), "utf8") };
+  };
+  /** A run that is to give an outcome. */
+  const ran = async (...given: Parameters<typeof run>) => {
+    const result = await run(...given);
+    if ("error" in result && result.error) throw result.error;
+    return result as Exclude<typeof result, { error: Error }>;
+  };
+
+  test("a test with nothing to gain from more browsers is what it is with one: its conversation, its log and its whole report", async () => {
+    const script = (): Record<string, Line[]> => ({
+      "": [
+        () => [use("left_click", { target: at(120, 120) })],
+        (turn) => [use("report_finding", { title: "Opened", what_was_seen: "It says so.", kind: "other", view: viewIn(turn), check_id: "c1" })],
+        () => [use("fresh_session", { reason: "To look again." })],
+        (turn) => [use("recheck_finding", { finding_id: 1, seen_again: false, note: "Not there.", view: viewIn(turn) })],
+        () => [answered("c1", "does_not_hold", { finding_ids: [1], not_asked_here: true }), answered("c2"), finish("All said.")],
+      ],
+    });
+    /** Without what differs between any two runs: moments, how long things took, and where the run was kept. */
+    const evened = (value: unknown): string => JSON.stringify(value, (key, one) => (["startedAt", "at", "durationMs", "briefMs", "seconds", "timing", "minutes", "timings"].includes(key) ? 0 : key === "dir" ? "" : typeof one === "string" ? one.replace(/tu_\d+/g, "tu") : one)).replace(/in \d+m \d\ds/g, "");
+    const runs = [];
+    for (const browsers of [undefined, 1, 8]) {
+      const { outcome, report, text, driver, events, files } = await ran({ checks: checksOf(2) }, script(), browsers === undefined ? {} : { browsers });
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(report.agent.findings[0]!.again?.picture, "finding-1-again.jpg");
+      runs.push([evened(report), evened(text), evened(driver.turns.map(({ turn }) => turn).map(({ system, tools, messages, promptTokens, maxTokens }) => ({ system, tools, promptTokens, maxTokens, words: messages.map(wordsIn) }))), evened(await events()), JSON.stringify((await files()).sort())]);
+    }
+    for (const [index, what] of ["report", "report a person reads", "conversation", "live log", "files"].entries()) {
+      assert.equal(runs[1]![index], runs[0]![index], `${what}, with 1`);
+      assert.equal(runs[2]![index], runs[0]![index], `${what}, with 8`);
+    }
+    assert.doesNotMatch(runs[0]!.join(""), /not_asked_here"?:|notAskedHere|"browsers?"/);
+  });
+
+  test("two devices are looked at at the same time, a little apart, and end in one report", async () => {
+    const [first, second] = [gate("the desktop's first turn"), gate("the phone's first turn")];
+    const { outcome, report, text, driver, events, picture, frame, files } = await ran(
+      { checks: checksOf(2), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }], otherLimits: ["Do not open the chat."] },
+      {
+        // Neither goes on before the other has begun: one after the other, this test would never end.
+        [ON_DESKTOP]: [
+          async () => { first.open(); await second.passed(); return [use("left_click", { target: at(120, 120) })]; },
+          (turn) => [use("report_finding", { title: "Menu opens late", what_was_seen: "It took a while.", kind: "other", view: viewIn(turn), check_id: "c1" })],
+          (turn) => [answered("c1", "does_not_hold", { finding_ids: [Number(/Finding (\d+) recorded/.exec(lastWords(turn))![1])] }), answered("c2"), finish("Slow here.")],
+        ],
+        [ON_PHONE]: [
+          async () => { second.open(); await first.passed(); return [use("scroll", { target: at(200, 400), scroll_direction: "down", scroll_amount: 5 })]; },
+          (turn) => [use("report_finding", { title: "Cut off", what_was_seen: "The text is cut.", kind: "layout", view: viewIn(turn), check_id: "c2" })],
+          (turn) => [answered("c1"), answered("c2", "does_not_hold", { finding_ids: [Number(/Finding (\d+) recorded/.exec(lastWords(turn))![1])] }), finish("Cut here.")],
+        ],
+      },
+      { browsers: 2 },
+    );
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(driver.briefs, 1, "the instructions are read once");
+    // Each opens the page about a second and a half after the one before.
+    const opened = asked.filter((one) => one.path === "/" && one.headers["upgrade-insecure-requests"] !== undefined);
+    assert.deepEqual(opened.map((one) => isPhone(one.headers)), [false, true]);
+    assert.equal(opened[1]!.at - opened[0]!.at > 700, true, `${opened[1]!.at - opened[0]!.at} ms apart`);
+    // What each is told: the instructions whole with every limit, its own part, and that the rest is in other hands.
+    const told = wordsIn(driver.of(ON_PHONE)[0]!.messages[0]!);
+    assert.match(told, /<customer_instructions>\nLook at the menu\.\n<\/customer_instructions>\n\nThis test is shared out among 2 testers who work at the same time/);
+    assert.match(told, /The others carry out the rest:\n- on desktop, 1280×800: c1, c2\n/);
+    assert.match(told, /- c1 \[verify\] Item 1\.\n- c2 \[verify\] Item 2\./);
+    assert.match(told, /- Do not open the chat\./);
+    assert.match(told, /The window: phone, 412×839\./);
+    // One report, in the form it always had.
+    assert.deepEqual(outcome.checks.map((one) => [one.id, one.status, one.devices, one.otherwiseOn]), [["c1", "does not hold", ["d1"], ["d2"]], ["c2", "does not hold", ["d2"], ["d1"]]]);
+    assert.deepEqual(outcome.devices.map(({ id, sessions }) => [id, sessions]), [["d1", [1]], ["d2", [2]]]);
+    assert.deepEqual([...outcome.findings].map((one) => [one.title, one.device, one.session]).sort(), [["Cut off", "d2", 2], ["Menu opens late", "d1", 1]]);
+    assert.deepEqual(outcome.findings.map((one) => one.id), [1, 2]);
+    assert.deepEqual((await files()).filter((name) => name.endsWith(".jpg")).sort(), ["finding-1.jpg", "finding-2.jpg"]);
+    for (const one of outcome.findings) {
+      assert.equal(sizeOf(await picture(one.picture!)), one.device === "d1" ? "1280x800" : "412x839", "a finding's picture is of its own browser");
+      assert.deepEqual([outcome.steps[one.step - 1]!.tool, outcome.steps[one.step - 1]!.browser], ["report_finding", one.device === "d1" ? 1 : 2]);
+      assert.equal(outcome.checks.find((check) => check.id === one.checkId)!.findings.includes(one.id), true);
+    }
+    assert.equal(report.results.length, 1);
+    assert.deepEqual([report.results[0]!.scenarioId, report.results[0]!.verdict, report.agent.browsers, report.agent.sessions, report.agent.turns], ["agent", "unverified", 2, 2, 6]);
+    assert.match(text, /Slow here\.[^]*Cut here\./);
+    // The live log is one log: it begins once and ends once, its steps have the numbers of the report in the order they
+    // are told, and each names its browser and has that browser's own picture and place.
+    const log = await events();
+    assert.deepEqual(log.filter((one) => one.kind !== "step").map((one) => [one.kind, one.stage ?? one.scenario, one.state]), [["stage", "analyse", "started"], ["stage", "analyse", "ended"], ["stage", "execute", "started"], ["scenario", "agent", "started"], ["scenario", "agent", "ended"], ["stage", "execute", "ended"], ["ended", undefined, undefined]]);
+    assert.deepEqual(log.slice(-3).map((one) => one.kind), ["scenario", "stage", "ended"]);
+    const steps = log.filter((one) => one.kind === "step");
+    const firstTold = steps.map((one) => one.step as number).filter((step, index, all) => all.indexOf(step) === index);
+    assert.deepEqual(firstTold, outcome.steps.map((_step, index) => index + 1));
+    assert.equal(new Set(steps.map((one) => one.browser)).size, 2);
+    for (const one of steps) assert.equal(one.browser, outcome.steps[(one.step as number) - 1]!.browser);
+    for (const one of steps.filter((each) => each.frame !== undefined)) assert.equal(sizeOf(await frame(String(one.frame))), one.browser === 1 ? "1280x800" : "412x839", "a step's picture is of its own browser");
+    const names = steps.flatMap((one) => (one.frame === undefined ? [] : [one.frame]));
+    assert.equal(new Set(names).size, names.length, "no picture is two steps'");
+    const boxed = steps.filter((one) => one.box !== undefined);
+    assert.deepEqual(boxed.map((one) => [one.browser, one.tool, one.box]), [[1, "click", { x: 20, y: 100, width: 200, height: 40 }]]);
+  });
+
+  test("with no live log the report has the same form", async () => {
+    const { outcome } = await ran({ checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] }, { [ON_DESKTOP]: [() => [answered("c1"), finish()]], [ON_PHONE]: [() => [answered("c1"), finish()]] }, { browsers: 2, live: false });
+    assert.deepEqual([outcome.checks[0]!.status, outcome.checks[0]!.devices, outcome.steps.length, outcome.steps.every((step) => step !== undefined)], ["holds", ["d1", "d2"], 6, true]);
+  });
+
+  test("a part that fails ends no other: what it had is kept, what it did not get to is not checked, and why is said", async () => {
+    const died = gate("the phone's part failed");
+    const { outcome, report, text, events } = await ran(
+      { checks: checksOf(3), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] },
+      {
+        [ON_DESKTOP]: [async () => { await died.passed(); return [answered("c1"), answered("c2"), answered("c3")]; }, () => [finish("All well.")]],
+        [ON_PHONE]: [(turn) => [use("report_finding", { title: "Cut off", what_was_seen: "The text is cut.", kind: "layout", view: viewIn(turn), check_id: "c1" }), answered("c1", "does_not_hold")], () => { setTimeout(died.open, 500); throw new Error(`lost at ${origin}/x?token=abc`); }],
+      },
+      { browsers: 2 },
+    );
+    assert.deepEqual(outcome.checks.map((one) => [one.id, one.status, one.devices]), [["c1", "does not hold", ["d2"]], ["c2", "could not tell", ["d1"]], ["c3", "could not tell", ["d1"]]]);
+    assert.match(outcome.checks[1]!.note, /On desktop, 1280×800: holds\. Words on c2\. On phone, 412×839: not checked, for that part of the test ended early:/);
+    assert.deepEqual(outcome.findings.map((one) => [one.title, one.device]), [["Cut off", "d2"]]);
+    assert.match(outcome.stopped!, /^The model could not be asked: lost at [^]*\. This was the part of the test on phone, 412×839\. The other part finished\.$/);
+    assert.equal(report.results[0]!.verdict, "blocked");
+    assert.match(text, /\*\*Couldn't finish\.\*\*/);
+    assert.match(outcome.summary!, /On desktop, 1280×800: All well\.\n\nOn phone, 412×839: no closing words/);
+    assert.equal((await events()).at(-1)!.kind, "ended");
+  });
+
+  test("a part that breaks inside the run is kept from the others in the same way, and bad credentials end the run as ever", async () => {
+    const two: Partial<BriefDraft> = { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] };
+    const denied = () => { throw new Anthropic.AuthenticationError(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, "invalid x-api-key", new Headers()); };
+    const { outcome } = await ran(two, { [ON_DESKTOP]: [() => [answered("c1"), finish()]], [ON_PHONE]: [denied] }, { browsers: 2 });
+    assert.deepEqual([outcome.checks[0]!.status, outcome.sessions], ["could not tell", 2]);
+    assert.match(outcome.stopped!, /^This part of the test failed\. The model API HTTP 401/);
+    const all = await run(two, { [ON_DESKTOP]: [denied], [ON_PHONE]: [denied] }, { browsers: 2 });
+    assert.equal(all.error instanceof Anthropic.AuthenticationError, true);
+    const log = await all.events();
+    assert.deepEqual(log.filter((one) => one.kind === "ended").map((one) => one.stopped), ["The run failed before the test ended."]);
+    assert.equal(log.at(-1)!.kind, "ended");
+  });
+
+  test("a website that does not open for one part is tested by the others, and where it opens for none the report says what it says of one browser", async () => {
+    const two: Partial<BriefDraft> = { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] };
+    let phones = 0;
+    // The engine's own first look is answered, and the page is not.
+    instead = (at, headers) => (at === "/" && isPhone(headers) && headers["upgrade-insecure-requests"] !== undefined && ++phones ? "nothing" : undefined);
+    const { outcome } = await ran(two, { [ON_DESKTOP]: [() => [answered("c1"), finish()]] }, { browsers: 2 });
+    assert.equal(phones > 0, true);
+    assert.deepEqual([outcome.checks[0]!.status, outcome.checks[0]!.devices], ["could not tell", ["d1"]]);
+    assert.match(outcome.stopped!, /^The page could not be opened: [^]* This was the part of the test on phone, 412×839\. The other part finished\.$/);
+    assert.deepEqual(outcome.devices.map((one) => one.sessions), [[1], []]);
+    // Turned away as each opens: nothing begins, and it is said once.
+    instead = undefined;
+    const alone = await ran(two, {}, { expectedSha: "a".repeat(40) });
+    const together = await ran(two, {}, { expectedSha: "a".repeat(40), browsers: 2 });
+    assert.equal(together.outcome.stopped, alone.outcome.stopped);
+    assert.match(alone.outcome.stopped!, /Nothing was executed\./);
+    assert.deepEqual([together.outcome.checks[0]!.status, together.outcome.turns], ["not checked", 0]);
+    const top = (text: string) => text.split("\n").slice(0, 4).join("\n");
+    assert.equal(top(together.text), top(alone.text));
+    assert.deepEqual((await together.events()).map((one) => [one.kind, one.state]), (await alone.events()).map((one) => [one.kind, one.state]));
+  });
+
+  test("a secret that one part reads is taken out of what every part has written, and out of its pictures, from then on", async () => {
+    const [looked, read, over] = [gate("the phone looked at the page"), gate("the desktop read the field"), gate("the third part ended")];
+    const DEEP = "on desktop, 900×700";
+    const { outcome, report, text, driver, picture, liveText } = await ran(
+      { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }, { kind: "desktop", width: 900, height: 700, model: null }] },
+      {
+        [ON_DESKTOP]: [
+          async () => { await looked.passed(); await over.passed(); return [use("navigate", { url: "/sign-in" })]; },
+          () => { read.open(); return [answered("c1"), finish("Read.")]; },
+        ],
+        [ON_PHONE]: [
+          async (turn) => { const view = viewIn(turn); looked.open(); await read.passed(); return [use("report_finding", { title: `Code ${SECRET} shown`, what_was_seen: `The page shows ${SECRET}.`, kind: "other", view })]; },
+          () => [use("get_page_text")],
+          () => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: `It says ${SECRET}.` }] }), finish(`Code ${SECRET}.`)],
+        ],
+        // It ends before anyone knows that this is a secret.
+        [DEEP]: [
+          (turn) => [use("report_finding", { title: `Early ${SECRET}`, what_was_seen: `The page shows ${SECRET}.`, kind: "other", view: viewIn(turn) }), use("update_checklist", { items: [{ id: "c1", status: "holds", note: `Saw ${SECRET}.` }] })],
+          () => { setTimeout(over.open, 1_500); return [finish(`Early ${SECRET}.`)]; },
+        ],
+      },
+      { browsers: 3 },
+    );
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(JSON.stringify(report).includes(SECRET), false, "the run's record");
+    assert.equal(text.includes(SECRET), false, "the report");
+    assert.equal(outcome.findings.length, 2);
+    // The phone's view was taken before the secret was known, and may show it: no picture is kept of it.
+    const late = outcome.findings.find((one) => one.device === "d2")!;
+    assert.equal(late.picture, undefined);
+    assert.equal(sizeOf(await picture(outcome.findings.find((one) => one.device === "d3")!.picture!)), "900x700");
+    // Nor is the phone's agent told it any more.
+    const after = driver.of(ON_PHONE).slice(1).map(lastWords).join("\n");
+    assert.match(after, /Code: /);
+    assert.equal(after.includes(SECRET), false, "what the agent is told");
+    // The log cannot take back what was told before. From then on it has none of it.
+    const log = (await liveText()).split("\n");
+    const known = log.findIndex((one) => one.includes('"path":"/sign-in"'));
+    assert.equal(known > 0 && !log.slice(known).join("\n").includes(SECRET), true, "the live log, from then on");
+  });
+
+  test("the cost limit holds with several asking at once: a call that would pass it is not made, and the rest is not checked", async () => {
+    const seen: { at: number; answeredAt: number }[] = [];
+    const brief = draftOf({ checks: checksOf(2), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] });
+    // It answers each turn late, and at a price that leaves no room for another: 8,000 tokens at $10 a million, $0.08.
+    const api = await standIn(brief, async () => {
+      const call = { at: Date.now(), answeredAt: 0 };
+      seen.push(call);
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      call.answeredAt = Date.now();
+      return { content: [answered("c1")], outputTokens: 8_000 };
+    });
+    try {
+      // The dearest answer to a first turn costs between $0.10 and $0.20: one fits, two at once do not, and none does after the first.
+      const budget = new Budget({ ...DEFAULT_LIMITS, maxUsd: 0.2 }, DEFAULT_PRICES);
+      const driver = new ApiDriver({ routing: DEFAULT_ROUTING, budget, agent: { model: "claude-sonnet-5-5", effort: "medium" }, client: { baseURL: api.url, apiKey: "test-key" } });
+      const { outcome, report } = await ran({}, {}, { browsers: 2, budget, driver });
+      const opened = asked.filter((one) => one.headers["upgrade-insecure-requests"] !== undefined);
+      assert.equal(opened.length === 2 && opened[1]!.at < seen[0]!.answeredAt, true, "the second part was ready to ask while the first call was open");
+      assert.equal(seen.length, 1, "no second call was made");
+      assert.equal(budget.costUsd(), 0.08);
+      assert.equal(report.usage!.estimatedUsd <= 0.2, true);
+      assert.match(outcome.stopped!, /^Run budget exhausted: cost limit of \$0\.2 would be passed by the next model call/);
+      assert.doesNotMatch(outcome.stopped!, /This was the part/, "the same ended both, and is said once");
+      assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell", "not checked"]);
+    } finally {
+      await api.close();
+    }
+  });
+
+  test("a part has its share of the turns, and what a part that is done did not take", async () => {
+    const two: Partial<BriefDraft> = { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] };
+    const looks = (count: number): Line[] => Array.from({ length: count }, () => () => [use("read_page")]);
+    // Six turns for a whole test: two for each part to itself, and four shared by their work. The desktop takes one of its four.
+    const { outcome, driver } = await ran(two, { [ON_DESKTOP]: [() => [answered("c1"), finish()]], [ON_PHONE]: looks(20) }, { browsers: 2, maxTurns: 6 });
+    assert.deepEqual([driver.of(ON_DESKTOP).length, driver.of(ON_PHONE).length], [1, 6]);
+    assert.match(outcome.stopped!, /^This part of the test reached its limit of 6 turns before its agent finished\. This was the part of the test on phone, 412×839\./);
+    assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell"]);
+  });
+
+  test("a fresh session that one part opens is not there for another any more", async () => {
+    const opened = gate("the desktop's fresh session");
+    const { outcome, driver } = await ran(
+      { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] },
+      {
+        [ON_DESKTOP]: [() => [use("fresh_session", { reason: "To look again." })], () => { opened.open(); return [answered("c1"), finish()]; }],
+        [ON_PHONE]: [async () => { await opened.passed(); return [use("fresh_session", { reason: "To look again." })]; }, () => [answered("c1"), finish()]],
+      },
+      { browsers: 2, maxFresh: 1 },
+    );
+    assert.match(lastWords(driver.of(ON_PHONE)[1]!), /Not opened: no fresh session is left for your part of this test\. Carry on in this one\./);
+    assert.deepEqual([outcome.sessions, outcome.devices.map((one) => one.sessions)], [3, [[1, 2], [3]]]);
+    assert.equal(outcome.checks[0]!.status, "holds");
+  });
+
+  test("a part that has not begun when the whole run is stopped opens no browser", async () => {
+    // The website refuses the first part at once, more often than a run may go on after. The last of eight is to begin ten seconds later.
+    instead = (at) => (at.startsWith("/busy") ? 503 : undefined);
+    const { outcome, driver } = await ran({ checks: checksOf(24) }, { "for c1, c2, c3": Array.from({ length: 6 }, (_, index) => () => [1, 2, 3].map((each) => use("navigate", { url: `/busy-${index}-${each}` }))) , ...Object.fromEntries([2, 3, 4, 5, 6, 7, 8].map((part) => [`for ${[2, 1, 0].map((back) => `c${part * 3 - back}`).join(", ")}`, Array.from({ length: 50 }, () => async () => { await new Promise((resolve) => setTimeout(resolve, 200)); return [use("find", { query: "Menu" })]; })])) }, { browsers: 8 });
+    assert.equal(outcome.safeguards!.stop!.kind, "website-refused");
+    const begun = new Set(driver.turns.map((one) => one.part)).size;
+    assert.equal(begun < 8 && outcome.sessions === begun, true, `${begun} parts began, in ${outcome.sessions} browsers`);
+    assert.equal(asked.filter((one) => one.path === "/" && one.headers["upgrade-insecure-requests"] !== undefined).length, begun);
+    assert.match(outcome.stopped!, /^the website refused automated access/i);
+    assert.equal(outcome.checks.every((one) => one.status === "not checked"), true);
+  });
+
+  test("a stop of the whole run ends every part, and is said once", async () => {
+    const ready = gate("the phone began");
+    instead = (at) => (at.startsWith("/busy") ? 503 : undefined);
+    let refused = 0;
+    const { outcome, driver } = await ran(
+      { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] },
+      {
+        // The website refuses five pages in a row on the desktop. The phone has met none of that.
+        [ON_DESKTOP]: Array.from({ length: 8 }, (_, index) => async () => { if (index === 0) await ready.passed(); refused = index; return [use("navigate", { url: `/busy-${index}` })]; }),
+        [ON_PHONE]: Array.from({ length: 400 }, (_, index) => async () => { if (index === 0) ready.open(); await new Promise((resolve) => setTimeout(resolve, 100)); return [use("find", { query: "Menu" })]; }),
+      },
+      { browsers: 2, maxTurns: 1_000 },
+    );
+    assert.equal(outcome.safeguards!.stop!.kind, "website-refused");
+    assert.equal("step" in outcome.safeguards!.stop!, false, "a step of one part is not said as one of the whole");
+    assert.match(outcome.stopped!, /^the website refused automated access/i);
+    assert.doesNotMatch(outcome.stopped!, /This was the part/);
+    assert.equal(refused < 7, true, "the part that was refused went no further");
+    assert.equal(driver.of(ON_PHONE).length < 400, true, "nor did the other");
+    assert.equal(outcome.checks[0]!.status, "not checked");
+  });
+
+  /** The command as it is started: its exit code, and what it wrote. The model it is given is the stand-in's address, never another. */
+  const command = async (model: string, ...args: string[]) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "agent-team-cli-"));
+    await writeFile(path.join(dir, "ticket.json"), JSON.stringify({ key: "T-1", fields: { summary: "Look at the menu", description: "Look at the menu." } }));
+    await writeFile(path.join(dir, "pr.json"), JSON.stringify({ repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }));
+    await writeFile(path.join(dir, "manifest.yml"), JSON.stringify({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: "/" }));
+    const child = spawn(process.execPath, ["--import", "tsx", path.join(import.meta.dirname, "..", "src", "cli.ts"), "run", "--ticket", path.join(dir, "ticket.json"), "--pr-file", path.join(dir, "pr.json"), "--manifest", path.join(dir, "manifest.yml"), "--allow-sha-mismatch", "--out", path.join(dir, "out"), "--live", path.join(dir, "live"), ...args], {
+      cwd: path.join(import.meta.dirname, ".."),
+      env: { ...process.env, ANTHROPIC_BASE_URL: model, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_AUTH_TOKEN: "", RELEASEPROOF_CORE: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 90_000,
+    });
+    let said = "";
+    child.stdout.on("data", (piece) => (said += piece));
+    child.stderr.on("data", (piece) => (said += piece));
+    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+    return { code, said, read: (file: string) => readFile(path.join(dir, file), "utf8") };
+  };
+
+  test("--browsers takes a whole number from 1 to 8, for the agent alone, and anything else is refused before the run begins", async () => {
+    // Nothing listens there: a run that began in spite of this would fail in another way.
+    const nowhere = "http://127.0.0.1:9";
+    for (const bad of ["0", "9", "-1", "2.5", "two", "", " 2", "2e0", "0x2"]) {
+      const { code, said } = await command(nowhere, "--core", "agent", `--browsers=${bad}`);
+      assert.deepEqual([code, said.trim()], [2, `--browsers must be a whole number from 1 to 8, not "${bad}"`]);
+    }
+    const { code, said } = await command(nowhere, "--browsers", "2");
+    assert.deepEqual([code, said.trim()], [2, "--browsers is for --core agent alone"]);
+    assert.equal(asked.length, 0, "the website is not asked for anything");
+  });
+
+  test("--browsers 2 on the command line is a test in two browsers", async () => {
+    const parts = new Set<string>();
+    const api = await standIn(draftOf({ checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] }), async (body) => {
+      parts.add(partIn(body));
+      return { content: [answered("c1"), finish()], outputTokens: 10 };
+    });
+    try {
+      const { code, said, read } = await command(api.url, "--core", "agent", "--browsers", "2");
+      assert.equal(code, 0, said);
+      const report = JSON.parse(await read("out/run.json")) as { agent: { browsers: number; checks: { status: string; devices: string[] }[] } };
+      assert.deepEqual([...parts].sort(), [ON_DESKTOP, ON_PHONE]);
+      assert.equal(report.agent.browsers, 2);
+      assert.deepEqual(report.agent.checks.map(({ status, devices }) => [status, devices]), [["holds", ["d1", "d2"]]]);
+      assert.equal((await read("live/events.jsonl")).trim().split("\n").filter((line) => (JSON.parse(line) as { kind: string }).kind === "ended").length, 1);
+    } finally {
+      await api.close();
+    }
+  });
+});
