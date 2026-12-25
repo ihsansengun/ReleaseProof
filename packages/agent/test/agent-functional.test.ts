@@ -22,7 +22,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { addressesIn, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, WRITE_LIMITS, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -203,6 +203,13 @@ test("an account is counted by a user name as by an address, each once, and none
     await other.close();
     await club.close();
   }
+});
+
+test("a user name is read beside a password alone, and not beside passengers, a passport or a pass for the bus", () => {
+  const read = (body: string, entered: string[] = []) => userNameIn(new URL("http://x/"), body, (value) => entered.includes(value));
+  for (const body of ["user=sam&password=x", "username=sam&pwd=x", "login=sam&passwd=x", "name=sam&pass=x", JSON.stringify({ user: { name: "sam", newPassword: "x" } }), "name=sam&passphrase=x", "name=sam&password_confirmation=x", "log=sam&user_passcode=x"]) assert.equal(read(body), "sam", body);
+  assert.equal(read("name=sam&secret=x", ["x"]), "sam", "what the run entered as a password is one, whatever the field is called");
+  for (const body of ["name=Sam&passengers=2", "name=Sam&passport=AB123", "name=Sam&pass_type=month", "name=Sam&bypass=1", "name=Sam&passed=1", "name=Sam&compass=north", "name=Sam&password="]) assert.equal(read(body), undefined, body);
 });
 
 test("two made-up accounts in one sending are two", async () => {

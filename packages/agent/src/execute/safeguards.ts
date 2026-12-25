@@ -1467,9 +1467,14 @@ export function asksToDelete(url: URL, body: string): boolean {
 
 /** A field for the name somebody signs in by. One called "name" alone is taken for it where there is none of these. */
 const USER_NAME_FIELD = /^(user([-_ ]?(name|login))?|login([-_ ]?name)?|log|uname|nick([-_ ]?name)?|handle|screen[-_ ]?name|account([-_ ]?name)?|member([-_ ]?name)?|pseudo(nym)?|identifier)$/i;
-const PASSWORD_FIELD = /pass(word|wd|phrase|code)?$|^pass|pwd/i;
+const PASSWORD_WORDS: ReadonlySet<string> = new Set(["password", "passwd", "passphrase", "passcode", "pwd"]);
+/** Whether a field is one for a password by its name: "new_password", "userPwd", or "pass" and nothing more. Passengers, a passport and a pass for the bus are none. */
+const isPasswordField = (name: string): boolean => {
+  const named = wordsIn(name);
+  return named.some((word) => PASSWORD_WORDS.has(word)) || (named.length === 1 && named[0] === "pass");
+};
 /** Whether a write holds a password: by the name of a field, or by a value the run entered as one (`isPassword`). */
-const holdsPassword = (url: URL, body: string, isPassword: (value: string) => boolean): boolean => [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => typeof value === "string" && value.trim() !== "" && (isPassword(value) || PASSWORD_FIELD.test(innermost(key))));
+const holdsPassword = (url: URL, body: string, isPassword: (value: string) => boolean): boolean => [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => typeof value === "string" && value.trim() !== "" && (isPassword(value) || isPasswordField(innermost(key))));
 /** The user name that is sent together with a password: what a website that asks for no e-mail address knows an account by. `isPassword`: whether a value is one the run entered as a password. */
 export function userNameIn(url: URL, body: string, isPassword: (value: string) => boolean): string | undefined {
   const fields = [...url.searchParams, ...fieldsIn(body)].flatMap(([key, value]): [string, string][] => (typeof value === "string" && value.trim() !== "" ? [[innermost(key), value]] : []));
