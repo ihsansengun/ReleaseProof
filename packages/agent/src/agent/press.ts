@@ -30,7 +30,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const read = (el, pressed) => {
     const ownWords = true;
     ${READ_CONTROL}
-    return { facts, within, part: pressable || el, holds };
+    return { facts, within, thing: within || pressable, part: pressable || el, holds, seenOn, piece };
   };
   const alarms = ${ALARMS};
   const among = (some, all) => some.every((one) => all.includes(one));
@@ -52,7 +52,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     return one.origin === other.origin && one.pathname === other.pathname && one.hash === other.hash && among(asked[1], asked[0]) && !${ACTS}.test(asked[0].filter((part) => !asked[1].includes(part)).join("&"));
   };
   const alike = (now, was) => now.submits === was.submits && now.method === was.method && (now.to === was.to || (now.here !== null && now.here === was.here) || (!now.submits && now.to !== null && was.to !== null && noted(now.to, was.to)));
-  const summed = (facts) => ({ leads: leadsOf(facts), name: facts.name, alarms: alarms(facts) });
+  const summed = (facts) => ({ leads: leadsOf(facts), name: facts.name, said: facts.said, alarms: alarms(facts) });
   const look = (el, pressed) => { const { facts, ...where } = read(el, pressed); return { el, ...where, ...summed(facts) }; };
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
@@ -63,9 +63,29 @@ const gate = (channel: string, bell: string): string => `(() => {
   const held = new Set();
   const comesUp = { pointerup: "pointerdown", mouseup: "mousedown", keyup: "keydown" };
 
-  /** Which of the things the step was let through on something still reads as, if any. */
-  const fits = (now) => step === null ? undefined : step.allowed.find((was) => {
-    if (!among(now.alarms.own, was.alarms.own) || !among(now.alarms.around, [...was.alarms.around, ...was.alarms.own]) || !among(now.alarms.form, was.alarms.form)) return false;
+  /**
+   * Whether all that is new about a control is what it shows while the pointer is on it: a hint, the tools of a row, the
+   * button of a card. So it is the very same control; everything it said before is still there, word for word; what has
+   * come says by itself what a rule speaks of, and not only together with that; and the pointer is not on it.
+   */
+  const showsMore = (now, was) => {
+    if (!now.thing || now.within !== was.within || now.part !== was.part || now.said.given.join("|") !== was.said.given.join("|")) return false;
+    const had = was.said.own.flat(), left = [...had];
+    if (!had.length && !was.said.given.join("")) return false;
+    const acting = (parts) => alarms({ said: { given: [], own: [parts], around: [] } }).own;
+    const come = (parts) => parts.filter((one) => { const at = left.indexOf(one); if (at >= 0) left.splice(at, 1); return at < 0; });
+    const more = now.said.own.map((parts) => ({ parts, fresh: come(parts) }));
+    if (left.length || more.some(({ parts, fresh }) => !among(acting(parts), was.alarms.own) && !acting(fresh).length)) return false;
+    // The pointer is on the words of the nearest part around it that says any.
+    const says = (node) => [...(node.getAttribute("alt") ? [now.piece(" " + node.getAttribute("alt") + " ")] : []), ...now.seenOn(node).flat()];
+    let at = now.el;
+    while (at && at !== now.thing && !says(at).length) at = at.parentElement;
+    if (!at || (at !== now.thing && !says(at).some((one) => had.includes(one)))) return false;
+    return !acting(Array.from(at.childNodes).filter((node) => node.nodeType === 3).map((node) => now.piece(node.nodeValue)).filter((one) => !had.includes(one))).length;
+  };
+  /** Which of the things the step was let through on something still reads as, if any. \`arriving\`: the pointer has only just come to it. */
+  const fits = (now, arriving = false) => step === null ? undefined : step.allowed.find((was) => {
+    if (!(among(now.alarms.own, was.alarms.own) || (arriving && showsMore(now, was))) || !among(now.alarms.around, [...was.alarms.around, ...was.alarms.own]) || !among(now.alarms.form, was.alarms.form)) return false;
     // What holds the control hears a press of it as well: where the page keeps the rest of the press for that part, it is no more.
     if (was.within && !now.within && now.holds(now.el, was.within)) return now.leads.to === null;
     if (!alike(now.leads, was.leads)) return false;
@@ -137,12 +157,14 @@ const gate = (channel: string, bell: string): string => `(() => {
       // Held to the rules alone: what a button or a key comes up on, where the page heard it go down, for a click is still judged;
       // where a drag ends, which is no press; and what an arrow key chooses among several.
       const ruled = up || (step !== null && (step.keys ? !key : step.drawn && event.type === "drop"));
-      const was = fits(now);
+      const was = fits(now, event.type === "pointerdown" && clicks === 0);
       if (!was && !(ruled && quiet(now))) {
         // These come after the press was made, on whatever is there by then: the page is not told, and there is nothing to say of it.
         const after = event.type === "dblclick" || (event.type === "keyup" && (event.key === "Enter" || step === null || !step.allowed.some((was) => was.el === on)));
         return after ? halt(event) : stop(event, on);
       }
+      // What it shows while the pointer is on it, it may go on showing. Anything more is new again.
+      if (was && event.type === "pointerdown") was.alarms.own = [...was.alarms.own, ...now.alarms.own];
       if (up) held.delete(comesUp[event.type]);
       else if (event.type.endsWith("down")) held.add(event.type);
       if (event.type === "click") clicks += 1;

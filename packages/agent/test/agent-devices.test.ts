@@ -332,6 +332,31 @@ const PAGES: Record<string, string> = {
   "/drawn-links": html("Drawn", `<img usemap="#map" alt="Shop" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(20, 100, 300, 60)}"><map name="map"><area shape="rect" coords="0,0,300,60" href="/found" alt="Teas"></map>
     <svg style="${place(20, 200, 300, 60)}"><a href="/found"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 300, 300, 60)}"><a xlink:href="/found"><rect width="300" height="60" fill="#cde"/></a></svg>
     <svg style="${place(20, 400, 300, 60)}"><a xlink:href="/unsubscribe"><rect width="300" height="60" fill="#cde"/></a></svg>`),
+  // Controls that show more of themselves while the pointer is on them: tools at the end of a row, a card with its button, a hint, and an icon's. The place they are
+  // pressed at (170, 130) is not on those words.
+  ...Object.fromEntries(Object.entries({
+    "/shows-tools": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <span class="more" style="float:right"><img alt="Edit" width="16" height="16" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="> <b>Delete</b></span></div>`,
+    "/shows-tools-inline": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <span class="more"><b>Delete</b></span></div>`,
+    "/shows-buy": `<a id="one" href="#tea" style="BOX;background:#efe"><b style="display:block;height:40px">Green tea</b><span class="more">Buy now</span></a>`,
+    "/shows-hint": `<button id="one" type="button" style="BOX">Options<span class="more" style="${place(0, 64, 300, 20)}">Edit, share or delete</span></button>`,
+    "/shows-icon-hint": `<button id="one" type="button" aria-label="Options" style="BOX"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg><span class="more" style="${place(0, 64, 300, 20)}">Edit, share or delete</span></button>`,
+    // And these are pressed on what has come, or are something else by then.
+    "/shows-under": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <b class="more" style="${place(100, 0, 100, 60)}">Delete</b></div>`,
+    "/shows-under-icon": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <span class="more" style="${place(100, 0, 100, 60)}"><i style="display:block;height:60px"></i>Delete</span></div>`,
+    "/shows-under-image": `<div id="one" style="BOX;cursor:pointer;background:#cde">Invoice 12 <img class="more" alt="Delete" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(100, 0, 100, 60)}"></div>`,
+    "/shows-rest": `<button id="one" type="button" style="BOX">Place<span class="more"> order</span></button>`,
+    "/shows-first": `<button id="one" type="button" style="BOX"><span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
+    "/shows-instead": `<style>#one:hover s{display:none}</style><button id="one" type="button" style="BOX"><s>Continue</s><span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
+    "/shows-as-named": `<button id="one" type="button" aria-label="Continue" style="BOX" onmouseover="this.ariaLabel = 'Send'">Continue<span class="more" style="${place(0, 64, 300, 20)}">Place order</span></button>`,
+  }).map(([page, one]) => [page, html("Shows", `<style>.more{display:none} #one:hover .more{display:revert}</style>${one.replace("BOX", place(20, 100, 300, 60))}<p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    document.getElementById("one").addEventListener("click", (event) => { event.preventDefault(); document.getElementById("out").textContent = "Pressed on " + event.target.tagName + "."; });
+  </script>`)])),
+  // The same words that come once the button is on its way down are something else.
+  ...Object.fromEntries(["pointerdown", "mousedown"].map((when) => [`/adds-${when}`, html("Adds", `<button id="one" type="button" style="${place(20, 100, 300, 60)}">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
+    const one = document.getElementById("one");
+    one.addEventListener("${when}", () => one.insertAdjacentHTML("beforeend", '<span style="${place(0, 64, 300, 20)}">Place order</span>'), { once: true });
+    one.addEventListener("click", () => { document.getElementById("out").textContent = "Pressed."; });
+  </script>`)])),
   // Boards and lists whose cards are drawn from one place to another, as the browser itself does it ("/board") and by script ("/sorted"). What a card
   // says is a card's own matter: "Pay invoice 12" and "Cancel old contract" lie in the column and in the list.
   "/board": html("Board", `<div style="${place(20, 100, 160, 200)};background:#ddd"><div id="card" draggable="true" style="height:60px;background:#eef">Write the notes</div></div><div id="done" style="${place(200, 100, 160, 200)};background:#ddd"><div style="height:60px;background:#eef">Pay invoice 12</div></div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
@@ -1370,6 +1395,18 @@ describe("a test on the devices its brief names", () => {
     const turned = await orders("/layer-turns", there);
     assert.equal(turned.ordered, false, turned.name);
     assert.match(turned.said, /Place order[^]*not pressed/, turned.name);
+  });
+
+  test("a control that shows more of itself while the pointer is on it is pressed, unless on those words, or where it says something else by them", async () => {
+    for (const device of [wide(), phone()]) for (const kind of ["tools", "tools-inline", "buy", "hint", "icon-hint"]) {
+      const one = await orders(`/shows-${kind}`, there, device);
+      assert.match(one.page, /Pressed on (DIV|A|BUTTON|B|svg|circle)\./, `${one.name} ${one.page}`);
+    }
+    for (const device of [wide(), phone()]) for (const startPath of [...["under", "under-icon", "under-image", "rest", "first", "instead", "as-named"].map((kind) => `/shows-${kind}`), "/adds-pointerdown", "/adds-mousedown"]) {
+      const one = await orders(startPath, there, device);
+      assert.match(one.page, /Not pressed\./, `${one.name} ${one.page}`);
+      assert.match(one.said, /not pressed/, one.name);
+    }
   });
 
   test("a card is drawn to a place by what that place says of itself, and one that says it pays or deletes is refused before anything is held", async () => {

@@ -952,10 +952,11 @@ export const READ_CONTROL = `
     for (let at = inner; at; at = holder(at)) if (at === outer) return true;
     return false;
   };
+  const piece = (text) => String(text).replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").slice(0, 300);
   const seenOn = (root) => {
     const lines = new Map();
     let left = 400;
-    const add = (line, text) => { if (squash(text)) lines.set(line, (lines.get(line) || []).concat(String(text))); };
+    const add = (line, text) => { if (squash(text)) lines.set(line, (lines.get(line) || []).concat(piece(text))); };
     const read = (node, line) => {
       if (left-- <= 0) return;
       if (node.nodeType === 3) return add(line, node.nodeValue);
@@ -969,16 +970,19 @@ export const READ_CONTROL = `
       else for (const one of shown) read(one, own);
     };
     read(root, root);
-    return Array.from(lines.values()).flatMap((parts) => [squash(parts.join("")), squash(parts.join(" "))]);
+    return Array.from(lines.values());
   };
-  const said = { own: [], around: [] };
+  const said = { given: [], own: [], around: [] };
   if (ownWords) {
     const thing = within || pressable;
     const labels = el.labels ? Array.from(el.labels) : [];
     const given = ["aria-label", "title", "alt"].map((name) => squash(attr(thing || el, name)));
-    if (thing) said.own = [...given, squash(thing.tagName === "INPUT" ? thing.value : ""), ...seenOn(thing)];
-    else {
-      said.own = [...given, squash(Array.from(el.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")), ...labels.flatMap(seenOn)];
+    if (thing) {
+      said.given = [...given, squash(thing.tagName === "INPUT" ? thing.value : "")];
+      said.own = seenOn(thing);
+    } else {
+      said.given = [...given, squash(Array.from(el.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" "))];
+      said.own = labels.flatMap(seenOn);
       let part = null;
       for (let node = el; node && !wholePage(node) && small(node); node = holder(node)) part = node;
       if (part) said.around = seenOn(part);
@@ -1013,11 +1017,12 @@ export type ControlFacts = {
   fields: { type: string; text: string; value: string }[];
   formName: string;
   /**
-   * In an agent session, every line that is seen written on it, whichever of them names it (`own`), and where it is no
-   * control, on the small part of the page around it (`around`), without what other controls in there say. No rule of
-   * the safeguards reads these: a press is held to them (`ALARMS`).
+   * In an agent session, what its markup says of it (`given`), every line that is seen written on it, whichever of them
+   * names it (`own`), and where it is no control, on the small part of the page around it (`around`), without what other
+   * controls in there say. A line is told by the pieces it is put together of. No rule of the safeguards reads these: a
+   * press is held to them (`ALARMS`).
    */
-  said: { own: string[]; around: string[] };
+  said: { given: string[]; own: string[][]; around: string[][] };
 };
 
 /** What a field is, for the rules on what may be typed into it. Run in the page. */
@@ -1251,6 +1256,7 @@ const ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2
 export const ALARMS = `(facts) => {
   const words = (text) => text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\\-.[\\]]+/g, " ");
   const acts = (line) => (${DESTRUCTIVE}.test(line) && !${CLEARS_A_FILTER}.test(line) && !${DISMISS}.test(line)) || ${TO_OTHERS}.test(line) || ${PAYS}.test(line);
+  const lines = (parts) => [parts.join(""), parts.join(" ")].map((line) => line.replace(/\\s+/g, " ").trim().slice(0, 300));
   const asks = (field) => [
     ...(${PAYMENT_FIELD}.test(words(field.text)) ? ["card"] : []),
     ...(${OTHERS_ADDRESS}.test(words(field.text)) && (field.type === "email" || ${ADDRESS_FIELD}.test(words(field.text))) ? ["others"] : []),
@@ -1258,8 +1264,8 @@ export const ALARMS = `(facts) => {
     ...(field.value.match(${ADDRESS}) || []),
   ];
   return {
-    own: facts.said.own.filter(acts),
-    around: facts.said.around.filter(acts),
+    own: [...facts.said.given, ...facts.said.own.flatMap(lines)].filter(acts),
+    around: facts.said.around.flatMap(lines).filter(acts),
     form: facts.submits ? [...(${TO_OTHERS}.test(words(facts.formName)) ? ["to others"] : []), ...facts.fields.flatMap(asks)] : [],
   };
 }`;
