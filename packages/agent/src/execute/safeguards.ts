@@ -1628,8 +1628,11 @@ const MESSAGE_FIELD = /\b(message|text|body|comment|note)\b/i;
 const NUMBER_FIELD = /\b(phone|mobile|cell|telephone)\b/i;
 /** A field for a place that something is brought to: with one, a form is a delivery. */
 const PLACE_FIELD = /\b(street|post\s?code|postal\s?code|zip(\s?code)?|town|city|address\s?line|house\s?(number|no))\b/i;
-/** A field that a journey, a period, a range or a request to be called back has, and a message to somebody has not. */
+/** A field that a journey, a period, a range or a request to be called back has, and a message to somebody has not. One with a password signs in or up. */
 const NO_MESSAGE_FIELD = /\b(from|date|day|time|price|budget|amount)\b/i;
+
+/** A field for what somebody says of themselves, for others to read on their page. */
+const OF_ONESELF = /\b(bio|biography|about|signature|profile|interests)\b/i;
 
 /** Whether the fields of a form that is sent say that it goes to somebody else. `ours`: whether a value is the test's own, or names no person. */
 function goesToSomebody(fields: ControlFacts["fields"], ours: (value: string) => boolean): boolean {
@@ -1643,8 +1646,8 @@ function goesToSomebody(fields: ControlFacts["fields"], ours: (value: string) =>
   const isNumber = ({ type, text }: { type: string; text: string }): boolean => type === "tel" || NUMBER_FIELD.test(text);
   if (seen.some((field) => isNumber(field) && namesOthers(field.text) && field.value.trim() !== "")) return true;
   // By a name alone, only where the form is a message and nothing else.
-  if (seen.some((field) => NO_MESSAGE_FIELD.test(field.text) || /^(date|time|datetime-local|month|week)$/.test(field.type) || (isNumber(field) && !namesOthers(field.text)))) return false;
-  const writes = seen.some(({ type, text }) => type === "textarea" || MESSAGE_FIELD.test(text));
+  if (seen.some((field) => field.type === "password" || NO_MESSAGE_FIELD.test(field.text) || /^(date|time|datetime-local|month|week)$/.test(field.type) || (isNumber(field) && !namesOthers(field.text)))) return false;
+  const writes = seen.some(({ type, text }) => MESSAGE_FIELD.test(text) || (type === "textarea" && !OF_ONESELF.test(text)));
   return writes && seen.some(({ type, text, value }) => type !== "select" && type !== "textarea" && TO_WHOM.test(text) && value.trim() !== "" && !ours(value));
 }
 /** A control that pays. */

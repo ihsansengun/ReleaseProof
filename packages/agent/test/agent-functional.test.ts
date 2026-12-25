@@ -669,7 +669,7 @@ test("a guest's own form is used; a control that names somebody to write to and 
   }
 });
 
-test("a delivery, a journey, a leave request, a search and a quote are sent, though they say to whom or to where", async () => {
+test("a delivery, a journey, a leave request, a search, a quote and a profile are sent, though they say to whom or to where", async () => {
   const field = (label: string, name: string, more = "") => `<label>${label} <input name="${name}" ${more}></label>`;
   const form = (action: string, fields: string, button: string) => `<form method="post" action="${action}">${fields}<button>${button}</button></form>`;
   const forms: readonly (readonly [string, string])[] = [
@@ -679,6 +679,8 @@ test("a delivery, a journey, a leave request, a search and a quote are sent, tho
     ["/leave", `${field("From", "start", 'type="date" value="2027-01-04"')}${field("To", "to", 'type="date" value="2027-01-08"')}<label>Comment <textarea name="comment">Holiday</textarea></label>`],
     ["/homes", `${field("Price from", "min", 'value="100"')}${field("To", "to", 'value="200"')}${field("Words in the text", "text", 'value="garden"')}`],
     ["/quote", `${field("Your name", "name", 'value="Test"')}${field("Colleague we may call (phone)", "colleague_phone", 'type="tel"')}<label>Message <textarea name="message">How much is it?</textarea></label>`],
+    ["/member", `${field("User name", "username", 'value="tester7"')}${field("Password", "password", 'type="password" value="made-up-1"')}<label>Leave a note for us <textarea name="note">Hello</textarea></label>`],
+    ["/profile", `${field("User name", "username", 'value="tester7"')}<label>About me <textarea name="bio">I like mugs</textarea></label>`],
     ["/callback", `${field("Recipient of the offer", "recipient", 'value="Test"')}${field("Your phone", "phone", 'type="tel" value="0123 456789"')}<label>Message <textarea name="message">Please call</textarea></label>`],
   ];
   const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Forms</h1>${forms.map(([action, fields]) => form(action, fields, `Send ${action.slice(1)}`)).join("")}`));
