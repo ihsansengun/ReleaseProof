@@ -1728,6 +1728,14 @@ describe("a test in several browsers at the same time", () => {
     assert.match(unnamed.told[2]!, /c1 is asked for on d1 \(desktop, 1280×800\) and d2 \(phone, 412×839\), and your answer that it holds names nothing you saw there\./);
     assert.doesNotMatch(unnamed.told[2]!, /no view was named/);
 
+    // Asked for on two of three devices, both of them one part's: it is that part's alone, and the sentence stands as the part left it.
+    const pair = await ran(
+      { devices: [wide, phone, tablet], checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The menu opens.", kind: "verify", devices: [1, 2] }] },
+      { [DESKTOP_AND_PHONE]: [(turn) => [answered("c1", "holds", { views: [viewIn(turn)] }), answered("c2", "holds", { views: [viewIn(turn)] })], () => [finish()], () => [finish()]], "on desktop, 800×1000": [() => [answered("c1"), finish()]] },
+      { browsers: 2, live: false },
+    );
+    assert.deepEqual([pair.outcome.checks[1]!.status, pair.outcome.checks[1]!.devices, pair.outcome.checks[1]!.note], ["could not tell", ["d1"], `Words on c2. ${own}`]);
+
     // A problem on one device is a problem, and an agent that could not tell is not corrected.
     const shut = await withPhone([() => [freshOn("d2")], (turn) => [answered("c1", "does_not_hold", { views: [viewIn(turn)] }), answered("c2", "could_not_tell", { views: [1] })], () => [finish()], () => [finish()]]);
     assert.deepEqual([shut.logo.status, shut.logo.devices, shut.menu.note], ["does not hold", ["d2"], "Words on c2."]);
@@ -1795,8 +1803,8 @@ describe("a test in several browsers at the same time", () => {
     assert.match(logo.logo.note, /^On phone, 412×839: does not hold\. Not said to be seen on desktop, 1280×800\. Words on c1\./);
     assert.doesNotMatch(logo.told[3]!, /no view was named/);
 
-    // Recorded after the answer, and tied to it, it counts as well.
-    const after = await withPhone([(turn) => [answered("c1", "does_not_hold", { views: [viewIn(turn)] }), freshOn("d2")], problem("c1"), seenNow("c2"), () => [finish()], () => [finish()]]);
+    // Recorded after every answer, and tied to one, it counts for that one as well.
+    const after = await withPhone([(turn) => [answered("c1", "does_not_hold", { views: [viewIn(turn)] }), freshOn("d2")], seenNow("c2"), problem("c1"), () => [finish()], () => [finish()]]);
     assert.deepEqual([after.logo.status, after.logo.devices], ["does not hold", ["d1", "d2"]]);
 
     // No finding shows that an item holds: one that this run caused itself, on the phone, does not stand in for a look at it there.
