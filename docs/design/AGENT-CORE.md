@@ -295,17 +295,21 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    A drag is judged where it begins as a press is. Where it ends it is held to the words there: those on the place, and
    those on the small part of the page around it, whichever card or part they stand on. Where any of them deletes, pays
    or the like, the page does not hear that it was let go. Nor does it where a drag ends in the page of another frame. A
-   place that says so of itself is refused before anything is held. Nothing is taken back to where it began: that would
-   press what lies there.
+   finger on a phone is held to the same, also where the page takes it for itself. The browser tells of its end what it
+   was put on, wherever it lifts, so the place itself is judged: what lay there as the finger was put down, and what has
+   come to lie over it since. A place that says so of itself is refused before anything is held, and before the page is
+   told of a finger. Nothing is taken back to where it began: that would press what lies there.
 
    This costs most on boards and in lists that are put in order by hand. Where the cards speak of none of that, they are
    dragged as usual. Where one card of a short column says "Pay invoice 12", "Invite Anna to the demo" or "Remove the
    old banner", no card is let go of anywhere in that column, and one line that says "Cancel the gym" does the same to a
    short list. That can be common on a real board, and an ordinary drag is then not made. Nothing is dragged into a
-   frame. A page that draws by a script of its own may be left holding the card, until it is loaded again. The agent is
-   told each time that the drag was not done, or that the page heard only a part of it, not to repeat it, and to report
-   what depends on it as something that could not be checked. The report lists it among the actions that were declined,
-   so that nobody reads it as a fault of the site.
+   frame. On a phone the same holds of a finger that only moves the page: one that ends on a button that says "Place
+   order", or on a frame, is not made, and the agent can scroll instead. A page that draws by a script of its own may be
+   left holding the card, until it is loaded again: it is not told of a touch that was broken off either, for many a
+   page does then what it does at the end of one. The agent is told each time that the drag was not done, or that the
+   page heard only a part of it, not to repeat it, and to report what depends on it as something that could not be
+   checked. The report lists it among the actions that were declined, so that nobody reads it as a fault of the site.
 
    The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
    frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. The run speaks to the gate from
@@ -314,19 +318,20 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    itself is no press of the run: it is held by the request rules, as all a page sends is.
 
    A phone is the same browser in a window of a phone's size, which tells the website it has a touch screen and nothing
-   hovers. It is pressed and scrolled as with a mouse. A finger's own press is not used: the browser moves it to what can
-   be pressed close by, and looks for what to press only once the finger has lifted, which may be something nobody looked
-   at. What a page listens to a finger for is told to it all the same: the element that was checked, and no other, is sent
-   the events of a touch before it is pressed, and of a finger drawn over it for a drag, for as long as it still reads as
-   what was checked; if it comes to be something else, it is told that the touch was broken off. Where the page takes those for
-   itself, no press or scroll follows, as on a phone. A drag it leaves alone scrolls what a finger there would scroll. A
-   scroll tells of no finger, for what a touch there would set off was not checked. What this does not show: a page that
-   asks whether an event is the browser's own, and one that throws away what is pressed the moment the pointer goes down,
-   which a finger can press and a mouse cannot. The browser names a phone to the website, with its own name, version and the run's suffix as
-   ever. It is not a real phone and not another browser, and the report says so. Two things of a phone are left out,
-   so that a place in a picture is that place in the page, for a click, for the frame around a finding, and for the
-   cover over a field that holds a secret: its two or three picture dots to a pixel, and its way of drawing a page
-   small when the page does not say how wide a phone should draw it. `inspect` says so of such a page.
+   hovers. It is pressed and scrolled as with a mouse. A finger's own press is not used: the browser moves it to what
+   can be pressed close by, and looks for what to press only once the finger has lifted, which may be something nobody
+   looked at. What a page listens to a finger for is told to it all the same: the element that was checked, and no
+   other, is sent the events of a touch before it is pressed, and of a finger drawn over it for a drag, for as long as
+   it still reads as what was checked; if it comes to be something else, it is told that the touch was broken off, or,
+   in a drag, nothing more. Where the page takes those for itself, no press or scroll follows, as on a phone. A drag it
+   leaves alone scrolls what a finger there would scroll. A scroll tells of no finger, for what a touch there would set
+   off was not checked. What this does not show: a page that asks whether an event is the browser's own, and one that
+   throws away what is pressed the moment the pointer goes down, which a finger can press and a mouse cannot. The
+   browser names a phone to the website, with its own name, version and the run's suffix as ever. It is not a real phone
+   and not another browser, and the report says so. Two things of a phone are left out, so that a place in a picture is
+   that place in the page, for a click, for the frame around a finding, and for the cover over a field that holds a
+   secret: its two or three picture dots to a pixel, and its way of drawing a page small when the page does not say how
+   wide a phone should draw it. `inspect` says so of such a page.
 
    *How a cookie notice is answered.* With nothing said, the agent answers with what shares least. Where the
    instructions name an answer (accept, refuse, or choose in the settings), theirs comes first, in the cases they
