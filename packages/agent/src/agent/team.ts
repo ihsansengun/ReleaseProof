@@ -13,7 +13,7 @@ import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
-import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, RUNS_OWN, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
+import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { deviceWords, type Device } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
 
@@ -264,17 +264,21 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   /** Where a part looked: on what, and after which answer to a cookie notice. */
   const placeOf = (lane: Lane, part: number): string => [brief.devices.length > 1 ? devicesInWords(lane) : "", cookiesInWords(lane)].filter(Boolean).join(", ") || names[part]!;
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
-  const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)");
+  const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)").replace(NOT_SEEN, "(Its answer that it holds named nothing seen on $1.)");
   /** A part's note in two: its agent's words, and the sentence of the run's own that code put after them, "" where there is none. What has to be cut is cut from the first alone. */
   const inTwo = (part: number, note: string): { words: string; own: string } => {
-    const own = RUNS_OWN.find((words) => note.endsWith(words)) ?? "";
+    const own = runsOwnIn(note);
     return { words: retold(part, note.slice(0, note.length - own.length).trimEnd()), own };
   };
   const mergedCheck = (check: Brief["checks"][number]): Check => {
     const having = parts.flatMap(({ lane, outcome }, part) => {
       const answer = outcome.checks.find((one) => one.id === check.id);
       if (!answer) return [];
-      return [{ part, lane: forCheck(check, lane), answer, stopped: outcome.stopped }];
+      const asked = forCheck(check, lane);
+      const [seen, unseen] = [true, false].map((named) => asked.brief.devices.filter(({ id }) => (answer.devices?.includes(id) ?? false) === named)) as [Device[], Device[]];
+      // It is said of what was looked at. Where nothing seen is named, of all that the part had for it: that says no more than it could.
+      const some = answer.status !== "not checked" && seen.length > 0 && unseen.length > 0;
+      return [{ part, lane: asked, on: some ? forCheck(check, { brief: { ...lane.brief, devices: seen } }) : asked, unseen, some, half: NOT_SEEN.test(answer.note), answer, stopped: outcome.stopped }];
     });
     // A problem with it that a part recorded which was not given the item counts against it as one of its own parts' does.
     const fromOthers = [...new Set(outcomes.flatMap((outcome, part) => (having.some((one) => one.part === part) ? [] : outcome.findings.flatMap((finding) => (finding.checkId === check.id && !finding.ownRefusal ? renumbered[part]!.get(finding.id)! : [])))))].sort((one, other) => one - other);
@@ -305,19 +309,21 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     const otherwiseOn = devicesOf(answered).filter((id) => !devices.includes(id));
 
     const several = brief.devices.length > 1;
-    const labels = someLeft ? having.map(({ lane, part }) => placeOf(lane, part)) : partsInWords(having.map(({ lane }) => lane));
+    const labels = someLeft ? having.map(({ on, part }) => placeOf(on, part)) : partsInWords(having.map(({ on }) => on));
     const pieces = having
-      .map(({ part, answer, stopped }, index) => {
-        const how = answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
-        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}`, ...inTwo(part, answer.note) };
+      .map(({ part, answer, stopped, unseen, some, half }, index) => {
+        // An answer that it holds, of some of its devices alone, is one all the same on those it was seen on.
+        const how = some && half ? "holds" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
+        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}${some ? ` Not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
       })
       .sort((one, other) => Number(other.first) - Number(one.first));
     const room = fairly(pieces.map(({ words }) => words.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
-    const note = ownWordsOnly(pieces.map(({ head, words, own }, index) => [head, words === "" ? "" : sentence(closed(clip(words, room[index]!))), plainly(own)].filter(Boolean).join(" ")).join(" "));
+    const note = ownWordsOnly(pieces.map(({ head, words, own, stated }, index) => [head, words === "" ? "" : sentence(closed(clip(words, room[index]!))), stated ? "" : plainly(own)].filter(Boolean).join(" ")).join(" "));
     // The run's own sentence stands of the whole where it is all that keeps the whole from an answer.
     const untold = said("could not tell");
-    const own = status === "could not tell" && untold.length > 0 && said("not checked").length === 0 ? RUNS_OWN.find((words) => untold.every(({ answer }) => answer.note.endsWith(words))) : undefined;
-    return told({ ...check, status, note: own === undefined ? note : `${note} ${own}`, findings: linked, ...(devices.length > 0 ? { devices } : {}), ...(otherwiseOn.length > 0 ? { otherwiseOn } : {}) });
+    const kept = status === "could not tell" && said("not checked").length === 0 ? [...new Set(untold.map(({ answer, half }) => (half ? notSeenOn(brief.devices.filter(({ id }) => untold.some(({ unseen }) => unseen.some((one) => one.id === id)))) : runsOwnIn(answer.note))))] : [];
+    const own = kept.length === 1 ? kept[0]! : "";
+    return told({ ...check, status, note: [note, own].filter(Boolean).join(" "), findings: linked, ...(devices.length > 0 ? { devices } : {}), ...(otherwiseOn.length > 0 ? { otherwiseOn } : {}) });
   };
 
   const devices = brief.devices.map((device) => ({ ...device, sessions: outcomes.flatMap((outcome, part) => (outcome.devices.find((one) => one.id === device.id)?.sessions ?? []).map((session) => sessionIn(part, session))) }));

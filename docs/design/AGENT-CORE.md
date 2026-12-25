@@ -873,6 +873,12 @@ An answer to such a check has to rest on something seen where the check is asked
 left as "could not tell" by code, whether it was that the check holds or that it does not, and the agent is told at once
 where to look. A problem it recorded on another device stays recorded.
 
+An answer that a check holds goes further. In a test that several browsers share, what an agent answers is said of every
+device its part has for the check. So the answer has to name something seen on each of them: with one missing the whole is
+left as "could not tell" by code, in a sentence that names the device, and the agent is told at once. What it did see is
+said of the devices it saw it on alone. One device is enough for a problem. With one browser nothing of this applies: the
+answer stands, and the report says of which checks it is that they are not said to have been looked at on every device.
+
 *How a test is shared out.* What needs a browser of its own anyway comes first: each device, and on each device each
 answer to a cookie notice, wherever anything is asked for there. A browser is given a check only for the cases it is asked
 for in, and each case of each check belongs to one browser. Two devices, two answers and six things to check everywhere
