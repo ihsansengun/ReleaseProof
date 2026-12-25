@@ -248,19 +248,48 @@ const ON_A_SITE: Readonly<Record<RuledOut, { control: RegExp; sent: RegExp; word
   newsletter: { control: /\bsubscribe\b|\bnewsletter\b|\bmailing list\b/i, sent: /\b(?:subscri\w+|newsletters?|mailing)\b/i, words: "subscribe to nothing" },
 };
 
-/** Which of what the instructions rule out a control does, by any of the ways it says what it is. */
-export const doneBy = (says: readonly string[], out: readonly RuledOut[]): RuledOut | undefined => out.find((one) => says.some((words) => ON_A_SITE[one].control.test(words)));
+/** Where a request comes from: the page's address, title and heading as words, what was pressed there, and whether a page is opened by it. */
+export type From = { readonly page: string; readonly pressed: readonly string[]; readonly opens: boolean };
+
+/** The words of a page on which something is ordered, and those of the control there that does it, where it says no more than that. */
+const ORDERING = /\b(?:check ?outs?|order|payment|pay|billing|booking|reservation)\b/i;
+const LAST_PRESS = /^\W*(?:order|complete|confirm|finish|pay|buy|book|reserve)\b(?: (?:now|it|all))?[\W\d]*$/i;
+
+/** Which of what the instructions rule out a control does, by any of the ways it says what it is. `page`: the words of the page it is on. */
+export const doneBy = (says: readonly string[], out: readonly RuledOut[], page = ""): RuledOut | undefined =>
+  out.find((one) => says.some((words) => ON_A_SITE[one].control.test(words) || (one === "purchase" && LAST_PRESS.test(words) && ORDERING.test(page))));
 
 /** An address, or the name of an operation, as words: "/addToBasket" as "add To Basket". */
 const spaced = (text: string): string => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-./[\]=?&+:]+/g, " ").trim();
+/** The path of a page's address, as words. */
+export const pathWords = (address: string): string => (URL.canParse(address) ? spaced(new URL(address).pathname) : "");
 /** What an answer to a page's own script is asked for by, beside its address: a named operation, or a field that says what to do. */
 const OPERATION = /(?:"(?:operationName|_?action|intent|op|method)"\s*:\s*"([^"]{1,80})"|\b(?:mutation)\s+([A-Za-z_]\w{0,80})|(?:^|&)(?:_?action|intent|op|do)=([^&]{1,80}))/g;
+
+/** On the way to an order, or about one that was made: a step, what is asked for there, a list to look through. */
+const ON_THE_WAY = /\b(?:address(?:es)?|shipping|delivery|shipment|billing|contact|guest|e ?mail|methods?|options?|intents?|coupons?|vouchers?|discounts?|promo|quotes?|totals?|estimates?|validate|search|lookup|track|status|history)\b/i;
+const FINISHES = /\b(?:place|complete|submit|finish|finali[sz]e|capture|charge|pay|buy|purchase|order|process)\b/i;
+/** What a button says that leads on to the next step, or back. */
+const GOES_ON = /\b(?:continue|next|proceed|go (?:on|to|back)|back|save|apply|update|edit|change|select|choose|check ?out)\b/i;
+
+/**
+ * Whether what is asked for is the order itself, or paying for it, and not a step on the way there. The address of the
+ * checkout itself is both on many a website, so there the page it is sent from and the button pressed decide.
+ */
+function orders(says: string, reads: boolean, from: From | undefined): boolean {
+  const goesOn = from === undefined || from.pressed.length === 0 || from.pressed.some((words) => GOES_ON.test(words));
+  if (!/\bcheck ?outs?\b/i.test(says)) return ON_A_SITE.purchase.sent.test(says) && !ON_THE_WAY.test(says) && !(from !== undefined && goesOn && /\bpayments?$/i.test(says));
+  const beside = says.replace(/\bcheck ?outs?\b/gi, " ");
+  if (ON_THE_WAY.test(beside)) return /\b(?:place|complete|capture|charge)\b/i.test(beside);
+  if (FINISHES.test(beside) || (!reads && /\bconfirm\b/i.test(beside))) return true;
+  return !reads && /\bcheck ?outs?(?: \S*\d\S*)?$/i.test(says) && !goesOn && ORDERING.test(from.page);
+}
 
 /**
  * Which of what the instructions rule out a request does, by where it is sent and what it asks for. A read does one only
  * where its address says that it acts ("/?add-to-basket=12", "/buy-now"): a page that shows a basket is no more than that.
  */
-export function sentFor(method: string, address: string, body: string, out: readonly RuledOut[]): RuledOut | undefined {
+export function sentFor(method: string, address: string, body: string, out: readonly RuledOut[], from?: From): RuledOut | undefined {
   if (out.length === 0) return undefined;
   let where: string[];
   try {
@@ -270,9 +299,11 @@ export function sentFor(method: string, address: string, body: string, out: read
     where = [spaced(address)];
   }
   const reads = ["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
+  // A page of the checkout that is opened: that is going there.
+  if (reads && from?.opens && out.includes("checkout") && ON_A_SITE.checkout.sent.test(where[0]!)) return "checkout";
   if (reads && !/\b(?:add|buy|order now|place|book now|subscribe|submit|confirm|send)\b/i.test(where.join(" "))) return undefined;
   const asked = reads ? [] : [...body.matchAll(OPERATION)].map((found) => spaced(found.slice(1).find((one) => one !== undefined)!));
-  return out.find((one) => [...where, ...asked].some((says) => ON_A_SITE[one].sent.test(says)));
+  return out.find((one) => [...where, ...asked].some((says) => (one === "purchase" ? orders(says, reads, from) : ON_A_SITE[one].sent.test(says))));
 }
 
 /** Whether opening an address does something, by its own words ("/?add-to-basket=12"): what it did is then in no record of what was sent. */

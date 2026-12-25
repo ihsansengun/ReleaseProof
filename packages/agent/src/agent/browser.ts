@@ -14,7 +14,7 @@ import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/
 import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
 import type { NotKnown } from "./changed.ts";
-import { actsAsOpened, doneBy, notDoneFor, sentFor } from "./ruled-out.ts";
+import { actsAsOpened, doneBy, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
@@ -1949,6 +1949,9 @@ export class AgentBrowser {
   /** Where the start address led: the page under test, when the site sends the start address on to another. */
   private landed?: URL;
 
+  /** What the page of the press under way says it is, noted before the press: its address, its title and its headings. Kept only where the instructions rule something out. */
+  private pressedOn?: { passed: unknown; page: string };
+
   /**
    * Whether a request does what the instructions rule out, in a functional test (`ruled-out.ts`), whichever control or
    * script sent it: said and listed as what a limit stopped. In a read-only test the scope refuses every write.
@@ -1956,7 +1959,9 @@ export class AgentBrowser {
   private ruledOut(request: Request): boolean {
     const out = this.limits.functional?.ruledOut ?? [];
     if (out.length === 0 || !this.onSite(request.url()) || !["document", "fetch", "xhr", "ping", "beacon", "other"].includes(request.resourceType())) return false;
-    const what = sentFor(request.method(), request.url(), request.postDataBuffer()?.toString("latin1") ?? "", out);
+    const passed = this.session.guard?.passed ?? [];
+    const from = { page: this.pressedOn?.passed === passed ? this.pressedOn.page : pathWords(this.page.url()), pressed: passed.flatMap(({ facts }) => [facts.name, ...facts.also]).filter((words) => words !== ""), opens: request.resourceType() === "document" };
+    const what = sentFor(request.method(), request.url(), request.postDataBuffer()?.toString("latin1") ?? "", out, from);
     if (what === undefined) return false;
     this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what)}. Nothing was sent. Do not try that again.`, DECLINED.ruledOut);
     return true;
@@ -2825,14 +2830,20 @@ export class AgentBrowser {
    * what was checked, and there is none.
    */
   private async opened(not: string, how: { to?: readonly [number, number] } = {}, found: readonly ElementHandle<Element>[] = []): Promise<void> {
-    for (const { facts } of this.session.guard?.passed ?? []) {
+    const passed = this.session.guard?.passed ?? [];
+    const out = this.limits.functional?.ruledOut ?? [];
+    if (out.length > 0) {
+      const headings = await this.page.evaluate(() => [document.title, ...Array.from(document.querySelectorAll("h1, h2"), (one) => (one as HTMLElement).innerText).slice(0, 3)].join(" ").slice(0, 500)).catch(() => "");
+      this.pressedOn = { passed, page: `${pathWords(this.page.url())} ${headings}` };
+    }
+    for (const { facts } of passed) {
       // A link opens a page, and what its address would do is judged as it is asked for (`ruledOut`): by its words only one
       // is held that says it adds to a basket, which many a website does by opening an address of any name.
       const link = facts.href !== null && !facts.submits && !facts.leadsNowhere;
-      const what = doneBy([facts.name, ...facts.also], (this.limits.functional?.ruledOut ?? []).filter((one) => !link || one === "basket"));
+      const what = doneBy([facts.name, ...facts.also], out.filter((one) => !link || one === "basket"), this.pressedOn?.page);
       if (what !== undefined) throw new Failed(`${not}: ${notDoneFor(what)}. Nothing was pressed.`, "refused", DECLINED.ruledOut);
     }
-    if (await this.gate.open([...(this.session.guard?.passed ?? []), ...found.map((element) => ({ element }))], how)) return;
+    if (await this.gate.open([...passed, ...found.map((element) => ({ element }))], how)) return;
     await this.gate.over();
     throw new Failed(`${not}: what was checked could not be held to until it was pressed (the page may be changing). Look again, then retry.`, "browser");
   }

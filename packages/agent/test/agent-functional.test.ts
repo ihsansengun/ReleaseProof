@@ -16,7 +16,7 @@ import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/bro
 import { changedNothing, changedOf, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { RULED_OUT, ruledOutIn, ruledOutWords, type RuledOut } from "../src/agent/ruled-out.ts";
+import { RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
@@ -717,6 +717,63 @@ test("such a link is held to what the instructions rule out, and under a ban on 
     await at.close();
     await shop.close();
   }
+});
+
+const button = (name: string, where: string, body = "") => `<button onclick="fetch('${where}', { method: 'POST', body: ${body === "" ? "''" : `JSON.stringify(${body})`} })">${name}</button>`;
+
+test("with the order alone ruled out, the way through the checkout is open up to its last step", async () => {
+  const shop = await site((hit, response) => {
+    if (hit.method === "POST" && hit.path === "/checkout") return sendTo(response, "/checkout/address");
+    if (hit.method === "POST" && hit.path === "/checkout/address") return sendTo(response, "/checkout/review");
+    if (hit.path === "/checkout/address") return page(response, `<h1>Where to</h1><form method="post" action="/checkout/address"><button>Continue</button></form>${button("Use this address", "/checkout/shipping-options")}${button("Next", "/checkout")}`);
+    if (hit.path === "/checkout/review") return page(response, `<h1>Look it over</h1>${["Order", "Complete", "Confirm", "Pay", "Pay 12.00", "Place order"].map((name) => button(name, "/done")).join("")}<button onclick="fetch('/checkout', { method: 'POST' })">Submit</button>${button("Go", "/checkout/complete")}${button("Try", "/graphql", "{ operationName: 'checkoutComplete', query: 'mutation checkoutComplete { ok }' }")}`);
+    return page(response, `<h1>Your basket</h1><form method="post" action="/checkout"><button>Proceed to checkout</button></form>${button("Confirm", "/newsletter/off")}`);
+  });
+  const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["purchase"] } } });
+  try {
+    for (const name of ["Confirm", "Proceed to checkout", "Use this address", "Next", "Continue"]) {
+      const pressed = await at.click(name);
+      assert.equal(pressed.error, false, `${name}: ${wordsOf(pressed)}`);
+    }
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/newsletter/off", "/checkout", "/checkout/shipping-options", "/checkout", "/checkout/address"]);
+    // A press that says it pays is refused before that, by the rule on real payments: this page shows no provider's test mode.
+    for (const name of ["Pay", "Pay 12.00", "Place order"]) assert.equal((await at.click(name)).error, true, name);
+    for (const name of ["Order", "Complete", "Confirm"]) assert.match(wordsOf(await at.click(name)), /^Not clicked: the instructions for this test are to order and pay for nothing\. Nothing was pressed\.$/m, name);
+    // By what is sent, where the control does not say it.
+    for (const name of ["Submit", "Go", "Try"]) assert.match(wordsOf(await at.click(name)), /Something was about to be sent that the run stopped: the instructions for this test are to order and pay for nothing\. Nothing was sent\./, name);
+    assert.equal(shop.writes().length, 5);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("with the checkout itself ruled out, it is not opened either", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Your basket</h1><a href="/checkout">Checkout</a> <form method="post" action="/checkout"><button>Proceed to checkout</button></form><a href="/delivery">Delivery</a>`));
+  const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["checkout", "purchase"] } } });
+  try {
+    assert.match(wordsOf(await at.click("Checkout", "link")), /that the run stopped: the instructions for this test are to not go to the checkout\./);
+    assert.match(wordsOf(await at.click("Proceed to checkout")), /^Not clicked: the instructions for this test are to not go to the checkout\. Nothing was pressed\.$/m);
+    assert.equal((await at.click("Delivery", "link")).error, false);
+    assert.equal(shop.hits.some((hit) => hit.path === "/checkout"), false);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("an address says what is done there, and a step on the way or a list of what was ordered is not it", () => {
+  const paying = (address: string, from?: Parameters<typeof sentFor>[4], method = "POST", body = "") => sentFor(method, `http://x${address}`, body, ["purchase"], from) !== undefined;
+  for (const address of ["/orders", "/api/order", "/checkout/complete", "/checkout/place-order", "/checkout/confirm", "/payments", "/payment-information", "/cart/buy", "/bookings", "/reservations/new"]) assert.equal(paying(address), true, address);
+  for (const address of ["/checkout/address", "/checkout/shipping", "/checkout/payment", "/order/delivery", "/payment-intents", "/payment-methods", "/orders/search", "/cart/checkout", "/checkouts", "/checkout/coupon", "/checkout/confirm-address"]) assert.equal(paying(address), false, address);
+  const there = { page: "checkout Checkout", opens: false };
+  assert.equal(paying("/checkout", { ...there, pressed: ["Send"] }), true, "on the page of the checkout, by a button that does not say it goes on");
+  assert.equal(paying("/checkout", { ...there, pressed: ["Save and continue"] }), false);
+  assert.equal(paying("/checkout", { page: "cart Your cart", opens: false, pressed: ["Go"] }), false, "from the page before it");
+  assert.equal(paying("/order/payment", { ...there, pressed: ["Next"] }), false);
+  // Read, an address of it shows a page: the one that asks to confirm among them.
+  assert.equal(paying("/checkout/confirm", { ...there, opens: true, pressed: [] }, "GET"), false);
+  assert.equal(paying("/buy-now?id=12", { ...there, opens: true, pressed: [] }, "GET"), true);
 });
 
 // ---- a whole test, with a scripted model --------------------------------------------------------------------------
