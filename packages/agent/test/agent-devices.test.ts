@@ -332,6 +332,11 @@ const PAGES: Record<string, string> = {
   "/drawn-links": html("Drawn", `<img usemap="#map" alt="Shop" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="${place(20, 100, 300, 60)}"><map name="map"><area shape="rect" coords="0,0,300,60" href="/found" alt="Teas"></map>
     <svg style="${place(20, 200, 300, 60)}"><a href="/found"><rect width="300" height="60" fill="#cde"/></a></svg><svg style="${place(20, 300, 300, 60)}"><a xlink:href="/found"><rect width="300" height="60" fill="#cde"/></a></svg>
     <svg style="${place(20, 400, 300, 60)}"><a xlink:href="/unsubscribe"><rect width="300" height="60" fill="#cde"/></a></svg>`),
+  // A page that takes no plain words for markup, and writes another document with words it has vouched for.
+  "/vouched": html("Vouched", `<button style="${place(20, 100, 300, 60)}" onclick="show()">Print view</button><iframe id="view" style="${place(0, 200, 400, 100)}"></iframe><p id="out" style="${place(20, 320, 300, 40)}">Not written.</p><script>
+    const vouch = trustedTypes.createPolicy("own", { createHTML: (words) => words });
+    const show = () => { const view = document.getElementById("view").contentDocument; view.open(); view.write(vouch.createHTML("<h1>Print</h1>")); view.close(); document.getElementById("out").textContent = "Written: " + view.body.textContent + "."; };
+  </script>`, `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">`),
   // A page that listens in on what is said by events, and looks for names in the text of its own functions; and one that has replaced or broken what events are made with.
   "/listens-in": html("Listens", `<button style="${place(20, 100, 300, 60)}" onclick="document.getElementById('out').textContent += ' Pressed.'">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
     const heard = (what) => { document.getElementById("out").textContent += " " + what; };
@@ -1303,6 +1308,10 @@ describe("a test on the devices its brief names", () => {
     return { ...pressed, name: `${device.kind}, ${startPath}, ${typeof step === "string" ? step : `${step.name} ${JSON.stringify(step.input)}`}: ${pressed.said.slice(0, 400)}` };
   };
   const there = use("left_click", { target: at(170, 130) });
+
+  test("a page that takes no plain words for markup writes its documents as ever", async () => {
+    assert.match((await orders("/vouched", there)).page, /Written: Print\./);
+  });
 
   test("a press is held to what was checked at every moment of it: what comes to mean an order meanwhile is not pressed", async () => {
     for (const device of [wide(), phone()]) for (const kind of Object.keys(TURNED)) for (const when of TURN_AT) {

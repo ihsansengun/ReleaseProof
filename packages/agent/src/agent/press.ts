@@ -224,7 +224,9 @@ const doorbell = (bell: string): string => `(() => {
   const { open, write, writeln } = Document.prototype;
   put(Document.prototype, "open", { open() { const made = apply(open, this, arguments); ring(this, new Plain(writtenAnew)); return made; } }.open);
   // Writing into a document that was closed opens it anew first: nothing is written, then the gate listens again, then what was given is written.
-  const anew = (document) => { apply(write, document, [""]); ring(document, new Plain(writtenAnew)); };
+  // A page may take no plain words for markup: then nothing is what the browser itself vouches for.
+  const nothing = window.trustedTypes ? trustedTypes.emptyHTML : "";
+  const anew = (document) => { apply(write, document, [nothing]); ring(document, new Plain(writtenAnew)); };
   put(Document.prototype, "write", { write() { anew(this); return apply(write, this, arguments); } }.write);
   put(Document.prototype, "writeln", { writeln() { anew(this); return apply(writeln, this, arguments); } }.writeln);
   const { pushState, replaceState } = History.prototype;
