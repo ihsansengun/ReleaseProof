@@ -628,6 +628,9 @@ describe("putting the parts together", () => {
     const left = put(narrowed(briefOf(1, 1, { on, cookies: [said("accept"), { ...said("reject"), devices: ["d1"] }] }), { c1: { cookies: ["accept"] } }));
     assert.deepEqual(left.shares, ["d1+d2 | accept | c1 c2", "d3+d4 | accept | c1 c2"]);
     assert.equal(left.notes[1], "On desktop, 1280×800 and phone, 412×839, told to accept cookies: holds. No browser on desktop, 1280×800 was told to refuse cookies for this. Fine. On desktop, 800×1000 and phone, 360×700, told to accept cookies: holds. Fine.");
+    // Of two devices that each lack another answer, both are said.
+    const each = put(narrowed(briefOf(1, 1, { on, cookies: [said("accept"), { ...said("reject"), devices: ["d1"] }, { ...said("manage"), devices: ["d2"] }] }), { c1: { cookies: ["accept"] } }));
+    assert.match(each.notes[1]!, /^On desktop, 1280×800 and phone, 412×839, told to accept cookies: holds\. No browser on desktop, 1280×800 was told to refuse cookies for this\. No browser on phone, 412×839 was told to choose in the notice's settings for this\. Fine\. /);
   });
 
   test("what several parts say of a check is said of the devices and the answers it was asked for on and after, and of no other of theirs", () => {
