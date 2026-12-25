@@ -1083,8 +1083,7 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   (`safeguards.created`). `agent.changed` says it by step: each account by its placeholder, each form, each other
   change, and what the pages sent by themselves. Each has how the website took it: `answered`, `error` (a status of
   400 or more), or `tried`, where no answer was seen. The report has a section on it. Where the record is
-  empty it says that of the record, and only where nothing speaks against it (`notKnown`): an address asked for that
-  says it does something, a form sent as an address that is no search, a live connection that stayed open.
+  empty it says that of the record, and where something may have been changed beside it, it says so (`notKnown`).
 
 What it does not do yet: take anything out of a basket or remove what it made, confirm an e-mail address, pay in a
 provider's own frame, use an application whose data comes from another address, or answer the browser's own question
