@@ -20,6 +20,9 @@ export const OWN_WORLD = "releaseproof";
 /** What an address says that buys, pays, takes away or asks for something to be done: the name or the value of what it asks for ("?remove=12", "?do=confirm"), or a part of its path. */
 export const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|remov|cancel|confirm|submit|action|(^|&)(do|op|cmd|act)=/i;
 
+/** What a place is named where the things let go of there are thrown away ("Recycle bin", "Bin (3)", "Deleted items"), or what it says of that ("Move to the bin"): the whole of a line, or the sign of a wastebasket. */
+const BINS = /^[^\p{L}]*((drag|drop|pull|push|move|put|slide|swipe|throw|release|let\s+go)\b.*\b(in|into|on|onto|over|to)\s+)?((the|your|my)\s+)?(((recycl(e|ing)|waste|rubbish|trash|garbage|litter|dust|refuse)[\s-]*)?bins?|(rubbish|trash|garbage|litter)([\s-]*(can|basket)s?)?|waste[\s-]*(paper[\s-]*)?baskets?|(recently\s+)?deleted(\s+(items|files|folders|documents|messages|e?-?mails?|notes|photos|pictures|images|videos|things|records|entries|chats|conversations))?|throw\s+(it\s+|them\s+)?away)[^\p{L}]*$|\u{1F5D1}/iu;
+
 /**
  * The gate. Runs in the engine's own world of every document, before any script of the page. It listens at the window, on
  * the way down, where nothing of the page can come before it. `channel` names the events the run speaks to it by
@@ -30,7 +33,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const read = (el, pressed) => {
     const ownWords = true;
     ${READ_CONTROL}
-    return { facts, within, part: pressable || el, holds };
+    return { facts, within, part: pressable || el, holds, holder, controls, seenOn, small: (node) => !wholePage(node) && small(node) };
   };
   const alarms = ${ALARMS};
   const among = (some, all) => some.every((one) => all.includes(one));
@@ -53,12 +56,31 @@ const gate = (channel: string, bell: string): string => `(() => {
   };
   const alike = (now, was) => now.submits === was.submits && now.method === was.method && (now.to === was.to || (now.here !== null && now.here === was.here) || (!now.submits && now.to !== null && was.to !== null && noted(now.to, was.to)));
   const summed = (facts) => ({ leads: leadsOf(facts), name: facts.name, alarms: alarms(facts) });
+  /**
+   * Whether a place is named as one where things are thrown away: by its own words, by those of the nearest part of the
+   * page around it that has any, or by the heading of a part around that. The folder beside such a place is another place.
+   */
+  const throws = (place) => {
+    const { facts, holder, seenOn, small } = read(place, false);
+    const named = (node) => ["aria-label", "title", "alt"].map((name) => node.getAttribute(name) || "");
+    const said = (lines) => lines.filter((line) => /[^\\s]/.test(line));
+    let lines = said(facts.said.own);
+    if (lines.some((line) => ${BINS}.test(line))) return true;
+    for (let node = place; node && small(node); node = holder(node)) {
+      const seen = said([...named(node), ...seenOn(node)]);
+      if ((lines.length > 0 ? seen.slice(0, 1) : seen).some((line) => ${BINS}.test(line))) return true;
+      if (lines.length === 0) lines = seen;
+    }
+    return false;
+  };
   const look = (el, pressed) => { const { facts, ...where } = read(el, pressed); return { el, ...where, ...summed(facts) }; };
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
   // nothing of themselves: an event names only the component.
   let step = null, stopped = null, clicks = 0, heard = false, watching = null, again = null, led = null, last = null;
   const closed = new WeakMap();
+  // Whether this document heard a drag begin that was stopped before it heard the end: it may hold what was drawn for as long as it is there.
+  let holding = false;
   const FRAMES = "iframe, frame, fencedframe, object, embed";
 
   /** Which of the things the step was let through on something still reads as, if any. \`anywhere\`: wherever it leads by now. */
@@ -94,35 +116,79 @@ const gate = (channel: string, bell: string): string => `(() => {
     const inside = depth < 20 && (closed.get(one) || one.shadowRoot);
     return [...(inside ? lying(inside, place, depth + 1) : []), one];
   });
+  /** Whether something may be let go there, by the words of it. */
+  const harmless = (now) => quiet(now) && !throws(now.el);
   const corner = (one) => { const { left, top } = one.getBoundingClientRect(); return [left, top]; };
   const near = (one, other) => one.every((part, i) => Math.abs(part - other[i]) <= 1);
-  /** Notes what lies where a drag is to end (\`step.to\`), and where each of it is: as the drag begins, before the page hears of that. */
-  const settle = () => { step.ground = new Map(lying(document, step.to).map((one) => [one, corner(one)])); };
+  /** What lies on top of something: at its middle, and near both of its ends. */
+  const upon = (one) => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    return [0.1, 0.5, 0.9].map((part) => document.elementFromPoint(left + width * part, top + height / 2));
+  };
+  /**
+   * Notes what lies where a drag is to end (\`step.to\`), and where each of it is: as the drag begins, before the page hears
+   * of that. And which controls and words lie behind what is drawn (\`step.behind\`), as those of a row that is swept to
+   * the side: in the same small part of the page, under something as wide as what holds them both, and with no other words
+   * beside them that would make another thing of them, such as the next card of a pile.
+   */
+  const settle = () => {
+    step.ground = new Map(lying(document, step.to).map((one) => [one, corner(one)]));
+    const drawn = step.allowed[0].el;
+    const { small, holder, holds, seenOn, controls } = read(drawn, false);
+    const wide = (one) => one.getBoundingClientRect().width;
+    const says = (one) => one.matches(controls) || Array.from(one.childNodes).some((node) => node.nodeType === 3 && /[^\\s]/.test(node.nodeValue));
+    let part = null;
+    for (let node = drawn; node && small(node); node = holder(node)) part = node;
+    step.behind = Array.from(part ? part.querySelectorAll("*") : []).flatMap((one) => {
+      if (holds(one, drawn) || !says(one)) return [];
+      let front = drawn;
+      for (let next = holder(front); next && !holds(next, one); next = holder(front)) front = next;
+      const row = holder(front);
+      let beside = one;
+      while (holder(beside) !== row) beside = holder(beside);
+      const own = seenOn(one);
+      const hidden = !holds(front, one) && wide(front) >= 0.9 * wide(row) && seenOn(beside).every((line) => own.includes(line)) && upon(one).every((top) => holds(front, top));
+      return hidden ? [{ one, front }] : [];
+    });
+  };
   /**
    * What a finger or a pointer is not to let go on, at the place it was drawn to. The place itself is judged, and not only
    * the element an event names: what lay there on top as the drag began, and is where it was then (\`step.ground\`), is held
-   * to the rules, and so is each thing that lies over that by now. The page of another frame is no place for it, and nor is
-   * one where nothing lies: that is outside this page. A place that cannot be read, or that is not where the drag was to
-   * end, is none either, nor is any where nothing was noted as the drag began.
+   * to the rules, and so is each thing that lies over that by now. The words that stood on what is drawn, and around it,
+   * count for nothing on that itself, nor on what has come there since (\`fits\`): what stood there all along is held to
+   * its words whoever else had them. What lay behind what is drawn (\`step.behind\`) is held to its words as well, wherever
+   * it lies, once it shows, and where the drag ends on what is drawn, still in its place: how far a row is swept is all that
+   * many a page asks. The page of another frame is no place for it, and nor is one where nothing lies: that is outside this
+   * page. A place that cannot be read, or that is not where the drag was to end, is none either, nor is any where nothing
+   * was noted as the drag began.
    */
   const barred = (place) => {
     try {
       if (!near(place, step.to)) return { on: null, elsewhere: false };
       const there = lying(document, place);
-      const ground = there.findIndex((one) => step.ground.has(one) && near(corner(one), step.ground.get(one)));
+      const stood = (one) => step.ground.has(one) && near(corner(one), step.ground.get(one));
+      const ground = there.findIndex(stood);
       const on = (ground < 0 ? there : there.slice(0, ground + 1)).find((one) => {
         const now = look(one, false);
-        return one.matches(FRAMES) || !(fits(now) || quiet(now));
+        return one.matches(FRAMES) || !(harmless(now) || ((!stood(one) || step.allowed.some((was) => now.holds(was.el, one))) && fits(now)));
       });
+      const bare = on ? null : step.behind.find(({ one, front }) => {
+        const now = look(one, false);
+        return ((ground >= 0 && now.holds(front, there[ground])) || upon(one).some((top) => now.holds(one, top))) && !harmless(now);
+      });
+      if (bare) return { on: bare.one, elsewhere: false };
       return on || there.length === 0 ? { on: on ?? null, elsewhere: !on || on.matches(FRAMES) } : null;
     } catch (error) {
       return { on: null, elsewhere: false };
     }
   };
   const halt = (event) => { event.stopImmediatePropagation(); event.preventDefault(); };
+  /** Whether the page has heard this step's drag begin, and not yet that it is over. */
+  const drawing = () => !!step?.to && step.begun && !step.done;
+  const cease = (what) => { stopped ??= { led: null, at: Date.now(), ...what }; holding ||= drawing(); };
   /** Where what was pressed led when it was let through, and whether a form is sent by it, then or now: told where nothing but that has changed. */
   const before = (was, now) => was ? { submits: was.submits || now.submits, to: was.to } : null;
-  const stop = (event, on, kind = event.type, led = null) => { stopped ??= { kind, on, led, at: Date.now() }; halt(event); };
+  const stop = (event, on, kind = event.type, led = null) => { cease({ kind, on, led }); halt(event); };
   const forget = () => { if (watching) watching.disconnect(); watching = again = null; };
   /**
    * Once the page has heard of an event, the browser goes where the control leads by then, or sends its form where it is
@@ -156,7 +222,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   /** Whether a drag may not end where this event ends it: then the page does not hear of it. */
   const bars = (event) => {
     const bar = barred([event.clientX, event.clientY]);
-    if (bar) { stopped = { kind: event.type, ...bar, led: null, at: Date.now() }; halt(event); }
+    if (bar) { cease({ kind: event.type, ...bar }); halt(event); }
     return bar !== null;
   };
   /**
@@ -164,12 +230,15 @@ const gate = (channel: string, bell: string): string => `(() => {
    * kept for an element. The page hears neither where the drag was stopped. Where nothing was dropped, the first is the end.
    */
   const ended = (event) => {
-    if (!event.isTrusted || !step?.to) return;
-    if (stopped) halt(event);
-    else if (event.type === "dragend" && !step.dropped) bars(event);
+    if (!event.isTrusted || (!step?.to && !holding)) return;
+    if (stopped || holding) halt(event);
+    else if (event.type === "dragend" && !step.dropped && !bars(event)) step.done = true;
   };
+  /** Where the pointer is, the browser tells by itself as well. A page that may still hold something hears no more of it. */
+  const moved = (event) => { if (event.isTrusted && holding) halt(event); };
   const judge = (event) => {
     if (!event.isTrusted) return;
+    if (holding) return halt(event);
     const key = event.type.startsWith("key");
     // Any other key presses nothing by itself, and a space in a field is a space.
     if (key && event.key !== "Enter" && !(event.key === " " && !takesText(event.composedPath()[0]))) return;
@@ -190,8 +259,10 @@ const gate = (channel: string, bell: string): string => `(() => {
         return after ? halt(event) : stop(event, on, heard && event.type === "pointerdown" ? "next" : event.type, before(fits(now, true)?.leads, now.leads));
       }
       if (ends && bars(event)) return;
-      if (step.to && event.type === "pointerdown") settle();
+      if (step.to && event.type === "pointerdown") { settle(); step.begun = true; step.done = step.finger = false; }
+      if (event.type === "pointerup") step.risen = true;
       if (event.type === "drop") step.dropped = true;
+      if (event.type === "drop" || event.type === "mouseup") step.done = true;
       heard = true;
       if (event.type === "click") clicks += 1;
       if (event.type === "click" || event.type === "keypress") watch(event, on, key, was && now.leads.to !== null ? was.leads : now.leads);
@@ -211,6 +282,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const listen = () => {
     for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick", "contextmenu", "drop", "keydown", "keypress", "keyup"]) addEventListener(kind, judge, { capture: true, passive: false });
     for (const kind of ["dragend", "lostpointercapture"]) addEventListener(kind, ended, true);
+    for (const by of ["pointer", "mouse"]) for (const how of ["over", "enter", "move", "out", "leave"]) addEventListener(by + how, moved, true);
     addEventListener("submit", sending, true);
   };
   listen();
@@ -221,7 +293,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const answers = {
     // \`to\`: where a drag is to end, if the step is one.
     allow: ({ number, facts, to, keys }, on) => {
-      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, dropped: false }; stopped = led = last = null; clicks = 0; heard = false; }
+      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, behind: [], begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
       listen();
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
@@ -230,20 +302,23 @@ const gate = (channel: string, bell: string): string => `(() => {
     },
     finger: ({ kind }, on) => {
       const now = look(on, false);
-      if (!stopped && !fits(now)) stopped = { kind: "touch", on, led: before(fits(now, true)?.leads, now.leads), at: Date.now() };
+      if (!stopped && !fits(now)) cease({ kind: "touch", on, led: before(fits(now, true)?.leads, now.leads) });
       if (!stopped && step.to && kind === "touchstart") settle();
       const bar = !stopped && step.to && kind === "touchend" ? barred(step.to) : null;
-      if (bar) stopped = { kind, ...bar, led: null, at: Date.now() };
+      if (bar) cease({ kind, ...bar });
+      if (!stopped) { step.finger = step.begun = true; step.done = kind === "touchend"; }
       return { fits: !stopped };
     },
     // Asked before anything is drawn, only to refuse it: what a place says of itself. It opens nothing, and what is let go of there is judged then, with what lies around it.
     rests: (asked, on) => {
       const now = look(on, false);
-      return { rests: !!fits(now) || now.alarms.own.length + now.alarms.form.length === 0 };
+      return { rests: !!fits(now) || (now.alarms.own.length + now.alarms.form.length === 0 && !throws(on)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
-      const said = { stopped: was && was.kind, clicks, led: was && was.led, elsewhere: was && was.elsewhere };
+      // Nobody hears the end of a finger that was broken off on its way. Nor does the browser always tell of the end of a drag it made itself: that place is judged now.
+      if (drawing() && !step.risen) holding ||= step.finger || barred(step.to) !== null;
+      const said = { stopped: was && was.kind, clicks, led: was && was.led, elsewhere: was && was.elsewhere, holding, drawing: drawing() };
       forget();
       // Asked once for each thing the step was let through on: the first answer stands.
       if (was) last = was.on;
@@ -367,7 +442,7 @@ function voiced(): Promise<void> {
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element>; readonly led?: Led };
 type Led = { readonly submits: boolean; readonly to: string | null };
 type Passed = { readonly element: ElementHandle<Element>; readonly facts?: ControlFacts };
-type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean };
+type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean; holding?: boolean; drawing?: boolean };
 
 /** The run's side of the gate. */
 export class PressGate {
@@ -379,6 +454,11 @@ export class PressGate {
   private opened: ElementHandle<Element>[] = [];
   /** Whether the browser made no click of the last press, as far as every page it was opened in could tell. */
   unclicked = false;
+  /** Whether a page heard the last step's drag begin and, as far as can be told, not that it was over: it may still be holding what was drawn. */
+  holding = false;
+  private drawn = false;
+  /** Whether the page of the last press is there and did not answer in time after it: what it heard of that cannot be told. */
+  silent = false;
 
   constructor(private readonly page: Page) {}
 
@@ -401,6 +481,7 @@ export class PressGate {
    */
   async open(passed: readonly Passed[], { to }: { to?: readonly [number, number] } = {}): Promise<boolean> {
     this.begin();
+    this.drawn = to !== undefined;
     for (const { element, facts } of passed) {
       this.opened.push(element);
       if (!(await this.say(element, { do: "allow", number: this.number, ...(to ? { to } : {}), ...(facts ? { facts } : {}) }))) return false;
@@ -421,6 +502,7 @@ export class PressGate {
     this.number += 1;
     this.began = Date.now();
     this.opened = [];
+    this.drawn = false;
   }
 
   /**
@@ -440,9 +522,13 @@ export class PressGate {
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */
   async over(): Promise<Stopped | undefined> {
     this.unclicked = true;
+    this.holding = this.silent = false;
+    let drawing = false;
     const asked = async (by: ElementHandle<Element> | undefined, all = false) => {
       const said = by && (await this.say(by, { do: "over", began: this.began }));
       if (said ? said.clicks : all) this.unclicked = false;
+      if (said ? said.holding : all && this.silent && this.drawn) this.holding = true;
+      drawing ||= said?.drawing === true;
       return by && said?.stopped ? { said, by } : undefined;
     };
     let found: Awaited<ReturnType<typeof asked>>;
@@ -451,10 +537,15 @@ export class PressGate {
       const one = await asked(by, true);
       found ??= one;
     }
+    const late = this.silent;
     // What the page it began in heard of it says nothing of the rest: another frame may lie under the pointer by then.
     const elsewhere = found === undefined;
     if (elsewhere) found = (await Promise.all(this.page.frames().map(async (frame) => asked(await rootOf(frame))))).find((one) => one !== undefined);
+    // Another page that is slow to answer says nothing of this one.
+    this.silent = late;
     if (!found) return undefined;
+    // What the page it began in was to hear of the end came to another.
+    this.holding ||= drawing;
     const on = await found.by.$(this.voice({ do: "which" })).catch(() => null);
     return { kind: found.said.stopped!, clicks: found.said.clicks ?? 0, elsewhere: elsewhere || found.said.elsewhere === true, ...(on ? { on } : {}), ...(found.said.led ? { led: found.said.led } : {}) };
   }
@@ -473,7 +564,7 @@ export class PressGate {
       void written?.dispose().catch(() => undefined);
       return said ?? undefined;
     };
-    return soon(answer(), 4_000);
+    return soon(answer(), 4_000, () => (this.silent = true));
   }
 
   private voice(words: Record<string, unknown>, finger?: Finger): string {
@@ -484,8 +575,8 @@ export class PressGate {
 /** The root element of a frame's page, if it answers soon: one that is only being opened may not. Found by the browser library, whatever the page's own script says it is. */
 const rootOf = (frame: Frame): Promise<ElementHandle<Element> | undefined> => soon(frame.$(":root").then((root) => root ?? undefined), 1_000);
 
-/** What comes of it, or undefined where that is not there in time, or is an error. */
-function soon<Of>(coming: Promise<Of | undefined>, ms: number): Promise<Of | undefined> {
+/** What comes of it, or undefined where that is not there in time (`late` is told), or is an error. */
+function soon<Of>(coming: Promise<Of | undefined>, ms: number, late?: () => void): Promise<Of | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([coming.catch(() => undefined), new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ms)))]).finally(() => clearTimeout(timer));
+  return Promise.race([coming.catch(() => undefined), new Promise<undefined>((resolve) => (timer = setTimeout(() => (late?.(), resolve(undefined)), ms)))]).finally(() => clearTimeout(timer));
 }

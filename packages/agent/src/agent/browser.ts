@@ -47,6 +47,19 @@ const scrollsUnder = (one: Element, [across, down]: readonly [number, number]): 
   return false;
 };
 
+/** Scrolls what the wheel would over an element, so far: the innermost part around it, in its own page, that has room left that way. Whether anything moved. */
+const scrollUnder = (one: Element, [across, down]: readonly [number, number]): boolean => {
+  for (let at: Element | null = one; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
+    const style = getComputedStyle(at);
+    const flow = across ? style.overflowX : style.overflowY;
+    if (at !== document.scrollingElement && flow !== "auto" && flow !== "scroll") continue;
+    const from = [at.scrollLeft, at.scrollTop];
+    at.scrollBy({ left: across, top: down, behavior: "instant" });
+    if (at.scrollLeft !== from[0] || at.scrollTop !== from[1]) return true;
+  }
+  return false;
+};
+
 /** What lies at a place in the window (`AgentBrowser.at`). `place`: that place in the page it lies in, a frame's own where it lies in one. */
 type Found = { readonly element: ElementHandle<Element>; readonly closed: boolean; readonly slot?: ElementHandle<Element>; readonly place: readonly [number, number] };
 
@@ -138,10 +151,15 @@ class Failed extends Error {
   }
 }
 
+/** What a page that may still hold what was drawn on it (`AgentBrowser.heldIn`) hears nothing of. Every other step is refused until it is loaded again. */
+const UNHEARD: ReadonlySet<Member> = new Set<Member>([...LOOKS, "wait", "scroll", "scroll_to", "navigate"]);
+const RELOAD_FIRST = "Not done: the page may still be holding what was drawn on it before, and might let go of it by this. Reload the page first.";
 /** What the agent is told of a press that leads elsewhere by now, where it has no address to open by itself. */
 const PRESS_IT_AGAIN = "Press it again only if you mean where that goes now.";
 /** What the agent is told of a drag that was not made: a report is not to say of the site what this run did not do. */
 const NOT_DRAGGED = "This drag was not done: do not repeat it, and report what depends on it as something this run could not check.";
+/** What the agent is told of a page that heard a drag begin and not that it was over (`AgentBrowser.heldIn`). */
+const HOLDING = " The page may still be holding it. Reload the page first: until then it is told of no press, no key and no move of the pointer.";
 /** What the report lists a refused step as. Fixed words: nothing of the page, and no address. */
 const DECLINED = {
   otherSite: "A link or an address of another website was not opened: this test stays on the website under test.",
@@ -156,6 +174,7 @@ const DECLINED = {
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
   window: "The page opened another window. Nothing was loaded in it, and it was closed: this test stays in one window.",
   drop: "Something was not dragged to where it was to go: that place, or what lies around it, speaks of deleting, cancelling, paying or sending something to someone, or could not be checked.",
+  held: "A step was not carried out: the page had not been told of the end of a drag before it, and was not loaded again first.",
   paste: "A paste from the clipboard was not carried out: what it would have put into the page could not be checked first.",
 } as const;
 
@@ -294,7 +313,7 @@ const PERSONAL_WORDS = /\b(?:e-?mail|correo|courriel|(?:tele)?phone|mobile numbe
 /** Kinds of field a visitor fills in or chooses: a form that looks something up has one, and is more than hidden fields and a button. */
 const FILL_KINDS = ["text", "search", "number", "range", "date", "month", "week", "time", "datetime-local", "checkbox", "radio", "select"];
 /**
- * Kinds of field the browser divides into parts of its own, in the order of the machine's language: what each takes as a
+ * Kinds of field the browser divides into parts of its own, placed as the machine's language has them: what each takes as a
  * whole, by an example, and what that is called. Typed key by key a date lands in other parts than was meant.
  */
 const PARTED = new Map([["date", ["date", "2027-01-31"]], ["time", ["time", "18:30"]], ["month", ["month", "2027-01"]], ["week", ["week", "2027-W05"]], ["datetime-local", ["date and time", "2027-01-31T18:30"]]] as const);
@@ -1763,6 +1782,8 @@ export class AgentBrowser {
 
   /** How many documents the window has loaded, by the browser's own count. */
   private loads = 0;
+  /** The document (by `loads`) that heard a drag begin and not that it was over. */
+  private heldIn = -1;
   /** How often the window's address has changed, by a load or by the page's own script, and the last one the browser told of. */
   private moves = 0;
   private lastAddress: string;
@@ -2063,6 +2084,7 @@ export class AgentBrowser {
         const away = this.landed ? await this.home(false) : undefined;
         if (away) made = { parts: [text(`Not done. ${away}`)], error: true, failure: "refused", declined: DECLINED.away, changed: true, at: this.place() };
         else {
+          if (this.heldIn === this.loads && !UNHEARD.has(member)) throw new Failed(RELOAD_FIRST, "refused", DECLINED.held);
           const done = await this.member(member, input as never);
           // A step that only looks is of the page it began on; any other is of the page it left the window on, or the one it names.
           made = { ...done, at: done.at ?? (LOOKS.has(member) ? from : this.place()) };
@@ -2215,9 +2237,13 @@ export class AgentBrowser {
         // between two scrolls has then been in the window, and a picture after each scroll leaves no part of the page unseen.
         const by = Math.min(amount * 120, Math.round((direction === "left" || direction === "right" ? this.size.width : this.size.height) * MOST_OF_WINDOW));
         const [across, down] = [direction === "left" ? -by : direction === "right" ? by : 0, direction === "up" ? -by : direction === "down" ? by : 0];
-        // On a phone too, and no finger is told of: what a finger there would set off was not checked.
-        await this.page.mouse.move(target.x, target.y);
-        await this.page.mouse.wheel(across, down);
+        // On a phone too, and no finger is told of: what a finger there would set off was not checked. A page that may still hold something is moved by script, with no pointer.
+        if (this.heldIn === this.loads) {
+          if (!(await under?.evaluate(scrollUnder, [across, down] as const).catch(() => false))) await this.page.evaluate(([x, y]) => scrollBy({ left: x, top: y, behavior: "instant" }), [across, down] as const);
+        } else {
+          await this.page.mouse.move(target.x, target.y);
+          await this.page.mouse.wheel(across, down);
+        }
         await this.calm(1_500);
         await this.kept();
         const after = await places();
@@ -2448,7 +2474,7 @@ export class AgentBrowser {
     return kind && { what: kind[0], example: kind[1], takes: seen.takes };
   }
 
-  /** What such a field holds once something was typed into it: said with the step, as a picture shows it in another order. */
+  /** What such a field holds once something was typed into it: said with the step, as a picture shows its parts otherwise placed. */
   private async heldNow(element: ElementHandle<Element>, { what, example }: { what: string; example: string }): Promise<string> {
     const value = await element.evaluate((node) => String((node as HTMLInputElement).value)).catch(() => undefined);
     if (value === undefined) return "";
@@ -2805,6 +2831,7 @@ export class AgentBrowser {
   /** What came of a press once it is over, by what the gate stopped of it. Where no page heard anything of it, the step has failed. */
   private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean): Promise<Struck> {
     const stopped = await this.gate.over();
+    if (!stopped && clicks && this.gate.silent) return { verb: "Pressed", words: " The page did not answer in time after it, so this run cannot tell what it heard of the press. See what came of it." };
     if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The page heard no click of it, as where what is pressed is switched off, goes away or is covered meanwhile, or is a part that the browser works by itself. See what came of it." };
     if (!stopped) return { verb: "Clicked", words: "" };
     const other = await this.instead(stopped, spot);
@@ -2830,6 +2857,7 @@ export class AgentBrowser {
     let changed = false;
     /** Whether the page was told that a finger was put down. */
     let touched = false;
+    const loads = this.loads;
     const mayEnd = async (told: string): Promise<void> => {
       const against = await this.against(to);
       if (!against) return;
@@ -2853,7 +2881,6 @@ export class AgentBrowser {
       }
     }
     const finger = this.session.phone ? " The page was told of a finger drawn there." : "";
-    const holding = " It may still be holding it: if so, reload the page before you press anything else.";
     if (!taken && !changed) {
       await mayEnd(finger);
       await this.page.mouse.move(from.x, from.y);
@@ -2862,8 +2889,10 @@ export class AgentBrowser {
       await this.page.mouse.up();
     }
     const stopped = await this.gate.over();
-    if (!stopped && changed) return { verb: touched ? "Dragged" : "Not dragged", words: " The page went away meanwhile, or could not be told of all of it. See what it did." };
-    if (!stopped) return { verb: "Dragged", words: "" };
+    if (this.gate.holding) this.heldIn = loads;
+    const holding = this.heldIn === this.loads ? HOLDING : "";
+    if (!stopped && changed) return { verb: touched ? "Dragged" : "Not dragged", words: ` The page went away meanwhile, or could not be told of all of it. See what it did.${holding}` };
+    if (!stopped) return { verb: "Dragged", words: holding && ` The page may not have been told that it was let go there.${holding}` };
     if (["touchend", "pointerup", "mouseup", "drop", "dragend"].includes(stopped.kind)) {
       const on = stopped.on ?? (await this.at(to.x, to.y).catch(() => undefined))?.element;
       const named = on ? await this.asNamed(on) : "";
@@ -2872,7 +2901,7 @@ export class AgentBrowser {
       const begun = stopped.kind === "mouseup";
       this.stopped(
         begun
-          ? `What lies there changed as it was let go${named}, and the page was told only a part of that: ${why}. See what the page did: do not repeat it, and report what depends on it as something this run could not check.`
+          ? `What lies there changed as it was let go${named}, and the page was told only a part of that: ${why}. See what the page did: do not repeat it, and report what depends on it as something this run could not check.${holding}`
           : `The page was not told that it was let go there${named}: ${why}.${finger}${holding} ${NOT_DRAGGED}`,
         DECLINED.drop,
       );
@@ -2882,7 +2911,7 @@ export class AgentBrowser {
     if (stopped.kind === "pointerdown" && !this.session.phone) throw new Failed(`Not dragged: what lay where the drag begins changed before the pointer went down. ${words} Look again, then retry.`, "browser");
     // By a click the page has heard all of the drag already.
     if (stopped.clicks > 0 || stopped.kind === "click") return { verb: "Dragged", words: ` What lay where the drag begins changed as it was pressed. ${words}` };
-    return { verb: "Not dragged", words: ` What lay where the drag begins changed as it was ${stopped.kind === "touch" || stopped.kind === "pointerdown" ? "touched" : "pressed"}. ${words}${touched && stopped.kind === "touch" ? holding : ""} ${NOT_DRAGGED}` };
+    return { verb: "Not dragged", words: ` What lay where the drag begins changed as it was ${stopped.kind === "touch" || stopped.kind === "pointerdown" ? "touched" : "pressed"}. ${words}${holding} ${NOT_DRAGGED}` };
   }
 
   /**
