@@ -19,28 +19,29 @@ import { agentRoutingFromEnv, routingFromEnv } from "../../src/routing.ts";
 /** Kinds of device and answers to a cookie notice that something is asked for on and after. Whichever is absent is every one. */
 type Asked = { devices?: string[]; cookies?: string[] };
 type Wordings = {
-  /** The instructions that each of `words` stands in, at WORDS, between two checks that are asked for everywhere. */
-  frame: string;
-  words: { words: string; asked: Asked }[];
+  /** The instructions that each of `words` stands in, at WORDS, between two checks that are asked for everywhere. One is of a shop that sells phones and laptops: there they are what is sold. */
+  frames: { lamps: string; phones: string };
+  /** `or`: a second reading that is as fair. */
+  words: { words: string; frame?: keyof Wordings["frames"]; asked: Asked; or?: Asked }[];
   /** Whole instructions. `asked`: by a word that the check has in it. `cookies`: the kinds of device that an answer is asked for on alone. */
   lists: { about: string; instructions: string; asked: Record<string, Asked>; cookies?: Record<string, string[]> }[];
 };
-type Expected = { name: string; mine: (text: string) => boolean; asked: Asked };
+type Expected = { name: string; mine: (text: string) => boolean; asked: Asked; or?: Asked };
 type Row = { name: string; instructions: string; expected: Expected[]; cookies: Record<string, string[]> };
 type Mark = "LOST" | "wider" | "ok";
 
 const { values } = parseArgs({ options: { ask: { type: "boolean", default: false }, "max-usd": { type: "string" }, only: { type: "string", default: "" } } });
-const { frame, words, lists } = JSON.parse(await readFile(new URL("./places.json", import.meta.url), "utf8")) as Wordings;
+const { frames, words, lists } = JSON.parse(await readFile(new URL("./places.json", import.meta.url), "utf8")) as Wordings;
 const BESIDE = ["The logo is visible", "The footer links work"];
 const isBeside = (text: string): boolean => BESIDE.some((beside) => text.startsWith(beside));
 
 const chosen = ({ name, instructions }: Row): boolean => `${name} ${instructions}`.toLowerCase().includes(values.only.toLowerCase());
 const ofWords = words
-  .map(({ words: name, asked }): Row => ({
+  .map(({ words: name, frame = "lamps", asked, or }): Row => ({
     name,
-    instructions: frame.replace("WORDS", () => name),
+    instructions: frames[frame].replace("WORDS", () => name),
     // One wording may be read as two checks: together they are to be asked for where it is.
-    expected: [{ name, mine: (text) => !isBeside(text), asked }, ...BESIDE.map((beside) => ({ name: beside, mine: (text: string) => text.startsWith(beside), asked: {} }))],
+    expected: [{ name, mine: (text) => !isBeside(text), asked, ...(or ? { or } : {}) }, ...BESIDE.map((beside) => ({ name: beside, mine: (text: string) => text.startsWith(beside), asked: {} }))],
     cookies: {},
   }))
   .filter(chosen);
@@ -65,7 +66,10 @@ const inWords = ({ devices, cookies }: AskedOnly, brief: Brief): string => {
 };
 
 /** What is to be said of one thing that was read. */
-function judgedOne({ name, mine, asked }: Expected, brief: Brief): { mark: Mark; note: string } {
+function judgedOne({ or, ...one }: Expected, brief: Brief): { mark: Mark; note: string } {
+  const { name, mine, asked } = one;
+  // Where two readings are as fair, either will do.
+  if (or && judgedOne({ ...one, asked: or }, brief).mark === "ok") return { mark: "ok", note: "" };
   const checks = brief.checks.filter(({ text }) => mine(text));
   if (checks.length === 0) return { mark: "LOST", note: `no check has "${name}"` };
   const wanted = wantedOf(brief, asked);
