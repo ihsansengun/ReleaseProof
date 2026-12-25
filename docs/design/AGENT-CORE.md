@@ -244,10 +244,17 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    as asked and what was left out, and so does the result's own reason, for whoever reads only that.
 
    Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
-   same eight. The agent is told how many there are, and the report says where not each is known
-   to have had one: where, at any time, more had been carried out, on one device or another, than browsers had been
-   opened by then, where two answers rest on views of the same one, or where an answer does not say which it was seen
-   in. The agent is asked for the views then, and may still say.
+   same eight. The agent is told how many there are, and the report says where not each is reported to have had one:
+   where two were looked at in the same one, or may have been. This goes by what the agent says. A thing to check was
+   looked at in the browser of each view its answers name, of each finding put down against it or named by its answer,
+   and of the second look at one. An answer that names no view was seen in the one browser there was, where there was no
+   more than one. With more, it is not known which of those open by then it was, so it may have been another's. The
+   agent is asked for the view then, and may still say, or the finding that the answer rests on says it. No finding shows
+   that something holds. Another answer than the one before says nothing by the views of that one, and what was never
+   said of an answer stays unsaid once another is given. One that could not be told, with no view and no finding, may
+   have been tried anywhere or not at all: that counts for as long as it is the answer. This is worked out again after
+   every answer, finding and second look (`own-sessions.ts`). In a shared test it holds for a part with one thing to
+   check as well, where it puts down a finding against another part's.
 
    *A press is made on what was checked.* A click names a place or an element, and the safeguards look at it before
    anything is done: at what was named, at what the press lands on where that is another thing (a button in the middle of

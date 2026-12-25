@@ -1739,6 +1739,31 @@ describe("a test in several browsers at the same time", () => {
 
   /** Three devices in two browsers: one has a desktop and a phone, and the other a second desktop. The first item is asked for everywhere, the second on the phone alone. */
   const DESKTOP_AND_PHONE = "on desktop, 1280×800 and phone, 412×839";
+
+  test("two items that shared a browser, where the instructions ask for one each, are said to in whichever part it was", async () => {
+    const words = "The instructions ask for a new browser session for each thing to check. Not each is reported to have had one of its own.";
+    const checks = [{ text: "The logo is visible.", kind: "verify" as const }, { text: "The menu opens.", kind: "verify" as const }];
+    const next = (device?: string) => use("fresh_session", { reason: "The next one.", ...(device ? { device } : {}) });
+    const found = (id: string): Line => (turn) => [use("report_finding", { title: "Gone", what_was_seen: "It is not there.", kind: "missing content", check_id: id, view: viewIn(turn) })];
+    const seen = (id: string, status = "holds"): Line => (turn) => [answered(id, status, { views: [viewIn(turn)] })];
+    const end: Line = () => [finish()];
+    const said = async (devices: Reading["devices"], scripts: Record<string, Line[]>): Promise<boolean> => {
+      const { outcome, report, text } = await ran({ checks, cleanEach: true, devices }, scripts, { browsers: 2, live: false });
+      assert.equal(outcome.stopped, undefined);
+      for (const place of [text, report.results[0]!.reason]) assert.equal(place.includes(words), outcome.sharedSessions === true, place);
+      return outcome.sharedSessions === true;
+    };
+    // One part has two devices, a browser for each item, and puts down a finding for the first in that of the second, after both have their answers.
+    const other = [seen("c1"), () => [next()], seen("c2"), end];
+    const both = (last: Line[]) => ({ [DESKTOP_AND_PHONE]: [seen("c1", "does_not_hold"), () => [next("d2")], seen("c2", "does_not_hold"), ...last, end, end], "on desktop, 800×1000": other });
+    assert.equal(await said([wide, phone, tablet], both([])), false);
+    assert.equal(await said([wide, phone, tablet], both([found("c1")])), true);
+    // Each has an item, and one of them comes upon what belongs to the other's: where its own was looked at, and in a browser it opens for that.
+    const each = (first: Line[]) => ({ "for c1": [seen("c1"), ...first, end], "for c2": [seen("c2"), end] });
+    assert.equal(await said([], each([])), false);
+    assert.equal(await said([], each([found("c2")])), true);
+    assert.equal(await said([], each([() => [next()], found("c2")])), false);
+  });
   const withPhone = async (script: Line[], options: Options = {}) => {
     const { outcome, text, driver, report } = await ran(
       { devices: [wide, phone, tablet], checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The menu opens.", kind: "verify", devices: [2] }] },

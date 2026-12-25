@@ -45,7 +45,7 @@ export type AgentSection = {
   browsers?: number;
   /** What the test did not try as the instructions may mean it, as code knows it of what its browsers were given (`AgentOutcome.untried`). Absent where there is nothing of the kind. */
   untried?: string[];
-  /** The instructions ask for each check to begin in a browser of its own, and not each is known to have had one (`AgentOutcome.sharedSessions`). Absent otherwise. */
+  /** The instructions ask for each check to begin in a browser of its own, and not each is reported to have had one (`AgentOutcome.sharedSessions`). Absent otherwise. */
   sharedSessions?: true;
   /** A request this run refused, or one the website refused it, may have changed what the page showed, so nothing in the run is definite. */
   evidenceMayBeAffected: boolean;
@@ -93,8 +93,8 @@ export type ReportContext = {
 export const leftOutWords = (count: number): string =>
   `The instructions named ${count} more ${count === 1 ? "thing" : "things"} to check than one test takes (${MOST_CHECKS}); ${count === 1 ? "it was" : "they were"} not tested.`;
 
-/** Said where the instructions ask for each check to begin in a browser of its own, and not each is known to have had one (`AgentOutcome.sharedSessions`). */
-const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Not each of those this test carried out is reported to have had one of its own.";
+/** Said where the instructions ask for each check to begin in a browser of its own, and not each is reported to have had one (`AgentOutcome.sharedSessions`): two shared one, or it is not said where one was looked at, or that one was at all. */
+const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Not each is reported to have had one of its own.";
 
 /** Said where some answers are not said to rest on every device the website was looked at on: one that names none may rest on each. */
 function notOnEachWords(of: { brief: Pick<AgentSection["brief"], "cookies">; checks: AgentSection["checks"]; devices: AgentSection["devices"] }): string | undefined {

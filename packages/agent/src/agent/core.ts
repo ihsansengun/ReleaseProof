@@ -29,6 +29,7 @@ import { accessSecrets } from "../target-access.ts";
 import { answersOn, askedAfter, casesOn, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
+import { OwnSessions, type Answer } from "./own-sessions.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 import { lanesOf, ofTheWhole, runTeam } from "./team.ts";
 import { Views, type View } from "./views.ts";
@@ -148,9 +149,9 @@ export type AgentOutcome = {
    */
   reachCutShort?: string;
   /**
-   * The instructions ask for each check to begin in a browser of its own, and not each is known to have had one: more
-   * were carried out than browsers had been opened by then, two rest on views of the same one, or an answer does not say
-   * which it was seen in. Absent otherwise.
+   * The instructions ask for each check to begin in a browser of its own, and not each is reported to have had one: two
+   * were looked at in the same one, or may have been, for an answer does not say which it was seen in (`OwnSessions`).
+   * Absent otherwise.
    */
   sharedSessions?: true;
   /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms: let through by code, and absent when none were. */
@@ -202,6 +203,8 @@ export type Share = {
   /** What any part has read out of fields that hold a secret. `learned` is told of it, whichever part read it. */
   held: (learned: (values: string[]) => void) => Held;
   views: Views;
+  /** The instructions ask for each item to begin in a browser of its own. A part with one item is not told so, and may still come upon what belongs to another's. */
+  cleanEach: boolean;
   /** Whether the whole test has such an item: a finding of this part may belong to one of another's. */
   isItem: (id: string) => boolean;
   /** The parts count their findings together, so that no two of them, and no two pictures, have the same number. */
@@ -502,7 +505,7 @@ const FreshInput = z.object({ reason: z.string().max(1_000), device: z.string().
 const RecheckInput = z.object({ view: z.unknown().optional(), finding_id: z.number().int(), seen_again: z.boolean(), note: z.string().min(1).max(2_000), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish() });
 const FinishInput = z.object({ summary: z.string().min(1).max(4_000) });
 
-const STATUS: Record<string, CheckStatus> = { holds: "holds", does_not_hold: "does not hold", could_not_tell: "could not tell" };
+const STATUS: Record<string, Answer> = { holds: "holds", does_not_hold: "does not hold", could_not_tell: "could not tell" };
 
 const said = (words: string): Part => ({ type: "text", text: words });
 
@@ -947,10 +950,17 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   let toldSiteRefused = 0;
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
-  /** The sessions each check's answers rest on, by the views they name. */
-  const restsOn = new Map<string, Set<number>>();
-  /** Two checks are known to have been carried out in the same session, where the instructions ask for one each. */
-  let shared = false;
+  /** Which session each item was looked at in, where the instructions ask for one each. */
+  const ownSessions = brief.cleanEach || share?.cleanEach ? new OwnSessions() : undefined;
+  /** Works out anew whether two items shared one, or may have: after each answer, each finding and each second look. A finding is of its own item, and of each whose answer names it. */
+  const sayShared = (): void => {
+    if (!ownSessions) return;
+    for (const { id, checkId, session, again } of findings)
+      for (const item of new Set([...(checkId === undefined ? [] : [checkId]), ...checks.filter((check) => check.findings.includes(id)).map((check) => check.id)]))
+        ownSessions.found(item, [session, ...(again ? [again.session] : [])]);
+    if (ownSessions.shared()) outcome.sharedSessions = true;
+    else delete outcome.sharedSessions;
+  };
   /** The sessions that showed the website in what this turn tells the agent. It has seen that once it answers. */
   const toBeShown = new Map<number, Device["id"]>();
   /** Notes that this turn tells the agent something of the page in the window: of the website, or of a page of the browser's own, which is none of it. */
@@ -1271,8 +1281,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
-        // With no view named it was seen in the one session the website was looked at in, where there is no other.
-        restsOn.set(check.id, new Set([...(restsOn.get(check.id) ?? []), ...(seenIn.length === 0 && lookedIn.length === 1 ? lookedIn : seenIn.map((one) => one.session))]));
+        ownSessions?.answered(check.id, STATUS[item.status]!, seenIn.map((one) => one.session), lookedIn);
         const seenOn = new Set([...same, ...(seenIn.length > 0 ? seenIn.map((one) => one.device) : brief.devices.length === 1 ? [device.id] : looked.length === 1 ? [looked[0]!.id] : [])]);
         check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.has(id));
         if (check.status !== "could not tell" && !seenWhereAsked(check, brief, findings)) {
@@ -1282,16 +1291,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         } else if (seenIn.length === 0 && looked.length > 1) unsaid.push(check.id);
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
       }
-      // Each check carried out on a device wants a browser of its own there: with fewer opened by now, some shared one, whatever is opened later.
-      if (brief.cleanEach && checks.reduce((sum, check) => sum + (check.status === "not checked" ? 0 : Math.max(1, check.devices?.length ?? 0)), 0) > outcome.sessions) shared = true;
-      // And so did two whose answers rest on what was seen in the same one.
-      const rested = [...restsOn.values()].flatMap((one) => [...one]);
-      if (brief.cleanEach && new Set(rested).size < rested.length) shared = true;
-      // Of an answer that does not say which it was seen in, that is not known: the agent is asked, and may still say.
-      const carriedOut = checks.filter((check) => check.status !== "not checked");
-      const unplaced = brief.cleanEach && carriedOut.length > 1 ? carriedOut.filter((check) => !restsOn.get(check.id)?.size).map((check) => check.id) : [];
-      if (shared || unplaced.length > 0) outcome.sharedSessions = true;
-      else delete outcome.sharedSessions;
+      sayShared();
+      // Where an answer does not say which it was seen in, the agent is asked, and may still say. Of one alone there is nothing to ask.
+      const unplaced = lookedIn.length > 1 ? checks.filter((check) => ownSessions?.toBeNamed(check.id)).map((check) => check.id) : [];
       const taken = settle(checks, findings);
       // What one device shows is said of no other. In a shared test an answer that an item holds is said of every device its part has for it.
       const half = share ? checks.filter((check) => check.status === "holds" && unseenOn(check).length > 0) : [];
@@ -1349,6 +1351,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && (itsOwn || anothers) ? { checkId: given.check_id } : {}), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: view?.session ?? outcome.sessions, device: view?.device ?? device.id, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
       recordedIn.set(id, outcome.sessions);
+      sayShared();
       // A place given for a view that is not known is in no picture there is.
       const place = named || given.view == null ? placeIn(view, given) : undefined;
       if (view) await addViewPicture(finding, `finding-${id}.jpg`, view, place);
@@ -1439,6 +1442,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       // Kept first, as the finding was, and pictured after.
       const again: NonNullable<Finding["again"]> = { seen: given.seen_again, note: modelsWords(given.note.trim()), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: outcome.sessions };
       finding.again = again;
+      sayShared();
       if (view) await addViewPicture(again, `finding-${finding.id}-again.jpg`, view, placeIn(view, given));
       else await addPicture(again, `finding-${finding.id}-again.jpg`, placeIn(view, given));
       return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${again.picture ? "," : ""}${pictureWords(again, view)}.`)], error: false };

@@ -744,7 +744,7 @@ describe("a test on the devices its brief names", () => {
     const many = await run({ checks: checks(12), cleanEach: true, devices: [wide(), phone()] }, opens(10, 12));
     assert.equal(many.outcome.sessions, 9);
     assert.match(first(many.driver), /This test can open 8 fresh sessions in all/);
-    const shared = /The instructions ask for a new browser session for each thing to check\. Not each of those this test carried out is reported to have had one of its own\./;
+    const shared = /The instructions ask for a new browser session for each thing to check\. Not each is reported to have had one of its own\./;
     assert.match(many.text, shared);
     assert.match(many.report.results[0]!.reason, shared);
     assert.equal(many.report.agent.sharedSessions, true);
@@ -806,6 +806,66 @@ describe("a test on the devices its brief names", () => {
     const plain = await run({ checks: checks(3) }, opens(0, 3));
     assert.equal(plain.report.agent.brief.cleanEach, undefined);
     assert.doesNotMatch(plain.text + first(plain.driver), /new browser session for each|browser of its own/);
+  });
+
+  describe("whether two things to check shared a browser, where the instructions ask for one each", () => {
+    const give = (...items: [id: string, status: string, views?: number[], more?: Block][]) => use("update_checklist", { items: items.map(([id, status, views, more]) => ({ id, status, note: "Seen.", ...(views ? { views } : {}), ...more })) });
+    const next = (device?: string) => use("fresh_session", { reason: "The next one.", ...(device ? { device } : {}) });
+    const found = (view: number, id: string | undefined = "c1") => use("report_finding", { title: "Logo gone", what_was_seen: "It is not there.", kind: "missing content", ...(id === "" ? {} : { check_id: id }), view });
+    const again = (view: number) => use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still gone.", view });
+    /** c1 seen in the first browser and c2 in the second, each by its view. */
+    const apart: Line[] = [() => [give(["c1", "holds", [1]]), next()], (turn) => [give(["c2", "holds", [viewIn(turn)]])]];
+    const cases: { name: string; said: boolean; script: Line[]; checks?: number; more?: Partial<BriefDraft> }[] = [
+      { name: "each in its own", said: false, script: apart },
+      // The answer an item has now is not that of the view an earlier one named.
+      { name: "another answer that names no view", said: true, script: [...apart, () => [give(["c1", "does_not_hold"])]] },
+      { name: "another answer that names no view, given with that of the other", said: true, script: [apart[0]!, (turn) => [give(["c1", "does_not_hold"], ["c2", "holds", [viewIn(turn)]])]] },
+      { name: "another answer that names its view later", said: false, script: [...apart, () => [give(["c1", "does_not_hold"])], () => [give(["c1", "does_not_hold", [1]])]] },
+      { name: "the same answer again, with no view", said: false, script: [...apart, () => [give(["c1", "holds"])]] },
+      { name: "a view there is none of", said: true, script: [() => [next()], () => [give(["c1", "holds", [1]], ["c2", "holds", [99]])]] },
+      // What a finding was seen in, its item was looked at in, and so it was in what the second look was had in.
+      { name: "another answer that rests on a finding seen in the other's", said: true, script: [apart[0]!, (turn) => [give(["c2", "holds", [viewIn(turn)]]), found(viewIn(turn))], () => [give(["c1", "does_not_hold", undefined, { finding_ids: [1] }])]] },
+      { name: "another answer that rests on a finding seen in its own", said: false, script: [...apart, () => [found(1)], () => [give(["c1", "does_not_hold", undefined, { finding_ids: [1] }])]] },
+      { name: "a finding against no item, named by an answer", said: true, script: [...apart, () => [found(2, "")], () => [give(["c1", "holds", [1], { finding_ids: [1] }])]] },
+      { name: "a finding seen in the other's, after all the answers", said: true, script: [...apart, () => [found(2)]] },
+      { name: "a second look, and then the other in the same", said: true, script: [() => [found(1), give(["c1", "does_not_hold", [1]]), next()], (turn) => [again(viewIn(turn))], () => [give(["c2", "holds", [2]])]] },
+      { name: "a second look after all the answers", said: true, script: [() => [found(1), give(["c1", "does_not_hold", [1]]), next()], (turn) => [give(["c2", "holds", [viewIn(turn)]])], () => [again(2)]] },
+      { name: "a second look in a browser of its own", said: false, script: [() => [found(1), give(["c1", "does_not_hold", [1]]), next()], (turn) => [again(viewIn(turn)), next()], (turn) => [give(["c2", "holds", [viewIn(turn)]])]] },
+      // No finding shows that an item holds, whatever code makes of the answer.
+      { name: "an answer that it holds, with a finding against it", said: true, script: [apart[0]!, (turn) => [give(["c2", "holds", [viewIn(turn)]], ["c1", "could_not_tell", [1]]), found(1)], () => [give(["c1", "holds"])]] },
+      // Nothing was carried out where nothing was looked at, and it may have been tried where it is not said.
+      { name: "not looked at yet, and then in its own", said: false, script: [() => [give(["c1", "could_not_tell"], ["c2", "could_not_tell"])], () => [give(["c1", "holds", [1]]), next()], (turn) => [give(["c2", "holds", [viewIn(turn)]])]] },
+      { name: "one that was not got to", said: true, checks: 3, script: [...apart, () => [give(["c3", "could_not_tell"])]] },
+      { name: "one that could not be told, by a finding in its own", said: false, checks: 3, script: [...apart, () => [next()], (turn) => [give(["c3", "could_not_tell"]), found(viewIn(turn), "c3")]] },
+      // More were looked at than there were browsers by then: what is opened and named later changes nothing of that.
+      { name: "three that name no view in two browsers, and then all of them apart", said: true, checks: 3, script: [() => [next()], () => [give(["c1", "holds"], ["c2", "holds"], ["c3", "holds"])], () => [next()], (turn) => [give(["c1", "holds", [1]], ["c2", "holds", [2]], ["c3", "holds", [viewIn(turn)]])]] },
+      { name: "one that names no view in the other's two, and then one of its own", said: true, more: { devices: [wide(), phone()] }, script: [() => [next("d2")], () => [give(["c1", "holds", [1, 2]], ["c2", "holds"])], () => [next("d1")], (turn) => [give(["c2", "holds", [viewIn(turn)]])]] },
+      { name: "one in the other's, and then in its own", said: true, script: [() => [next()], () => [give(["c1", "holds", [1]], ["c2", "holds", [1]])], () => [give(["c2", "holds", [2]])]] },
+      { name: "one thing to check alone, wherever it was", said: false, checks: 1, script: [() => [next()], () => [give(["c1", "holds"])]] },
+      { name: "no browser each asked for", said: false, more: { cleanEach: false }, script: [() => [next()], () => [give(["c1", "holds"], ["c2", "holds"])]] },
+    ];
+    for (const { name, said, script, checks = 2, more } of cases)
+      test(`${name}: ${said ? "said" : "nothing said"}`, async () => {
+        const { outcome, report, text } = await run({ checks: Array.from({ length: checks }, (_, index) => ({ text: `Thing ${index + 1}.`, kind: "verify" as const })), cleanEach: true, ...more }, [...script, () => [finish()], () => [finish()]]);
+        assert.deepEqual([outcome.stopped, outcome.sharedSessions ?? false, report.agent.sharedSessions ?? false], [undefined, said, said]);
+        const words = "The instructions ask for a new browser session for each thing to check. Not each is reported to have had one of its own.";
+        for (const place of [text, report.results[0]!.reason]) assert.equal(place.includes(words), said, place);
+      });
+
+    test("the agent is asked for the view of another answer, and not where there is one browser alone", async () => {
+      const heard: string[] = [];
+      const listening = (line: Line): Line => (turn) => { heard.push(wordsOf(turn)); return line(turn); };
+      await run({ checks: [{ text: "Thing 1.", kind: "verify" }, { text: "Thing 2.", kind: "verify" }], cleanEach: true }, [
+        () => [give(["c1", "holds", [1]], ["c2", "could_not_tell"])],
+        listening(() => [next()]),
+        (turn) => [give(["c2", "holds", [viewIn(turn)]])],
+        listening(() => [give(["c1", "does_not_hold"])]),
+        listening(() => [give(["c1", "does_not_hold", [1]])]),
+        listening(() => [finish()]),
+        () => [finish()],
+      ]);
+      assert.deepEqual(heard.map((words) => /no view was named for ([^:]*): the report cannot say which it was seen in/.exec(words)?.[1]), [undefined, undefined, "c1", undefined]);
+    });
   });
 
   test("the answers to a cookie notice that a test had no browser of their own for are said, and finish waits for them once", async () => {

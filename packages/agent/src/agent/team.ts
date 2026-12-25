@@ -647,6 +647,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         },
         // What the pictures may take of memory is shared as well.
         views: new Views(Math.floor(MOST_BYTES / lanes.length)),
+        cleanEach: begun.brief.cleanEach === true,
         isItem: (id) => begun.brief.checks.some((check) => check.id === id),
         nextFinding: () => (findings += 1),
         hasToEnd: ({ usage, model }, turnsLeft) => {
