@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
-import { askedAfter, BriefDraft, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "../src/agent/brief.ts";
+import { askedAfter, BriefDraft, casesOn, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "../src/agent/brief.ts";
 import { MEMBERS } from "../src/agent/browser.ts";
 import { AT_ODDS, calledFor, EVIDENCE_DIR, notOnEach, notSeenOn, OWN_DOING, SEEN_ELSEWHERE, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
@@ -358,7 +358,8 @@ const outcomeOf = (lane: Lane, more: Partial<AgentOutcome> & { answers?: Check[]
     instructions: "Look at the menu.", brief: lane.brief,
     checks: lane.brief.checks.map((one) => answers.find((answer) => answer.id === one.id) ?? { ...one, status: "not checked", note: "", findings: [] }),
     findings: [], summary: "Done here.", turns: 5, sessions: 1,
-    devices: lane.brief.devices.map((one) => ({ ...one, sessions: one.id === device ? [1] : [] })),
+    // One browser session on its first device for each answer to a cookie notice that is to be given there.
+    devices: lane.brief.devices.map((one) => ({ ...one, sessions: one.id === device ? casesOn(lane.brief, one.id).map((_answer, at) => at + 1) : [] })),
     steps: Array.from({ length: count }, (_, index) => ({ tool: "scroll", input: {}, ok: true, summary: `Step ${index + 1} on ${device}` })),
     refused: [], refusedNotListed: 0, refusedNotListedMay: 0, declined: [], startedAt: "2026-12-24T10:00:00.000Z", durationMs: 1_000, briefMs: 100, startPath: "/",
     ...rest,
@@ -538,11 +539,52 @@ describe("putting the parts together", () => {
     assert.match(look(briefOf(8, 1, { cookies: both }), 4).others[0]!, /^With cookies accepted: holds\. Fine\. With cookies refused: holds\. Fine\.$/);
   });
 
+  test("a check is not said to be done after an answer to a cookie notice that its part had no browser session for", () => {
+    /** The checks as the parts leave them, each seen on every device of its part that it is asked for on. `sessions`: how many each part had on each of its devices. */
+    const put = (brief: Brief, sessions: number[][], status: Check["status"] = "holds") => {
+      const parts = lanesOf(brief, 2);
+      const outcomes = parts.map((lane, part) => {
+        const devices = lane.brief.devices.map((one, index) => ({ ...one, sessions: Array.from({ length: sessions[part]![index]! }, (_one, at) => 10 * index + at + 1) }));
+        const looked = devices.filter((one) => one.sessions.length > 0).map(({ id }) => id);
+        return { lane, outcome: outcomeOf(lane, { devices, answers: lane.brief.checks.map((one) => check(one.id, status, status === "not checked" ? "" : "Fine.", { devices: looked.filter((id) => one.askedOnly?.devices?.includes(id) ?? true) })) }) };
+      });
+      return { shares: shown(parts), checks: mergeOutcomes(brief, outcomes).checks };
+    };
+    const onPhone = briefOf(2, 0, { on: [wide, phone], cookies: [said("accept"), { ...said("reject"), devices: ["d2"] }] });
+
+    // Two answers on the phone, and one browser session: it was seen there, after one of them or after none.
+    const one = put(onPhone, [[1], [1]]);
+    assert.deepEqual(one.shares, ["d1 | accept | c1 c2", "d2 | accept+reject | c1 c2"]);
+    assert.equal(one.checks[0]!.note, "On desktop, 1280×800, with cookies accepted: holds. Fine. On phone, 412×839: holds. Not each is known to have been tried there: with cookies accepted and with cookies refused. Fine.");
+    assert.deepEqual([one.checks[0]!.status, one.checks[0]!.devices], ["holds", ["d1", "d2"]], "a notice does not always come up");
+    // With a session for each, it is said after which.
+    assert.equal(put(onPhone, [[1], [2]]).checks[0]!.note, "On desktop, 1280×800, with cookies accepted: holds. Fine. On phone, 412×839, with cookies accepted and with cookies refused: holds. Fine.");
+    // Of a part that never came to it nothing is claimed, and nothing is said.
+    assert.doesNotMatch(put(onPhone, [[1], [1]], "not checked").checks[0]!.note, /known to have been tried/);
+
+    // A check for one of the two answers: which the one session was for is not known. One that this part alone has says so as well.
+    const refused = put(narrowed(onPhone, { c2: { devices: ["d2"], cookies: ["reject"] } }), [[1], [1]]);
+    assert.equal(refused.checks[1]!.note, "On phone, 412×839: holds. Not known to have been tried there with cookies refused. Fine.");
+    assert.equal(put(narrowed(onPhone, { c2: { devices: ["d2"], cookies: ["reject"] } }), [[1], [2]]).checks[1]!.note, "Fine.");
+
+    // On one device the label has nothing else to go by than how often it was looked at.
+    const three = briefOf(1, 0, { cookies: [said("accept"), said("reject"), said("manage")] });
+    assert.equal(put(three, [[1], [1]]).checks[0]!.note, "In 1 browser session: holds. Not each is known to have been tried: with cookies accepted and with cookies refused. Fine. With cookies chosen in the notice's settings: holds. Fine.");
+    assert.equal(put(three, [[2], [1]]).checks[0]!.note, "With cookies accepted and with cookies refused: holds. Fine. With cookies chosen in the notice's settings: holds. Fine.");
+    assert.match(put(three, [[0], [1]], "could not tell").checks[0]!.note, /^With cookies accepted and with cookies refused: could not tell\. Not each is known to have been tried: /);
+
+    // Of two devices of one part, that one is named which had too few.
+    const four = briefOf(1, 0, { on: [wide, phone, tablet, small], cookies: [said("accept"), { ...said("reject"), devices: ["d2"] }] });
+    const two = put(four, [[1, 1], [1, 1]]);
+    assert.deepEqual(two.shares, ["d1+d2 | accept+reject | c1", "d3+d4 | accept | c1"]);
+    assert.equal(two.checks[0]!.note, "On desktop, 1280×800 and phone, 412×839: holds. Not each is known to have been tried on phone, 412×839: with cookies accepted and with cookies refused. Fine. On desktop, 800×1000 and phone, 360×700, with cookies accepted: holds. Fine.");
+  });
+
   test("what several parts say of a check is said of the devices and the answers it was asked for on and after, and of no other of theirs", () => {
     const brief = narrowed(briefOf(3, 0, { on: [wide, tablet, phone], cookies: [said("accept"), said("reject")] }), { c1: { devices: ["d1", "d3"] }, c2: { cookies: ["reject"] } });
     const parts = lanesOf(brief, 2);
     assert.deepEqual(shown(parts), ["d1+d2 | accept+reject | c1 c2 c3", "d3 | accept+reject | c1 c2 c3"]);
-    const { checks, devices } = mergeOutcomes(brief, parts.map((lane) => ({ lane, outcome: outcomeOf(lane, { devices: lane.brief.devices.map((one, index) => ({ ...one, sessions: [index + 1] })), answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.", { devices: lane.brief.devices.map(({ id }) => id).filter((id) => one.askedOnly?.devices?.includes(id) ?? true) })) }) })));
+    const { checks, devices } = mergeOutcomes(brief, parts.map((lane) => ({ lane, outcome: outcomeOf(lane, { devices: lane.brief.devices.map((one, index) => ({ ...one, sessions: [2 * index + 1, 2 * index + 2] })), answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.", { devices: lane.brief.devices.map(({ id }) => id).filter((id) => one.askedOnly?.devices?.includes(id) ?? true) })) }) })));
     assert.deepEqual(checks.map((one) => one.note), [
       "On desktop, 1280×800: holds. Fine. On phone, 412×839: holds. Fine.",
       "On desktop, 1280×800 and desktop, 800×1000: holds. Fine. On phone, 412×839: holds. Fine.",

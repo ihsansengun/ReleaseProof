@@ -151,6 +151,10 @@ const clip = (words: string, most: number): string => (words.length > most ? `${
 const devicesInWords = ({ brief }: Lane): string => `on ${brief.devices.map(deviceWords).join(" and ")}`;
 const cookiesInWords = ({ brief }: Lane): string => [...new Set(brief.cookies?.map((one) => COOKIES_SAID[one.answer]))].join(" and ");
 
+/** The answers to a cookie notice that a part has to give on one of its devices, and in how many browser sessions it looked at the website there. A notice is answered once in each: with fewer of them than answers, which were given is not known. */
+const answersIn = ({ brief }: Lane, device: string): CookieAnswer["answer"][] => casesOn(brief, device).filter((answer) => answer !== undefined);
+const sessionsOn = ({ devices }: Pick<AgentOutcome, "devices">, device: string): number | undefined => devices.find((one) => one.id === device)?.sessions.length;
+
 /** What a part has of its devices and its answers to a cookie notice for one check: those the check is asked for on and after. */
 function forCheck({ askedOnly }: Brief["checks"][number], { brief }: Lane): Lane {
   const devices = brief.devices.filter(({ id }) => askedAfter({ askedOnly }, brief.cookies, id).length > 0);
@@ -261,8 +265,20 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     return { ...kept, seen: `${sentence(kept.seen)} (Also recorded ${others.map(({ part }) => names[part]).join("; ")}.)`, also: others.map(seenAs) };
   });
 
-  /** Where a part looked: on what, and after which answer to a cookie notice. */
-  const placeOf = (lane: Lane, part: number): string => [brief.devices.length > 1 ? devicesInWords(lane) : "", cookiesInWords(lane)].filter(Boolean).join(", ") || names[part]!;
+  const several = brief.devices.length > 1;
+  /** Where a part looked: on what, and after which answer to a cookie notice. Not after which, where that is not known (`unsure`): on the only device of a test how often it was looked at tells it from the others. */
+  const placeOf = (lane: Lane, part: number, unsure: boolean): string => {
+    const sessions = sessionsOn(outcomes[part]!, lane.brief.devices[0]!.id) ?? 0;
+    const after = !unsure ? cookiesInWords(lane) : several || sessions === 0 ? "" : `in ${sessions} browser session${sessions === 1 ? "" : "s"}`;
+    return [several ? devicesInWords(lane) : "", after].filter(Boolean).join(", ") || names[part]!;
+  };
+  /** What is said of a check on the devices of a part where it is not known after which of the answers it was looked at (`unsure`). "" for none. */
+  const untriedWords = (check: Brief["checks"][number], { brief: { cookies, devices } }: Lane, unsure: readonly Device[]): string => {
+    const after = [...new Set(unsure.flatMap(({ id }) => askedAfter(check, cookies, id)))].flatMap((answer) => (answer === undefined ? [] : [COOKIES_SAID[answer]]));
+    if (after.length === 0) return "";
+    const where = unsure.length < devices.length ? ` on ${unsure.map(deviceWords).join(" and ")}` : several ? " there" : "";
+    return after.length === 1 ? ` Not known to have been tried${where} ${after[0]}.` : ` Not each is known to have been tried${where}: ${after.join(" and ")}.`;
+  };
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
   const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)").replace(NOT_SEEN, "(Its answer that it holds named nothing seen on $1.)");
   /** A part's note in two: its agent's words, and the sentence of the run's own that code put after them, "" where there is none. What has to be cut is cut from the first alone. */
@@ -278,7 +294,9 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       const [seen, unseen] = [true, false].map((named) => asked.brief.devices.filter(({ id }) => (answer.devices?.includes(id) ?? false) === named)) as [Device[], Device[]];
       // It is said of what was looked at. Where nothing seen is named, of all that the part had for it: that says no more than it could.
       const some = answer.status !== "not checked" && seen.length > 0 && unseen.length > 0;
-      return [{ part, lane: asked, on: some ? forCheck(check, { brief: { ...lane.brief, devices: seen } }) : asked, unseen, some, half: NOT_SEEN.test(answer.note), answer, stopped: outcome.stopped }];
+      const on = some ? forCheck(check, { brief: { ...lane.brief, devices: seen } }) : asked;
+      const unsure = answer.status === "not checked" ? [] : on.brief.devices.filter(({ id }) => (sessionsOn(outcome, id) ?? 0) < answersIn(lane, id).length);
+      return [{ part, lane: asked, on, unsure, unseen, some, half: NOT_SEEN.test(answer.note), answer, stopped: outcome.stopped }];
     });
     // A problem with it that a part recorded which was not given the item counts against it as one of its own parts' does.
     const fromOthers = [...new Set(outcomes.flatMap((outcome, part) => (having.some((one) => one.part === part) ? [] : outcome.findings.flatMap((finding) => (finding.checkId === check.id && !finding.ownRefusal ? renumbered[part]!.get(finding.id)! : [])))))].sort((one, other) => one - other);
@@ -294,8 +312,8 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     if (having.length === 0) return { ...check, status: "not checked", note: "", findings: [] };
     // A look for any problem is done after one answer to a cookie notice alone (`lanesOf`): what it says is of that answer, and the others are named.
     const left = having.map(({ lane }) => notGivenAfter(check, brief, lane, having.map((one) => one.lane)));
-    const someLeft = left.some((words) => words !== "");
-    if (having.length === 1 && !someLeft) {
+    const byPlace = left.some((words) => words !== "") || having.some(({ unsure }) => unsure.length > 0);
+    if (having.length === 1 && !byPlace) {
       const { part, answer } = having[0]!;
       const { words, own } = inTwo(part, answer.note);
       return told({ ...answer, note: [clip(words, NOTE_MOST), own].filter(Boolean).join(" "), findings: linked });
@@ -308,13 +326,12 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     const devices = devicesOf(status === "does not hold" ? said(status) : answered);
     const otherwiseOn = devicesOf(answered).filter((id) => !devices.includes(id));
 
-    const several = brief.devices.length > 1;
-    const labels = someLeft ? having.map(({ on, part }) => placeOf(on, part)) : partsInWords(having.map(({ on }) => on));
+    const labels = byPlace ? having.map(({ on, part, unsure }) => placeOf(on, part, unsure.length > 0)) : partsInWords(having.map(({ on }) => on));
     const pieces = having
-      .map(({ part, answer, stopped, unseen, some, half }, index) => {
+      .map(({ part, answer, stopped, on, unsure, unseen, some, half }, index) => {
         // An answer that it holds, of some of its devices alone, is one all the same on those it was seen on.
         const how = some && half ? "holds" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
-        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}${some ? ` Not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
+        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}${untriedWords(check, on, unsure)}${some ? ` Not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
       })
       .sort((one, other) => Number(other.first) - Number(one.first));
     const room = fairly(pieces.map(({ words }) => words.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
@@ -394,8 +411,8 @@ function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
   const gaps = brief.devices.flatMap((device) => {
     const where = several ? `on ${deviceWords(device)}, ` : "";
     const had = parts.flatMap(({ lane, outcome }) => {
-      const answers = casesOn(lane.brief, device.id).filter((answer) => answer !== undefined);
-      const sessions = outcome.devices.find((one) => one.id === device.id)?.sessions.length;
+      const answers = answersIn(lane, device.id);
+      const sessions = sessionsOn(outcome, device.id);
       return sessions === undefined || answers.length === 0 ? [] : [{ answers, sessions }];
     });
     if (had.every(({ sessions }) => sessions === 0)) return [];
