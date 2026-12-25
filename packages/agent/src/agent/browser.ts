@@ -139,7 +139,7 @@ class Failed extends Error {
 }
 
 /** What the agent is told of a press that leads elsewhere by now, where it has no address to open by itself. */
-const PRESS_IT_AGAIN = "See what the page did, and press it again only if you mean where it leads now.";
+const PRESS_IT_AGAIN = "Press it again only if you mean where that goes now.";
 /** What the report lists a refused step as. Fixed words: nothing of the page, and no address. */
 const DECLINED = {
   otherSite: "A link or an address of another website was not opened: this test stays on the website under test.",
