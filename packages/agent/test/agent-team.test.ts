@@ -9,12 +9,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
-import type { Brief, BriefDraft, CookieAnswer } from "../src/agent/brief.ts";
+import { askedAfter, BriefDraft, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "../src/agent/brief.ts";
 import { MEMBERS } from "../src/agent/browser.ts";
-import { AT_ODDS, EVIDENCE_DIR, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
+import { AT_ODDS, calledFor, EVIDENCE_DIR, notOnEach, OWN_DOING, SEEN_ELSEWHERE, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { freshOf, lanesOf, mergeOutcomes, turnsOf, type Lane } from "../src/agent/team.ts";
+import { aheadOf, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
+import { MOST_BYTES, Views } from "../src/agent/views.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
 import { LiveLog } from "../src/live.ts";
@@ -25,7 +26,7 @@ const wide = { kind: "desktop" as const, width: null, height: null, model: null 
 const tablet = { kind: "desktop" as const, width: 800, height: 1000, model: null };
 const phone = { kind: "phone" as const, width: null, height: null, model: null };
 const small = { kind: "phone" as const, width: 360, height: 700, model: null };
-const said = (answer: CookieAnswer["answer"], words = ""): CookieAnswer => ({ answer, words });
+const said = (answer: CookieAnswer["answer"], words = ""): Omit<CookieAnswer, "devices"> => ({ answer, words });
 /** A brief with so many checks to confirm, and so many problems to look for after them. */
 const briefOf = (verify: number, report = 0, more: Partial<Brief> & { on?: Parameters<typeof devicesOf>[0] } = {}): Brief => {
   const { on = [], ...rest } = more;
@@ -41,9 +42,164 @@ const briefOf = (verify: number, report = 0, more: Partial<Brief> & { on?: Param
     ...rest,
   };
 };
+/** The same brief with some of its checks read as asked for in some places alone. */
+const narrowed = (brief: Brief, only: Record<string, AskedOnly>): Brief => ({ ...brief, checks: brief.checks.map((one) => (only[one.id] ? { ...one, askedOnly: only[one.id]! } : one)) });
 /** The parts of a test in a line each: "d1 accept c1 c2". */
 const shown = (lanes: readonly Lane[]): string[] =>
   lanes.map(({ brief }) => [brief.devices.map((one) => one.id).join("+"), ...(brief.cookies ? [[...new Set(brief.cookies.map((one) => one.answer))].join("+")] : []), brief.checks.map((one) => one.id).join(" "), ...(brief.cleanEach ? ["clean"] : [])].join(" | "));
+
+/** A place in the reader's list of devices, or in that of answers to a cookie notice: a position counted from 1 alone, with what stands there then put beside it, or both as they are. */
+type OnDevice = number | { position: number; kind: "desktop" | "phone" };
+type AfterAnswer = number | { position: number; answer: CookieAnswer["answer"] };
+/** What the reader answers of one test, with where each thing is asked for. All of it is empty where a test here does not say. */
+type Reading = Partial<Omit<BriefDraft, "checks" | "cookies">> & { checks?: { text: string; kind: "verify" | "report"; devices?: OnDevice[]; cookies?: AfterAnswer[] }[]; cookies?: { answer: CookieAnswer["answer"]; words: string; devices?: OnDevice[] }[] };
+const draftOf = ({ checks = [{ text: "The menu opens.", kind: "verify" }], cookies = [], devices = [], ...more }: Reading = {}) => {
+  const onDevices = (places: OnDevice[] = []) => places.map((one) => (typeof one === "number" ? { position: one, kind: devices[one - 1]?.kind ?? ("desktop" as const) } : one));
+  const afterAnswers = (places: AfterAnswer[] = []) => places.map((one) => (typeof one === "number" ? { position: one, answer: cookies[one - 1]?.answer ?? ("accept" as const) } : one));
+  return {
+    ...{ summary: "Look at the menu", stayOnStartPage: false, noFormSubmission: false, noLookups: false, cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...more },
+    devices,
+    checks: checks.map((one) => ({ ...one, devices: onDevices(one.devices), cookies: afterAnswers(one.cookies) })),
+    cookies: cookies.map((one) => ({ ...one, devices: onDevices(one.devices) })),
+  };
+};
+/** Has instructions read by a reader that answers so. Gives back the brief, and what the reader was asked. */
+const readAs = async (reading: Reading, several?: boolean): Promise<{ brief: Brief; asked: TaskJob<unknown> }> => {
+  const jobs: TaskJob<unknown>[] = [];
+  const driver = { task: async (job: TaskJob<unknown>) => (jobs.push(job), job.schema.parse(draftOf(reading))) } as unknown as Driver;
+  const brief = await readBrief(driver, "Look at the menu.", "/", ...(several === undefined ? [] : [several]));
+  return { brief, asked: jobs[0]! };
+};
+
+/** An invented shop's list, as such lists are written, with what a careful reader makes of it: a desktop and a phone, accepting and refusing. */
+const shopList: { reading: Reading; cases: Record<string, string> } = {
+  reading: {
+    devices: [wide, phone],
+    cookies: [{ answer: "accept", words: "Accept all" }, { answer: "reject", words: "Reject all" }],
+    checks: [
+      { text: "The logo leads back to the homepage.", kind: "verify" },
+      { text: "The main menu opens and closes.", kind: "verify" },
+      { text: "Pointing at a category opens the panel under it.", kind: "verify", devices: [1], cookies: [1] },
+      { text: "The video on the homepage plays.", kind: "verify", devices: [1], cookies: [1] },
+      { text: "The chat button appears.", kind: "verify", devices: [1], cookies: [1] },
+      { text: "The menu opens from the button at the top.", kind: "verify", devices: [2] },
+      { text: "The filters open over the whole window.", kind: "verify", devices: [2] },
+      { text: "The call button stays at the bottom.", kind: "verify", devices: [2] },
+      { text: "The video shows a placeholder.", kind: "verify", devices: [1], cookies: [2] },
+      { text: "The basket keeps what was put in it.", kind: "verify" },
+    ],
+  },
+  cases: Object.fromEntries(["c1", "c2", "c10"].map((id) => [id, "desktop accept, desktop refuse, phone accept, phone refuse"]).concat(["c3", "c4", "c5"].map((id) => [id, "desktop accept"]), ["c6", "c7", "c8"].map((id) => [id, "phone accept, phone refuse"]), [["c9", "desktop refuse"]])),
+};
+
+describe("where each thing is asked for", () => {
+  const checks = (...asked: { devices?: OnDevice[]; cookies?: AfterAnswer[] }[]) => asked.map((one, index) => ({ text: `Item ${index + 1}.`, kind: "verify" as const, ...one }));
+  const both = [said("accept"), said("reject")];
+  const only = (brief: Brief) => brief.checks.map((check) => check.askedOnly);
+
+  test("it is asked of the reader only where a test may have several browsers: with one, the request is what it always was", async () => {
+    const reading = { devices: [wide, phone], cookies: [{ ...both[0]!, devices: [1] }, both[1]!], checks: checks({ devices: [2], cookies: [1] }) };
+    const [none, one, several] = [await readAs(reading), await readAs(reading, false), await readAs(reading, true)];
+    for (const { asked, brief } of [none, one]) {
+      assert.equal(asked.schema, BriefDraft);
+      assert.doesNotMatch(asked.instructions, /position|askedOnly|checks\[\]|counted from/);
+      assert.deepEqual([only(brief), brief.cookies], [[undefined], both]);
+      assert.deepEqual([Object.keys(brief.checks[0]!), Object.keys(brief.cookies![0]!)], [["id", "text", "kind"], ["answer", "words"]]);
+    }
+    // What is added is added in one piece, and nothing else is another word.
+    const [before, after] = [none.asked.instructions, several.asked.instructions];
+    let same = 0;
+    while (before[same] === after[same]) same += 1;
+    const added = after.slice(same, same + after.length - before.length);
+    assert.equal(after.slice(0, same) + after.slice(same + added.length), before);
+    for (const words of ["checks[].devices", "checks[].cookies", "cookies[].devices", "counted from 1", '{ "position": 2, "kind": "phone" }', '{ "position": 1, "answer": "accept" }', "on mobile too", "regardless of whether cookies are accepted", '"same as above", "see above" or "as before"', "write out in the check's text"]) assert.equal(added.includes(words), true, words);
+    assert.deepEqual([several.asked.input, several.asked.name], [none.asked.input, none.asked.name]);
+    // The lists that are pointed into are written before what points into them.
+    const keys = Object.keys((several.asked.schema as typeof BriefDraft).shape);
+    assert.deepEqual([...keys].sort(), Object.keys(BriefDraft.shape).sort());
+    assert.equal(keys.indexOf("devices") < keys.indexOf("cookies") && keys.indexOf("cookies") < keys.indexOf("checks"), true, keys.join(" "));
+  });
+
+  test("a check is asked for on the devices and after the answers it names, and an empty list, or one that names them all, is no narrowing", async () => {
+    const { brief } = await readAs({ devices: [wide, phone], cookies: both, checks: checks({}, { devices: [2] }, { cookies: [2] }, { devices: [1], cookies: [1] }, { devices: [2, 1], cookies: [1, 2] }, { devices: [2, 2] }) }, true);
+    assert.deepEqual(only(brief), [undefined, { devices: ["d2"] }, { cookies: ["reject"] }, { devices: ["d1"], cookies: ["accept"] }, undefined, { devices: ["d2"] }]);
+    assert.equal("askedOnly" in brief.checks[0]!, false);
+    assert.equal(brief.placesDropped, undefined);
+    const cases = brief.checks.map((check) => brief.devices.map(({ id }) => askedAfter(check, brief.cookies, id).join("+")).join(" | "));
+    assert.deepEqual(cases, ["accept+reject | accept+reject", " | accept+reject", "reject | reject", "accept | ", "accept+reject | accept+reject", " | accept+reject"]);
+  });
+
+  test("an answer to a cookie notice is asked for on the devices it names, and a device may be left with none", async () => {
+    const { brief } = await readAs({ devices: [wide, phone, tablet], cookies: [{ ...said("accept"), devices: [1] }, { ...said("accept"), devices: [2] }, { ...said("reject"), devices: [1, 2, 3] }], checks: checks({}, { cookies: [1] }) }, true);
+    assert.deepEqual(brief.cookies, [{ ...said("accept"), devices: ["d1"] }, { ...said("accept"), devices: ["d2"] }, said("reject")]);
+    // The answer is what a check is asked for after: accepting is, on each device where that is asked for.
+    assert.deepEqual(only(brief), [undefined, { cookies: ["accept"] }]);
+    assert.deepEqual(brief.checks.map((check) => brief.devices.map(({ id }) => askedAfter(check, brief.cookies, id))), [[["accept", "reject"], ["accept", "reject"], ["reject"]], [["accept"], ["accept"], []]]);
+    const alone = (await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [1] }], checks: checks({}, { cookies: [1] }) }, true)).brief;
+    assert.deepEqual([only(alone), alone.placesDropped], [[undefined, { cookies: ["accept"] }], undefined]);
+    assert.deepEqual(alone.checks.map((check) => alone.devices.map(({ id }) => askedAfter(check, alone.cookies, id))), [[["accept"], [undefined]], [["accept"], []]]);
+  });
+
+  test("devices that come to one window are one, and those after them keep their own", async () => {
+    const pixel = { ...phone, model: "Pixel 7" };
+    const { brief } = await readAs({ devices: [phone, wide, pixel, { ...wide, width: 5_000 }, { ...wide, width: 1920 }, small], checks: checks({ devices: [1] }, { devices: [3] }, { devices: [2] }, { devices: [4] }, { devices: [5] }, { devices: [6] }, { devices: [4, 6] }) }, true);
+    assert.deepEqual(brief.devices.map((one) => [one.id, one.kind, one.width]), [["d1", "phone", 412], ["d2", "desktop", 1280], ["d3", "desktop", 1920], ["d4", "phone", 360]]);
+    assert.deepEqual(only(brief).map((one) => one?.devices?.join(" ")), ["d1", "d1", "d2", "d3", "d3", "d4", "d3 d4"]);
+  });
+
+  test("a reading that does not fit the test narrows nothing: the check is asked for everywhere, and it is said", async () => {
+    const five = [wide, tablet, phone, small, { ...wide, width: 1000 }];
+    const seven = [...both, ...both, ...both, said("manage")];
+    const broken: [string, Reading][] = [
+      ["a device that is not in the list", { devices: [wide, phone], cookies: both, checks: checks({ devices: [3], cookies: [1] }) }],
+      ["one of two that is not", { devices: [wide, phone], cookies: both, checks: checks({ devices: [2, 7] }) }],
+      ["an answer that is not in the list", { devices: [wide, phone], cookies: both, checks: checks({ devices: [2], cookies: [3] }) }],
+      ["a place below the list", { devices: [wide, phone], cookies: both, checks: checks({ devices: [-1] }) }],
+      ["half a place", { devices: [wide, phone], cookies: both, checks: checks({ devices: [1.5] }) }],
+      ["a device where none is named", { cookies: both, checks: checks({ devices: [1] }) }],
+      ["an answer where none is named", { devices: [wide, phone], checks: checks({ cookies: [1] }) }],
+      ["a device past the most a test takes", { devices: five, checks: checks({ devices: [5] }) }],
+      ["one of two past the most", { devices: five, checks: checks({ devices: [1, 5] }) }],
+      ["an answer past the most a test takes", { devices: [wide, phone], cookies: seven, checks: checks({ cookies: [7] }) }],
+      ["no case left", { devices: [wide, phone], cookies: [{ ...said("accept"), devices: [1] }, { ...said("reject"), devices: [2] }], checks: checks({ devices: [2], cookies: [1] }) }],
+    ];
+    for (const [name, reading] of broken) {
+      const { brief } = await readAs({ ...reading, checks: [...reading.checks!, ...checks({})] }, true);
+      assert.deepEqual([only(brief), brief.placesDropped], [[undefined, undefined], { checks: ["c1"] }], name);
+    }
+    // Of an answer to a cookie notice the same, and a check that is asked for after it stays asked for after it.
+    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [3] }, { ...said("reject"), devices: [2] }], checks: checks({ cookies: [1] }) }, true);
+    assert.deepEqual([brief.cookies, only(brief), brief.placesDropped], [[said("accept"), { ...said("reject"), devices: ["d2"] }], [{ cookies: ["accept"] }], { cookies: ["accept"] }]);
+  });
+
+  test("a reader that counted from 0 is not believed in any of its places", async () => {
+    // Its 1 is the second of a list. Taken as the first, the check would be asked for on the wrong device, and nothing would show it.
+    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [1] }, said("reject")], checks: checks({ devices: [1] }, { devices: [0] }, {}) }, true);
+    assert.deepEqual([only(brief), brief.cookies, brief.placesDropped], [[undefined, undefined, undefined], both, { checks: ["c1", "c2"], cookies: ["accept"] }]);
+    assert.deepEqual((await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [0] }, said("reject")], checks: checks({ devices: [1] }) }, true)).brief.placesDropped, { checks: ["c1"], cookies: ["accept"] });
+  });
+
+  test("a place where something else stands than the reader says is not taken, and it is said", async () => {
+    // A reader that counts from 0 and has no use for the first of a list writes no 0. What it names beside each position shows it.
+    const lists = { devices: [wide, phone, tablet], cookies: both };
+    const broken: [string, Reading["checks"]][] = [
+      ["the phone, at the place of the desktop", checks({ devices: [{ position: 1, kind: "phone" }] })],
+      ["one of two devices", checks({ devices: [{ position: 1, kind: "desktop" }, { position: 2, kind: "desktop" }] })],
+      ["to refuse, at the place of accepting", checks({ devices: [2], cookies: [{ position: 1, answer: "reject" }] })],
+    ];
+    for (const [name, asked] of broken) {
+      const { brief } = await readAs({ ...lists, checks: [...asked!, ...checks({ devices: [2], cookies: [2] })] }, true);
+      assert.deepEqual([only(brief), brief.placesDropped], [[undefined, { devices: ["d2"], cookies: ["reject"] }], { checks: ["c1"] }], name);
+    }
+    const { brief } = await readAs({ devices: [wide, phone], cookies: [{ ...said("accept"), devices: [{ position: 1, kind: "phone" }] }, { ...said("reject"), devices: [2] }], checks: checks({}) }, true);
+    assert.deepEqual([brief.cookies, brief.placesDropped], [[said("accept"), { ...said("reject"), devices: ["d2"] }], { cookies: ["accept"] }]);
+  });
+
+  test("a check without words is left out, and the others keep where they are asked for", async () => {
+    const { brief } = await readAs({ devices: [wide, phone], checks: [{ text: "  ", kind: "verify", devices: [9] }, ...checks({ devices: [2] }), ...checks(...Array.from({ length: 35 }, () => ({ devices: [1] })))] }, true);
+    assert.deepEqual([brief.checks.length, brief.checksLeftOut, brief.checks[0]!.askedOnly, brief.checks[29]!.askedOnly, brief.placesDropped], [30, 6, { devices: ["d2"] }, { devices: ["d1"] }, undefined]);
+  });
+});
 
 describe("sharing a test out", () => {
   const both = [said("accept"), said("reject")];
@@ -61,9 +217,19 @@ describe("sharing a test out", () => {
     { name: "looks for problems alone: never shared, whatever the answers", brief: briefOf(0, 3, { cookies: both }), most: 8, lanes: ["d1 | accept+reject | c1 c2 c3"] },
     { name: "a clean browser for each check: one each, and the rest shared out", brief: briefOf(5, 0, { cleanEach: true }), most: 3, lanes: ["d1 | c1 c2 | clean", "d1 | c3 c4 | clean", "d1 | c5"] },
     { name: "a clean browser for each check, as many as there are", brief: briefOf(2, 1, { cleanEach: true }), most: 8, lanes: ["d1 | c3", "d1 | c1", "d1 | c2"] },
-    { name: "an answer said of one kind of device alone is not given on the other", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept all cookies on desktop"), said("reject", "on mobile, refuse")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | reject | c1 c2"] },
-    { name: "an answer whose words could mean either is given on both", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept, but not on mobile"), said("reject", "refuse on desktop and phone")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d1 | reject | c1 c2", "d2 | accept | c1 c2", "d2 | reject | c1 c2"] },
-    { name: "a device that no answer is said of has none", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept all cookies on desktop")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | c1 c2"] },
+    { name: "an answer asked for on one device alone is not given on the other", brief: briefOf(2, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }, { ...said("reject"), devices: ["d2"] }] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | reject | c1 c2"] },
+    { name: "whatever the words of an answer are, it is given on every device where the reading narrows nothing", brief: briefOf(2, 0, { on: [wide, phone], cookies: [said("accept", "accept all cookies on desktop"), said("reject", "on mobile, refuse")] }), most: 8, lanes: ["d1 | accept | c1 c2", "d1 | reject | c1 c2", "d2 | accept | c1 c2", "d2 | reject | c1 c2"] },
+    { name: "a device that no answer is asked for on is looked at with none", brief: briefOf(2, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }] }), most: 8, lanes: ["d1 | accept | c1 c2", "d2 | c1 c2"] },
+    { name: "checks asked for on one device alone, and after one answer alone, go to no other", brief: narrowed(briefOf(5, 0, { on: [wide, phone], cookies: both }), { c2: { devices: ["d2"] }, c3: { cookies: ["reject"] }, c4: { devices: ["d1"], cookies: ["accept"] } }), most: 4, lanes: ["d1 | accept | c1 c4 c5", "d1 | reject | c1 c3 c5", "d2 | accept | c1 c2 c5", "d2 | reject | c1 c2 c3 c5"] },
+    { name: "the same with two: each browser has the checks of its device", brief: narrowed(briefOf(5, 0, { on: [wide, phone], cookies: both }), { c2: { devices: ["d2"] }, c3: { cookies: ["reject"] }, c4: { devices: ["d1"], cookies: ["accept"] } }), most: 2, lanes: ["d1 | accept+reject | c1 c3 c4 c5", "d2 | accept+reject | c1 c2 c3 c5"] },
+    { name: "a device and an answer that nothing is asked for after there have no browser", brief: narrowed(briefOf(2, 0, { on: [wide, phone], cookies: both }), { c1: { devices: ["d2"] }, c2: { devices: ["d1"], cookies: ["accept"] } }), most: 8, lanes: ["d1 | accept | c2", "d2 | accept | c1", "d2 | reject | c1"] },
+    { name: "a device that nothing is asked for on has no browser", brief: narrowed(briefOf(2, 0, { on: [wide, phone], cookies: both }), { c1: { devices: ["d2"] }, c2: { devices: ["d2"] } }), most: 2, lanes: ["d2 | accept | c1 c2", "d2 | reject | c1 c2"] },
+    { name: "where all of it is one case, the test is one browser's, on the device it is asked for on alone", brief: narrowed(briefOf(2, 0, { on: [wide, phone] }), { c1: { devices: ["d2"] }, c2: { devices: ["d2"] } }), most: 8, lanes: ["d2 | c1 c2"] },
+    { name: "and without the answers to a cookie notice that are asked for on the other alone", brief: narrowed(briefOf(2, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }, { ...said("reject"), devices: ["d2"] }] }), { c1: { devices: ["d2"] }, c2: { devices: ["d2"] } }), most: 8, lanes: ["d2 | reject | c1 c2"] },
+    { name: "with none at all where they all are", brief: narrowed(briefOf(2, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }] }), { c1: { devices: ["d2"] }, c2: { devices: ["d2"] } }), most: 8, lanes: ["d2 | c1 c2"] },
+    { name: "a look for problems is done after the first answer it is asked for after", brief: narrowed(briefOf(2, 2, { on: [wide, phone], cookies: both }), { c3: { cookies: ["reject"] }, c4: { devices: ["d2"] } }), most: 4, lanes: ["d1 | accept | c1 c2", "d1 | reject | c1 c2 c3", "d2 | accept | c1 c2 c4", "d2 | reject | c1 c2 c3"] },
+    { name: "looks for problems alone, each with the answers it is asked for after", brief: narrowed(briefOf(0, 2, { on: [wide, phone], cookies: both }), { c1: { devices: ["d1"], cookies: ["reject"] }, c2: { devices: ["d2"] } }), most: 8, lanes: ["d1 | reject | c1", "d2 | accept+reject | c2"] },
+    { name: "a clean browser for each check goes by where each is asked for", brief: narrowed(briefOf(3, 0, { on: [wide, phone], cleanEach: true }), { c1: { devices: ["d1"] }, c3: { devices: ["d2"] } }), most: 8, lanes: ["d1 | c1", "d1 | c2", "d2 | c2", "d2 | c3"] },
   ];
   for (const { name, brief, most, lanes } of cases) test(name, () => assert.deepEqual(shown(lanesOf(brief, most)), lanes));
 
@@ -76,10 +242,10 @@ describe("sharing a test out", () => {
   });
 
   test("each part has every limit of the instructions, and nothing of what was left out of the test", () => {
-    const brief = briefOf(12, 0, { noLookups: true, stayOnStartPage: true, checksLeftOut: 2, devicesLeftOut: 1 });
+    const brief = briefOf(12, 0, { noLookups: true, stayOnStartPage: true, checksLeftOut: 2, devicesLeftOut: 1, placesDropped: { checks: ["c1"] } });
     for (const lane of lanesOf(brief, 4)) {
       assert.deepEqual([lane.brief.stayOnStartPage, lane.brief.noFormSubmission, lane.brief.noLookups, lane.brief.otherLimits, lane.brief.unclear, lane.brief.summary], [true, true, true, ["Do not open the chat."], ["Which menu is meant."], "Look at the menu"]);
-      assert.deepEqual([lane.brief.checksLeftOut, lane.brief.devicesLeftOut], [undefined, undefined]);
+      assert.deepEqual([lane.brief.checksLeftOut, lane.brief.devicesLeftOut, lane.brief.placesDropped], [undefined, undefined, undefined]);
     }
   });
 
@@ -97,10 +263,77 @@ describe("sharing a test out", () => {
               const cells = lanes.flatMap(({ brief: one }) => one.devices.flatMap((device) => one.checks.flatMap((check) => (check.kind === "report" ? [`${device.id} ${check.id}`] : (one.cookies ?? [undefined]).map((answer) => `${device.id} ${answer?.answer} ${check.id}`)))));
               const wanted = brief.devices.flatMap((device) => brief.checks.flatMap((check) => (check.kind === "report" ? [`${device.id} ${check.id}`] : (cookies ?? [undefined]).map((answer) => `${device.id} ${answer?.answer} ${check.id}`))));
               assert.deepEqual([...cells].sort(), [...wanted].sort(), about);
-              for (const lane of lanes) assert.equal(lane.brief.checks.length > 0 && lane.brief.devices.length > 0 && lane.weight > 0, true, about);
+              for (const lane of lanes) assert.equal(lane.brief.checks.length > 0 && lane.brief.devices.length > 0, true, about);
               seen += 1;
             }
     assert.equal(seen, 3 * 4 * 7 * 2 * 8);
+  });
+
+  test("wherever each thing is asked for, each case of each check belongs to exactly one part, and no part is without a check", async () => {
+    // Numbers made up by a rule of their own, the same in every run.
+    let state = 20_261;
+    const below = (most: number): number => {
+      state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+      return Math.floor((state / 2 ** 32) * most);
+    };
+    const oneIn = (many: number): boolean => below(many) === 0;
+    const windows = [wide, phone, tablet, small, { ...phone, model: "Pixel 7" }, { ...wide, width: 1000 }];
+    /** Places in a list of so many: mostly none, or some that are in it, and now and then one that is not. */
+    const places = (many: number): number[] => (oneIn(2) || many === 0 ? (oneIn(60) ? [1] : []) : oneIn(40) ? [many + 1 + below(3)] : Array.from({ length: 1 + below(2) }, () => 1 + below(many)));
+    const met = { narrowed: 0, dropped: 0, shared: 0, whole: 0, spread: 0 };
+    for (let round = 0; round < 4_000; round += 1) {
+      const devices = Array.from({ length: below(7) }, () => windows[below(windows.length)]!);
+      const cookies = Array.from({ length: oneIn(3) ? 0 : 1 + below(oneIn(6) ? 8 : 3) }, () => ({ ...said((["accept", "reject", "manage"] as const)[below(3)]!), devices: places(devices.length) }));
+      const checks = Array.from({ length: 1 + below(oneIn(2) ? 6 : 30) }, (_, index) => ({ text: `Item ${index + 1}.`, kind: oneIn(6) ? ("report" as const) : ("verify" as const), devices: places(devices.length), cookies: places(cookies.length) }));
+      const most = 2 + below(7);
+      const { brief } = await readAs({ devices, cookies, checks, cleanEach: oneIn(4) }, true);
+
+      // What is asked for where, worked out from the reader's answer by the rules as they are written down, and not by the code under test.
+      const windowOf = (one: (typeof windows)[number]): string => JSON.stringify([one.kind, one.width ?? 0, one.height ?? 0]);
+      const kinds = [...new Set((devices.length === 0 ? [wide] : devices).map(windowOf))].slice(0, 4);
+      const idAt = (place: number): string | undefined => (devices[place - 1] && kinds.includes(windowOf(devices[place - 1]!)) ? `d${kinds.indexOf(windowOf(devices[place - 1]!)) + 1}` : undefined);
+      const ways = cookies.slice(0, 6);
+      const everyDevice = kinds.map((_one, index) => `d${index + 1}`);
+      const onWhich = (given: number[]): string[] => (given.length === 0 || given.some((place) => idAt(place) === undefined) ? everyDevice : given.map((place) => idAt(place)!));
+      const everywhere = everyDevice.flatMap((id) => {
+        const there = [...new Set(ways.filter((one) => onWhich(one.devices).includes(id)).map((one) => one.answer))];
+        return there.length === 0 ? [`${id} none`] : there.map((answer) => `${id} ${answer}`);
+      });
+      const wantedOf = (check: (typeof checks)[number]): string[] => {
+        if (check.devices.some((place) => idAt(place) === undefined) || check.cookies.some((place) => ways[place - 1] === undefined)) return everywhere;
+        const some = everywhere.filter((one) => (check.devices.length === 0 || check.devices.some((place) => one.startsWith(`${idAt(place)} `))) && (check.cookies.length === 0 || check.cookies.some((place) => one.endsWith(` ${ways[place - 1]!.answer}`))));
+        return some.length === 0 ? everywhere : some;
+      };
+
+      const lanes = lanesOf(brief, most);
+      const about = JSON.stringify({ round, most, devices: devices.map(windowOf), cookies, checks, lanes: shown(lanes) });
+      assert.equal(lanes.length >= 1 && lanes.length <= most, true, about);
+      const givenTo = lanes.map((lane) => new Map(lane.brief.checks.map((check) => [check.id, lane.brief.devices.flatMap(({ id }) => askedAfter(check, lane.brief.cookies, id).map((answer) => `${id} ${answer ?? "none"}`))])));
+      for (const [index, check] of checks.entries()) {
+        const given = givenTo.map((one) => one.get(`c${index + 1}`) ?? []);
+        const wanted = wantedOf(check);
+        if (check.kind === "verify") assert.deepEqual(given.flat().sort(), [...wanted].sort(), `c${index + 1} ${about}`);
+        else {
+          // A look for problems is done once on each device it is asked for on, after an answer it is asked for after.
+          const on = (some: string[]): string[] => [...new Set(some.map((one) => one.split(" ")[0]!))];
+          assert.deepEqual(given.flatMap(on).sort(), on(wanted).sort(), `c${index + 1} ${about}`);
+          assert.equal(given.flat().every((one) => wanted.includes(one)), true, `c${index + 1} ${about}`);
+        }
+      }
+      for (const given of givenTo) assert.equal(given.size > 0 && [...given.values()].every((one) => one.length > 0), true, `a part, or a check of it, with nothing to do: ${about}`);
+      // No device is given to a part that has nothing to look at there, and no answer to one of several.
+      for (const [part, lane] of lanes.entries()) {
+        const all = [...givenTo[part]!.values()].flat();
+        for (const { id } of lane.brief.devices) assert.equal(all.some((one) => one.startsWith(`${id} `)), true, `${id} ${about}`);
+        if (lanes.length > 1) for (const { answer } of lane.brief.cookies ?? []) assert.equal(all.some((one) => one.endsWith(` ${answer}`)), true, `${answer} ${about}`);
+      }
+      met.narrowed += Number(brief.checks.some((one) => one.askedOnly));
+      met.dropped += Number(brief.placesDropped !== undefined);
+      met[lanes.length > 1 ? "shared" : "whole"] += 1;
+      met.spread += Number(lanes.length > 1 && lanes.some((lane) => lane.brief.devices.length > 1));
+    }
+    // The briefs made up are of every sort that matters here.
+    for (const [sort, count] of Object.entries(met)) assert.equal(count > 200, true, `${sort}: ${count}`);
   });
 });
 
@@ -125,12 +358,14 @@ const DESKTOP_WORDS = "desktop, 1280×800";
 const PHONE_WORDS = "phone, 412×839";
 
 describe("what each part may take", () => {
-  test("turns: a third of a whole test's for each, and the rest by how much work each is", () => {
-    assert.deepEqual(turnsOf([6], 60), [60], "one part has what a test always had");
-    assert.deepEqual(turnsOf([6, 6], 60), [40, 40]);
-    assert.deepEqual(turnsOf([6, 6, 6, 6], 60), [30, 30, 30, 30]);
-    assert.deepEqual(turnsOf([9, 3], 60), [50, 30]);
-    assert.deepEqual(turnsOf([1, 1, 1], 2), [1, 1, 1], "never none");
+  test("a test calls for a browser session for each device and answer that anything is asked for on and after, and no more", () => {
+    const both = [said("accept"), said("reject")];
+    for (const cleanEach of [undefined, true as const])
+      for (const on of [[], [wide, phone]])
+        for (const cookies of [undefined, both, [...both, ...both]])
+          for (const checks of [1, 4]) assert.equal(calledFor(briefOf(checks, 0, { on, ...(cookies ? { cookies } : {}), ...(cleanEach ? { cleanEach } : {}) })), Math.max(1, on.length) * (cookies ? 2 : 1) * (cleanEach ? checks : 1) - 1);
+    const some = narrowed(briefOf(3, 0, { on: [wide, phone], cookies: both }), { c1: { devices: ["d2"] }, c2: { devices: ["d1"], cookies: ["accept"] }, c3: { cookies: ["accept"] } });
+    assert.deepEqual([calledFor(some), calledFor({ ...some, cleanEach: true })], [2, 4]);
   });
 
   test("fresh sessions: what each part's own devices, answers and checks call for first, then some for all, and with the browsers they begin in never more than a test may open", () => {
@@ -148,6 +383,37 @@ describe("what each part may take", () => {
       assert.equal(parts.length + own.reduce((sum, one) => sum + one, 0) + common <= 9, true, `${browsers} browsers`);
     }
     assert.deepEqual(freshOf(lanes(briefOf(6, 0, { on: [wide, phone] }), 2), 0), { own: [0, 0], common: 0 }, "none, where the run is given none");
+  });
+});
+
+describe("when the parts are told to end", () => {
+  const plenty = { usd: 2, tokens: 3_000_000, minutes: 25, dearest: 0.2 };
+  /** Two parts whose last turns take 90,000 tokens and five cents each, and one cent more as they grow. */
+  const two = [{ tokens: 90_000, usd: 0.05, dearerUsd: 0.01 }, { tokens: 90_000, usd: 0.05, dearerUsd: 0.01 }];
+  /** Asked for a part whose own last turns take so many minutes. */
+  const near = (left: Partial<typeof plenty>, going = two, minutes = 0.75) => nearing({ ...plenty, ...left }, going, minutes, 25);
+
+  test("while there is room for the last turns of every part still going, and for the dearest answer to the last of them", () => {
+    assert.equal(near({}), undefined);
+    assert.deepEqual([near({ tokens: 180_001 }), near({ tokens: 180_000 })], [undefined, "tokens"]);
+    assert.deepEqual([near({ usd: 0.32 }), near({ usd: 0.3 })], [undefined, "cost"]);
+    // They work at the same time, so each goes by its own minutes, and the last answers may take one.
+    assert.deepEqual([near({ minutes: 1.1 }), near({ minutes: 1 })], [undefined, "time"]);
+    assert.deepEqual([near({ minutes: 1.6 }, two, 1.5), near({ minutes: 1.5 }, two, 1.5)], [undefined, "time"]);
+  });
+
+  test("so later the fewer of them are left, and in a short test not from its start", () => {
+    assert.deepEqual([near({ tokens: 180_000 }, two.slice(1)), near({ tokens: 90_000 }, two.slice(1))], [undefined, "tokens"]);
+    assert.deepEqual([nearing({ ...plenty, minutes: 0.9 }, two, 0.05, 1), nearing({ ...plenty, minutes: 0.1 }, two, 0.05, 1)], [undefined, "time"]);
+  });
+
+  test("the last turns of a part are three as long as its conversation has become by then, and an answer to every item", () => {
+    const of = (...calls: [number, number][]) => aheadOf(calls.map(([tokens, usd]) => ({ tokens, usd })), (tokens) => tokens / 1_000_000, (tokens) => tokens / 100_000);
+    // Growing by 2,000 a turn: 26, 28 and 30 thousand. The first call, which costs most, is not counted for what a turn costs.
+    const grown = of([18_000, 0.5], [20_000, 0.01], [22_000, 0.02], [24_000, 0.03]);
+    assert.deepEqual({ ...grown, usd: Math.round(grown.usd * 1_000) / 1_000 }, { tokens: 84_000, usd: 0.08, dearerUsd: 0.006 });
+    // One that became shorter is not taken to go on so.
+    assert.equal(of([20_000, 0.5], [10_000, 0.01]).tokens, 30_000);
   });
 });
 
@@ -200,17 +466,92 @@ describe("putting the parts together", () => {
     assert.match(half.note, /On phone, 412×839: not checked, for that part of the test ended early: The page could not be opened: no reason given/);
   });
 
-  test("an item that a part says is another's alone is left to the others, unless it recorded a problem with it", () => {
-    const notHere = check("c1", "could not tell", "Only on the phone.", { devices: ["d1"], notAskedHere: true });
-    const left = merged(notHere, check("c1", "holds", "Opens.", on("d2")));
-    assert.deepEqual([left.status, left.devices, left.otherwiseOn, left.notAskedHere], ["holds", ["d2"], undefined, undefined]);
-    assert.match(left.note, /On desktop, 1280×800: not asked there, as its agent read the instructions\. Only on the phone\./);
-    assert.equal(merged(notHere, check("c1", "not checked")).status, "not checked");
-    const nobody = merged(notHere, check("c1", "could not tell", "Only on the desktop.", { devices: ["d2"], notAskedHere: true }));
-    assert.equal(nobody.status, "could not tell");
-    // What it saw against it counts, whatever it calls the item.
-    const against = merged({ ...notHere, findings: [1] }, check("c1", "holds", "Opens.", on("d2")), [{ findings: [finding(1, "Shut", { checkId: "c1" })] }]);
-    assert.equal(against.status, "could not tell");
+  /** The first item, in these words, as the parts of a test leave it together: each part's answer is given by `answer`. */
+  const together = (text: string, brief: Brief, most: number, answer: (lane: Lane) => Partial<Check> & Pick<Check, "status" | "note">, more: Partial<AgentOutcome> = {}): Check => {
+    const worded = { ...brief, checks: brief.checks.map((one, index) => (index === 0 ? { ...one, text } : one)) };
+    return mergeOutcomes(worded, lanesOf(worded, most).map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: [{ ...lane.brief.checks[0]!, findings: [], devices: lane.brief.devices.map((one) => one.id), ...answer(lane) }], ...more }) }))).checks[0]!;
+  };
+
+  test("a check that was not carried out, or that nobody could tell of, in one of the places it is asked for in does not hold, whatever its words are", () => {
+    const answers = briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] });
+    for (const text of ["The menu opens.", "On mobile, the menu opens.", "The menu opens with cookies refused."])
+      for (const [brief, most] of [[two, 2], [answers, 4], [answers, 3], [narrowed(answers, { c1: { cookies: ["reject"] } }), 2], [narrowed(answers, { c1: { devices: ["d2"] } }), 2]] as const)
+        for (const skipped of lanesOf(brief, most).keys())
+          for (const [status, note] of [["could not tell", "It is for the phone alone, and not mine."], ["not checked", ""]] as const) {
+            let part = 0;
+            assert.equal(together(text, brief, most, () => (part++ === skipped ? { status, note } : { status: "holds", note: "Opens." })).status, "could not tell", `${text} ${skipped} ${status}`);
+          }
+    // And where each of those places saw it hold, it holds.
+    assert.equal(together("On mobile, the menu opens.", narrowed(answers, { c1: { devices: ["d2"] } }), 2, () => ({ status: "holds", note: "Opens." })).status, "holds");
+  });
+
+  test("of an invented shop's list, a check that is skipped or not told of in one of its own cases never holds, and no other suffers for it", async () => {
+    const { brief } = await readAs(shopList.reading, true);
+    for (const [most, count] of [[2, 2], [4, 4], [8, 7]] as const) {
+      const parts = lanesOf(brief, most);
+      assert.equal(parts.length, count);
+      const merged = (skipped?: { part: number; id: string; status: Check["status"] }) =>
+        mergeOutcomes(brief, parts.map((lane, part) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => ({ ...one, findings: [], note: "Fine.", ...(skipped?.part === part && skipped.id === one.id ? { status: skipped.status } : { status: "holds" as const, devices: lane.brief.devices.map(({ id }) => id) }) })) }) }))).checks;
+      assert.equal(merged().every((one) => one.status === "holds"), true);
+      for (const [part, lane] of parts.entries())
+        for (const { id } of lane.brief.checks)
+          for (const status of ["not checked", "could not tell", "does not hold"] as const) {
+            const given = parts.filter((one) => one.brief.checks.some((check) => check.id === id)).length;
+            const wanted = status === "does not hold" || (status === "not checked" && given === 1) ? status : "could not tell";
+            assert.deepEqual(merged({ part, id, status }).map((one) => one.status), brief.checks.map((one) => (one.id === id ? wanted : "holds")), `${most} ${part} ${id} ${status}`);
+          }
+    }
+  });
+
+  test("an item done after some of the answers to a cookie notice alone says after which, and after which it was not", () => {
+    /** The note on the look for any problem, as the parts that were given it leave it. */
+    const look = (brief: Brief, most: number, on = "d1") => {
+      const parts = lanesOf(brief, most);
+      const checks = mergeOutcomes(brief, parts.map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => check(one.id, "holds", one.id === "c3" ? "Looked all over." : "Fine.", { devices: [on] })) }) }))).checks;
+      return { ...checks[2]!, others: checks.slice(0, 2).map((one) => one.note) };
+    };
+    const both = [said("accept"), said("reject")];
+    const one = look(briefOf(2, 1, { cookies: both }), 2);
+    assert.equal(one.note, "With cookies accepted: holds. Not done with cookies refused. Looked all over.");
+    assert.deepEqual([one.status, one.devices, one.kind], ["holds", ["d1"], "report"]);
+    // What was done after each answer says nothing of the kind.
+    for (const note of one.others) assert.equal(note, "With cookies accepted: holds. Fine. With cookies refused: holds. Fine.");
+    assert.equal(look(briefOf(2, 1, { cookies: [...both, said("manage")] }), 2).note, "With cookies accepted and with cookies refused: holds. Not done with cookies chosen in the notice's settings. Looked all over.");
+    assert.equal(look(briefOf(2, 1, { on: [wide, phone], cookies: both }), 4).note, "On desktop, 1280×800, with cookies accepted: holds. Not done there with cookies refused. Looked all over. On phone, 412×839, with cookies accepted: holds. Not done there with cookies refused. Looked all over.");
+    // An answer that was asked for on the other device alone is none that is left out here.
+    assert.equal(look(briefOf(2, 1, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }, { ...said("reject"), devices: ["d2"] }] }), 2).note, "On desktop, 1280×800, with cookies accepted: holds. Looked all over. On phone, 412×839, with cookies refused: holds. Looked all over.");
+    // Nor is one that the look was not asked for after.
+    assert.equal(look(narrowed(briefOf(2, 1, { cookies: both }), { c3: { cookies: ["reject"] } }), 2).note, "Looked all over.");
+    // And one browser that had every answer left none out.
+    assert.equal(look(briefOf(2, 1, { on: [wide, phone], cookies: both }), 2).note, "On desktop, 1280×800: holds. Looked all over. On phone, 412×839: holds. Looked all over.");
+    // A part that shares its answer's checks with another is named by its answer all the same.
+    assert.match(look(briefOf(8, 1, { cookies: both }), 4).others[0]!, /^With cookies accepted: holds\. Fine\. With cookies refused: holds\. Fine\.$/);
+  });
+
+  test("what several parts say of a check is said of the devices and the answers it was asked for on and after, and of no other of theirs", () => {
+    const brief = narrowed(briefOf(3, 0, { on: [wide, tablet, phone], cookies: [said("accept"), said("reject")] }), { c1: { devices: ["d1", "d3"] }, c2: { cookies: ["reject"] } });
+    const parts = lanesOf(brief, 2);
+    assert.deepEqual(shown(parts), ["d1+d2 | accept+reject | c1 c2 c3", "d3 | accept+reject | c1 c2 c3"]);
+    const { checks, devices } = mergeOutcomes(brief, parts.map((lane) => ({ lane, outcome: outcomeOf(lane, { devices: lane.brief.devices.map((one, index) => ({ ...one, sessions: [index + 1] })), answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.", { devices: lane.brief.devices.map(({ id }) => id).filter((id) => one.askedOnly?.devices?.includes(id) ?? true) })) }) })));
+    assert.deepEqual(checks.map((one) => one.note), [
+      "On desktop, 1280×800: holds. Fine. On phone, 412×839: holds. Fine.",
+      "On desktop, 1280×800 and desktop, 800×1000: holds. Fine. On phone, 412×839: holds. Fine.",
+      "On desktop, 1280×800 and desktop, 800×1000: holds. Fine. On phone, 412×839: holds. Fine.",
+    ]);
+    // The first is not said to be unseen on the device it was not asked for on. Where one was asked for and not seen, it is.
+    assert.deepEqual(notOnEach(checks, devices, brief.cookies), []);
+    assert.deepEqual(notOnEach(checks.map((one) => ({ ...one, devices: ["d1"] })), devices, brief.cookies).map((one) => one.id), ["c1", "c2", "c3"]);
+    assert.deepEqual(notOnEach(checks.map((one) => ({ ...one, devices: ["d1", "d3"] })), devices, brief.cookies).map((one) => one.id), ["c2", "c3"]);
+    // An answer that is not asked for on a device takes what is asked for after it alone away from there as well.
+    assert.deepEqual(notOnEach([check("c2", "holds", "Fine.", { devices: ["d1"], askedOnly: { cookies: ["reject"] } })], devices, [said("accept"), { ...said("reject"), devices: ["d1"] }]), []);
+  });
+
+  test("a part that has an answer to a cookie notice for its other checks alone does not say it of this one", () => {
+    const brief = narrowed(briefOf(2, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] }), { c1: { cookies: ["accept"] }, c2: { devices: ["d1"] } });
+    const parts = lanesOf(brief, 2);
+    assert.deepEqual(shown(parts), ["d1 | accept+reject | c1 c2", "d2 | accept | c1"]);
+    const { checks } = mergeOutcomes(brief, parts.map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.")) }) })));
+    assert.equal(checks[0]!.note, "On desktop, 1280×800: holds. Fine. On phone, 412×839: holds. Fine.");
   });
 
   test("a check that one part alone carried out is as that part left it", () => {
@@ -223,6 +564,35 @@ describe("putting the parts together", () => {
     assert.deepEqual(outcome.brief, brief);
   });
 
+  test("a problem that one part recorded against another part's item counts against that item", () => {
+    const brief = briefOf(6);
+    const parts = lanesOf(brief, 2);
+    const first = (status: Check["status"], against: Partial<Finding>): AgentOutcome =>
+      mergeOutcomes(brief, [
+        { lane: parts[0]!, outcome: outcomeOf(parts[0]!, { answers: [check("c1", status, "The menu opens.", { devices: ["d1"] })], findings: [finding(1, "Of its own")] }) },
+        { lane: parts[1]!, outcome: outcomeOf(parts[1]!, { findings: [finding(2, "The menu stays shut", { checkId: "c1", ...against })] }) },
+      ]);
+    const held = first("holds", {});
+    assert.deepEqual([held.checks[0]!.status, held.checks[0]!.findings, held.findings[1]!.checkId], ["could not tell", [2], "c1"]);
+    assert.equal(held.checks[0]!.note, `The menu opens. Another part of the test recorded a problem with this: finding 2. ${AT_ODDS}`);
+    const failed = first("does not hold", {}).checks[0]!;
+    assert.deepEqual([failed.status, failed.findings, failed.note], ["does not hold", [2], "The menu opens. Another part of the test recorded a problem with this: finding 2."]);
+    assert.deepEqual([first("could not tell", {}).checks[0]!.status, first("not checked", {}).checks[0]!.status], ["could not tell", "not checked"]);
+    // The run's own sentence stays the last, once, and one that is no longer true of the whole is said in plain words.
+    const odd = (own: string) => mergeOutcomes(brief, [{ lane: parts[0]!, outcome: outcomeOf(parts[0]!, { answers: [check("c1", "could not tell", `Opens. ${own}`)] }) }, { lane: parts[1]!, outcome: outcomeOf(parts[1]!, { findings: [finding(2, "Shut", { checkId: "c1" })] }) }]).checks[0]!.note;
+    assert.equal(odd(AT_ODDS), `Opens. Another part of the test recorded a problem with this: finding 1. ${AT_ODDS}`);
+    assert.equal(odd(OWN_DOING), "Opens. (Its only finding there was put down to a request this run itself refused.) Another part of the test recorded a problem with this: finding 1.");
+    // One that the run itself caused says nothing of the website, whoever saw it.
+    const caused = first("holds", { ownRefusal: true }).checks[0]!;
+    assert.deepEqual([caused.status, caused.findings, caused.note], ["holds", [], "The menu opens."]);
+
+    // The same of an item that several parts answered: the look for any problem on each device, and a problem with it met after the other cookie answer.
+    const four = briefOf(1, 1, { on: [wide, phone], cookies: [said("accept"), said("reject")] });
+    const look = mergeOutcomes(four, lanesOf(four, 4).map((lane, index) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.", { devices: [lane.brief.devices[0]!.id] })), ...(index === 1 ? { findings: [finding(1, "The menu stays shut", { checkId: "c2" })] } : {}) }) }))).checks;
+    assert.deepEqual(look.map((one) => [one.id, one.status, one.findings]), [["c1", "holds", []], ["c2", "could not tell", [1]]]);
+    assert.equal(look[1]!.note.endsWith(`Another part of the test recorded a problem with this: finding 1. ${AT_ODDS}`), true, look[1]!.note);
+  });
+
   test("a sentence of the run's own stands at the end where it holds of the whole, and in plain words where it does not", () => {
     const odds = check("c1", "could not tell", `Looks fine. ${AT_ODDS}`, on("d1"));
     const whole = merged(odds, check("c1", "holds", "Opens.", on("d2")));
@@ -232,6 +602,11 @@ describe("putting the parts together", () => {
     assert.equal(failed.status, "does not hold");
     assert.equal(failed.note.includes("[Set by the run"), false, failed.note);
     assert.match(failed.note, /Broken picture\. \(Its only finding there was put down to a request this run itself refused\.\)/);
+    const elsewhere = merged(check("c1", "could not tell", `Opens. ${SEEN_ELSEWHERE}`, on("d1")), check("c1", "holds", "Opens.", on("d2")));
+    assert.deepEqual([elsewhere.status, elsewhere.note.endsWith(SEEN_ELSEWHERE), elsewhere.note.split("[Set by the run").length], ["could not tell", true, 2], elsewhere.note);
+    const beside = merged(check("c1", "could not tell", `Opens. ${SEEN_ELSEWHERE}`, on("d1")), check("c1", "does not hold", "Stays shut.", on("d2")));
+    assert.equal(beside.note.includes("[Set by the run"), false, beside.note);
+    assert.match(beside.note, /Opens\. \(Its answer named nothing seen on a device that this is asked for on\.\)/);
   });
 
   test("the words of two parts put together never make a note of the run's own", () => {
@@ -302,12 +677,21 @@ describe("putting the parts together", () => {
     }
   });
 
-  test("two findings of one part are never joined, however alike", () => {
-    const outcome = mergeOutcomes(two, [
-      { lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { findings: [finding(1, "Same"), finding(2, "same")] }) },
-      { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { findings: [finding(3, "SAME", { device: "d2" })] }) },
-    ]);
-    assert.deepEqual(outcome.findings.map((one) => [one.id, one.also?.length]), [[1, 1], [2, undefined]]);
+  test("two findings are joined only where both name the item they belong to, and were seen on different devices by different parts", () => {
+    const three = briefOf(6, 0, { on: [wide, phone] });
+    const parts = lanesOf(three, 4);
+    assert.deepEqual(shown(parts), ["d1 | c1 c2 c3", "d1 | c4 c5 c6", "d2 | c1 c2 c3", "d2 | c4 c5 c6"]);
+    const image = (id: number, on: string, more: Partial<Finding> = {}) => finding(id, "Broken image", { kind: "broken image", seen: `The one at ${id}.`, device: on, ...more });
+    const joinedOf = (...found: Finding[][]): (string | number)[][] => mergeOutcomes(three, parts.map((lane, index) => ({ lane, outcome: outcomeOf(lane, { findings: found[index] ?? [] }) }))).findings.map((one) => [one.seen.replace(/ \(.*/, ""), ...(one.also ?? []).map((other) => other.seen)]);
+    // Two broken images of one page have the same title and kind, and nothing here says that they are one.
+    assert.deepEqual(joinedOf([image(1, "d1")], [image(2, "d1")]), [["The one at 1."], ["The one at 2."]], "no item, one device");
+    assert.deepEqual(joinedOf([image(1, "d1")], [], [image(2, "d2")]), [["The one at 1."], ["The one at 2."]], "no item, two devices");
+    assert.deepEqual(joinedOf([image(1, "d1", { checkId: "c1" })], [image(2, "d1", { checkId: "c1" })]), [["The one at 1."], ["The one at 2."]], "the same item, one device");
+    assert.deepEqual(joinedOf([image(1, "d1", { checkId: "c1" })], [], [image(2, "d2", { checkId: "c1" })]), [["The one at 1.", "The one at 2."]]);
+    // A third on a device that is there already is a finding of its own, whichever it is like.
+    assert.deepEqual(joinedOf([image(1, "d1", { checkId: "c1" })], [image(3, "d1", { checkId: "c1" })], [image(2, "d2", { checkId: "c1" })]), [["The one at 1.", "The one at 2."], ["The one at 3."]]);
+    // Two of one part never, however alike.
+    assert.deepEqual(joinedOf([image(1, "d1", { checkId: "c1" }), image(2, "d2", { checkId: "c1" })]), [["The one at 1."], ["The one at 2."]]);
   });
 
   test("what the parts counted is added up, and what one of them says of the test is said of the whole", () => {
@@ -322,6 +706,20 @@ describe("putting the parts together", () => {
     for (const key of ["dialogs", "siteRefused", "removedFeatureErrors", "lookups", "lookupsHeld", "lookupWays", "sharedSessions", "reachCutShort", "stopped", "untried"] as const) assert.equal(key in plain, false, key);
     // The website was put live anew between two parts: which commit it is said to run is then not one.
     assert.deepEqual(plain.environment, { commitEstablished: "x" });
+  });
+
+  test("parts that were told to end are named, with the limit that was near, and nothing is said of what they left open", () => {
+    const told = (one: Partial<Parameters<typeof mergeOutcomes>[1][number]>, other: Partial<Parameters<typeof mergeOutcomes>[1][number]>, status: Check["status"] = "could not tell") =>
+      mergeOutcomes(two, [{ lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { answers: [check("c1", "holds"), check("c2", status)] }), ...one }, { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { answers: [check("c1", "holds"), check("c2", status)] }), ...other }]);
+    const both = told({ near: "tokens" }, { near: "tokens" });
+    assert.deepEqual(both.untried, [`These parts of the test were asked to end because the limit on tokens was near: ${ON_DESKTOP}; ${ON_PHONE}.`]);
+    assert.equal(reported(both).report.results[0]!.reason.includes(both.untried![0]!), true);
+    assert.deepEqual(told({ near: "turns" }, {}).untried, [`This part of the test was asked to end because the limit on turns was near: ${ON_DESKTOP}.`]);
+    // Each limit with the parts that it was near for.
+    assert.deepEqual(told({ near: "cost" }, { near: "time" }).untried, [`This part of the test was asked to end because the limit on cost was near: ${ON_DESKTOP}.`, `This part of the test was asked to end because the limit on time was near: ${ON_PHONE}.`]);
+    // It is no reason for an answer: the same is said where each item has a clear one, for a look for problems may have been cut short all the same.
+    assert.deepEqual(told({ near: "tokens" }, {}, "holds").untried, told({ near: "tokens" }, {}).untried);
+    assert.equal(told({}, {}).untried, undefined);
   });
 
   test("closing words are put together, each named by what it covered, and a part without any is said to have none", () => {
@@ -343,15 +741,49 @@ describe("putting the parts together", () => {
     assert.equal(stopped("One.", "Two."), `One. This was the part of the test on ${DESKTOP_WORDS}. The part on ${PHONE_WORDS} ended early as well: Two.`);
   });
 
-  test("a cookie answer that a part left untried is said, also where the browsers of the others hide it in the count", () => {
-    const brief = briefOf(3, 0, { cookies: [said("accept"), said("reject"), said("manage")] });
-    const parts = lanesOf(brief, 2);
-    assert.deepEqual(shown(parts), ["d1 | accept+reject | c1 c2 c3", "d1 | manage | c1 c2 c3"]);
-    const with3 = (sessions: number[]) => ({ sessions: sessions.length, devices: [{ ...brief.devices[0]!, sessions }] });
-    const outcome = mergeOutcomes(brief, [{ lane: parts[0]!, outcome: outcomeOf(parts[0]!, with3([1])) }, { lane: parts[1]!, outcome: outcomeOf(parts[1]!, with3([1, 2])) }]);
-    assert.deepEqual(outcome.devices[0]!.sessions, [1, 2, 3]);
-    assert.equal(outcome.untried?.length, 1);
-    assert.match(outcome.untried![0]!, /2 ways to answer a cookie notice \(accept it; refuse it\)/);
+  /** What is said of the cookie answers of a test whose parts looked at their devices in so many browser sessions each. */
+  const cookiesSaid = (brief: Brief, most: number, looked: Record<string, number>[]): { untried: string[]; reason: string } => {
+    const parts = lanesOf(brief, most).map((lane, index) => {
+      let session = 0;
+      const devices = lane.brief.devices.map((one) => ({ ...one, sessions: Array.from({ length: looked[index]![one.id] ?? 0 }, () => (session += 1)) }));
+      return { lane, outcome: outcomeOf(lane, { devices, sessions: Math.max(1, session), answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.", { devices: devices.filter((each) => each.sessions.length > 0).map((each) => each.id) })) }) };
+    });
+    const outcome = mergeOutcomes(brief, parts);
+    return { untried: outcome.untried ?? [], reason: reported(outcome).report.results[0]!.reason };
+  };
+  const both = [said("accept"), said("reject")];
+
+  test("a cookie answer for one device each, done as asked, is not said to be untried: how it was read is said", () => {
+    const { untried, reason } = cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }, { ...said("reject"), devices: ["d2"] }] }), 2, [{ d1: 1 }, { d2: 1 }]);
+    assert.doesNotMatch(reason, /not every one was tried|ways to answer/);
+    assert.deepEqual(untried, []);
+    assert.equal(reason.endsWith(" Read from the instructions as the way to answer a cookie notice on a desktop alone: accept it; on a phone alone: refuse it."), true, reason);
+  });
+
+  test("every answer tried on every device leaves nothing to say of them", () => {
+    assert.deepEqual(cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: both }), 4, [{ d1: 1 }, { d1: 1 }, { d2: 1 }, { d2: 1 }]).untried, []);
+    // Also where one browser had both, one after the other.
+    assert.deepEqual(cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: both }), 3, [{ d1: 1 }, { d1: 1 }, { d2: 2 }]).untried, []);
+    assert.deepEqual(cookiesSaid(briefOf(6, 0, { cookies: [said("accept")] }), 2, [{ d1: 1 }, {}]).untried, [], "tried by one of the two that had it");
+  });
+
+  test("a cookie answer that was not tried is named with its device, also where the browsers of the others hide it in the count", () => {
+    // The part that was to refuse on the desktop never saw the website, and the one that accepted there looked twice.
+    const hidden = cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: both }), 4, [{ d1: 2 }, {}, { d2: 1 }, { d2: 1 }]);
+    assert.deepEqual(hidden.untried, ["The instructions name 2 ways to answer a cookie notice (accept it; refuse it). Not each is known to have been tried from a clean start: on desktop, 1280×800, not to refuse it."]);
+    assert.equal(hidden.reason.includes(hidden.untried[0]!), true);
+    // One browser that had several answers, and too few sessions for them: which of them was tried code cannot tell.
+    const few = cookiesSaid(briefOf(3, 0, { cookies: [...both, said("manage")] }), 2, [{ d1: 1 }, { d1: 2 }]);
+    assert.deepEqual(few.untried, ["The instructions name 3 ways to answer a cookie notice (accept it; refuse it; open its settings and choose there). Not each is known to have been tried from a clean start: 1 browser session to accept it and to refuse it."]);
+    assert.doesNotMatch(few.reason, /The website was looked at in/, "the sessions of all together are not counted against the answers");
+    // One that nothing was asked for after on a device is no part's there, and nobody gave it.
+    const unasked = narrowed(briefOf(2, 0, { on: [wide, phone], cookies: both }), { c1: { devices: ["d2"], cookies: ["accept"] }, c2: { devices: ["d1"] } });
+    const some = (on: string): string => `The instructions name 2 ways to answer a cookie notice (accept it; refuse it). Not each is known to have been tried from a clean start: ${on}.`;
+    assert.deepEqual(cookiesSaid(unasked, 4, [{ d1: 1 }, { d1: 1 }, { d2: 1 }]).untried, [some("on phone, 412×839, not to refuse it, for nothing was read as asked for after that there")]);
+    // And a browser with both devices is not held to it on the one where nothing was asked for after it.
+    const inOne = narrowed(briefOf(2, 0, { on: [wide, phone, tablet], cookies: both }), { c1: { devices: ["d1"], cookies: ["accept"] }, c2: { devices: ["d2", "d3"] } });
+    assert.deepEqual(shown(lanesOf(inOne, 2)), ["d1+d2 | accept+reject | c1 c2", "d3 | accept+reject | c2"]);
+    assert.deepEqual(cookiesSaid(inOne, 2, [{ d1: 1, d2: 2 }, { d3: 2 }]).untried, [some("on desktop, 1280×800, not to refuse it, for nothing was read as asked for after that there")]);
   });
 });
 
@@ -390,11 +822,131 @@ describe("the report of a test that several browsers shared", () => {
     assert.match(text, /^With cookies accepted and refused: one was not tried\.$/m);
   });
 
+  /** The row of an item in the checklist of the report. */
+  const rowOf = (text: string, id: string): string => text.split("\n").find((row) => row.startsWith(`| ${id} |`))!;
+  /** What the parts of a test without devices recorded, six items for two of them: each part's own answers and findings. */
+  const byTwo = (...given: (Partial<AgentOutcome> & { answers?: Check[] })[]) => {
+    const lanesNow = lanesOf(briefOf(6), 2);
+    return reported(mergeOutcomes(briefOf(6), lanesNow.map((lane, part) => ({ lane, outcome: outcomeOf(lane, given[part]!) })))).text;
+  };
+
+  test("names the finding in the row of an item that nobody answered, whichever part recorded it", () => {
+    const text = byTwo({ findings: [finding(2, "Slow", { checkId: "c2" })] }, { findings: [finding(1, "Shut", { checkId: "c1" }), finding(3, "Late", { checkId: "c1" }), finding(4, "Refused", { checkId: "c3", ownRefusal: true })] });
+    assert.equal(rowOf(text, "c1").endsWith("| The agent did not get to this. A problem with it was recorded (finding 1, 3). |"), true, rowOf(text, "c1"));
+    assert.equal(rowOf(text, "c2").endsWith("| The agent did not get to this. A problem with it was recorded (finding 2). |"), true, rowOf(text, "c2"));
+    // One put down to what the run itself refused is no problem with it.
+    for (const id of ["c3", "c4"]) assert.equal(rowOf(text, id).endsWith("| The agent did not get to this. |"), true, rowOf(text, id));
+    // With one browser the row is what it was.
+    const alone = reported(outcomeOf({ brief: briefOf(1) }, { findings: [finding(1, "Shut", { checkId: "c1" })] })).text;
+    assert.equal(rowOf(alone, "c1").endsWith("| The agent did not get to this. |"), true, rowOf(alone, "c1"));
+  });
+
+  test("where words have to be cut they are the agents': the run's own sentences stand whole", () => {
+    const long = `Looked. ${"It led where it said. ".repeat(89)}`.trim();
+    assert.equal(long.length > 1_900, true);
+    // One part's note, with a problem that another part recorded, and one that is more than any note may be.
+    const recorded = Array.from({ length: 30 }, (_one, index) => finding(index + 1, `Shut ${index}`, { checkId: "c1" }));
+    for (const note of [long, "y".repeat(9_000)]) {
+      const row = rowOf(byTwo({ answers: [check("c1", "holds", note)] }, { findings: recorded }), "c1");
+      assert.match(row, /Another part of the test recorded a problem with this: findings 1, 2, [^|]*, 30\. \\?\[Set by the run, not by the agent: [^|]*left as could not tell\.\\?\]/);
+      assert.equal(row.includes(note.slice(0, 1_900)), true, "the agent's words are kept as far as a note goes");
+      assert.equal(row.length < 3_500, true, String(row.length));
+    }
+    // Several parts, each with a sentence of the run's own after its agent's words.
+    const answersNow = briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] });
+    const each = lanesOf(answersNow, 4);
+    const { text } = reported(mergeOutcomes(answersNow, each.map((lane, part) => ({ lane, outcome: outcomeOf(lane, { answers: [check("c1", "could not tell", `${long} ${part % 2 === 0 ? AT_ODDS : OWN_DOING}`, { devices: [lane.brief.devices[0]!.id] })] }) }))));
+    assert.equal(rowOf(text, "c1").split("(Its agent answered that it holds, and also recorded a problem against it.)").length - 1, 2, rowOf(text, "c1"));
+    assert.equal(rowOf(text, "c1").split("(Its only finding there was put down to a request this run itself refused.)").length - 1, 2, rowOf(text, "c1"));
+    // A bracket that the cut leaves open does not take in what comes after it.
+    const cutIn = `${"y ".repeat(300)}[${"z ".repeat(600)}]`;
+    const halves = mergeOutcomes(brief, lanes.map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: [check("c1", "could not tell", `${cutIn} ${AT_ODDS}`)] }) }))).checks[0]!.note;
+    assert.deepEqual([halves.includes("…"), halves.slice(0, -AT_ODDS.length).includes("[")], [true, false], halves);
+    // What code knows of the parts is all its own words.
+    const words = `Not looked at on desktop: ${Array.from({ length: 200 }, (_one, index) => `c${index + 1}`).join(", ")}. The last of it.`;
+    assert.equal(reported({ ...outcome, untried: [words] }).text.includes(`\n${words}\n`), true, "whole in the report");
+  });
+
+  /** The report of a test in which each part saw every one of its items hold. */
+  const allHold = (whole: Brief, most: number) =>
+    reported(mergeOutcomes(whole, lanesOf(whole, most).map((lane) => ({ lane, outcome: outcomeOf(lane, { devices: lane.brief.devices.map((one, index) => ({ ...one, sessions: [3 * index + 1, 3 * index + 2, 3 * index + 3] })), answers: lane.brief.checks.map((one) => ({ ...one, status: "holds" as const, note: "Fine.", findings: [], devices: lane.brief.devices.map(({ id }) => id).filter((id) => askedAfter(one, lane.brief.cookies, id).length > 0) })) }) }))));
+
+  test("says of each check that was read as asked for in some places alone that it was, in its row, in one sentence with the others, and in the data, also where everything holds", () => {
+    const whole = narrowed(briefOf(7, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }, said("reject"), said("manage")] }), { c2: { devices: ["d2"] }, c5: { devices: ["d2"] }, c3: { cookies: ["reject"] }, c4: { devices: ["d1"], cookies: ["accept"] }, c6: { cookies: ["accept", "manage"] } });
+    for (const most of [2, 4, 8]) {
+      const { report, text } = allHold(whole, most);
+      const { reason } = report.results[0]!;
+      const read = "Read from the instructions as asked for on a phone alone: c2, c5; after refusing cookies alone: c3; on a desktop after accepting cookies alone: c4; after accepting cookies or choosing in the settings of the cookie notice alone: c6.";
+      const ways = "Read from the instructions as the way to answer a cookie notice on a desktop alone: accept it.";
+      for (const words of [read, ways]) assert.deepEqual([reason.split(words).length, text.split(`\n${words}\n`).length], [2, 2], `${words} ${reason}`);
+      // One of the answers that c6 is asked for after is not asked for on the phone.
+      const gap = "Accepting cookies was not read as asked for on a phone, so c6 was taken as not asked for after it there.";
+      assert.equal(text.split(`\n${gap}\n`).length, 2);
+      assert.equal(reason, `The agent finished. What it reports are AI observations, not independently verified. ${read} ${ways} ${gap}`);
+      assert.match(rowOf(text, "c6"), /\(Read from the instructions as asked for after accepting cookies or choosing in the settings of the cookie notice alone, and accepting cookies as not asked for on a phone\.\) \| Observed/);
+      assert.match(rowOf(text, "c2"), /^\| c2 \| Item 2\. \(Read from the instructions as asked for on a phone alone\.\) \| Observed/);
+      assert.match(rowOf(text, "c4"), /^\| c4 \| Item 4\. \(Read from the instructions as asked for on a desktop after accepting cookies alone\.\) \| Observed/);
+      assert.match(rowOf(text, "c1"), /^\| c1 \| Item 1\. \| Observed/);
+      assert.deepEqual(report.agent.checks.map((one) => one.askedOnly), whole.checks.map((one) => one.askedOnly));
+      assert.equal("askedOnly" in report.agent.checks[0]!, false);
+      assert.deepEqual(report.agent.brief.cookies, whole.cookies);
+    }
+  });
+
+  test("tells a device that nothing was read as asked for on from one that the test never came to", () => {
+    const brief = narrowed(briefOf(2, 0, { on: [wide, phone, tablet] }), { c1: { devices: ["d1", "d3"] }, c2: { devices: ["d1", "d3"] } });
+    const of = (dead: boolean) => reported(mergeOutcomes(brief, lanesOf(brief, 2).map((lane, part) => ({ lane, outcome: outcomeOf(lane, part === 1 && dead ? { stopped: "It ended.", devices: lane.brief.devices.map((one) => ({ ...one, sessions: [] })) } : { answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.", { devices: [lane.brief.devices[0]!.id] })) }) }))));
+    const unasked = "Not looked at on phone, 412×839. No check of this test was read as asked for there.";
+    assert.equal(of(false).report.results[0]!.reason.includes(` ${unasked} `), true, of(false).report.results[0]!.reason);
+    assert.doesNotMatch(of(false).text, /ended without looking/);
+    const { report, text } = of(true);
+    assert.equal(report.results[0]!.reason.includes(` Not looked at on desktop, 800×1000. The instructions name it, and the test ended without looking at the website on it. ${unasked} `), true, report.results[0]!.reason);
+    assert.match(text, /\n\*\*Not looked at on desktop, 800×1000\.\*\* The instructions name it, [^\n]*\n\n\*\*Not looked at on phone, 412×839\.\*\* No check of this test was read as asked for there\.\n/);
+  });
+
+  test("names the device itself where it is not every one of its kind", () => {
+    const { report } = allHold(narrowed(briefOf(4, 0, { on: [wide, phone, small] }), { c1: { devices: ["d2", "d3"] }, c2: { devices: ["d3"] }, c3: { devices: ["d1", "d2"] } }), 3);
+    assert.match(report.results[0]!.reason, / Read from the instructions as asked for on phone, 412×839 and phone, 360×700 alone: c1; on phone, 360×700 alone: c2; on desktop, 1280×800 and phone, 412×839 alone: c3\.$/);
+  });
+
+  test("names no device that a check is not asked for on once its cookie answers are put to it", () => {
+    // Accepting is asked for on the larger desktop alone. The first check names both desktops, the second names none, and the third the phone as well.
+    const whole = narrowed(briefOf(4, 0, { on: [wide, phone, { ...wide, width: 1920, height: 1080 }], cookies: [{ ...said("accept"), devices: ["d3"] }, said("reject")] }), {
+      c1: { devices: ["d1", "d3"], cookies: ["accept"] },
+      c2: { cookies: ["accept"] },
+      c3: { devices: ["d2", "d3"], cookies: ["accept", "reject"] },
+    });
+    const { report, text } = allHold(whole, 8);
+    for (const words of [
+      "Read from the instructions as asked for on desktop, 1920×1080 after accepting cookies alone: c1, c2; on phone, 412×839 and desktop, 1920×1080 after accepting cookies or refusing cookies alone: c3.",
+      "Accepting cookies was not read as asked for on desktop, 1280×800, so c1 was taken as not asked for after it there.",
+      "Accepting cookies was not read as asked for on desktop, 1280×800 and phone, 412×839, so c2 was taken as not asked for after it there.",
+      "Accepting cookies was not read as asked for on a phone, so c3 was taken as not asked for after it there.",
+    ])
+      assert.deepEqual([report.results[0]!.reason.split(words).length, text.includes(words)], [2, true], `${words} ${report.results[0]!.reason}`);
+    assert.match(rowOf(text, "c1"), /^\| c1 \| Item 1\. \(Read from the instructions as asked for on desktop, 1920×1080 after accepting cookies alone, and accepting cookies as not asked for on desktop, 1280×800\.\) \|/);
+    assert.doesNotMatch(text, /on a desktop/);
+    // Nothing of the kind where every answer it names is asked for on every device it names.
+    const plain = allHold(narrowed(whole, { c1: { devices: ["d3"], cookies: ["accept"] }, c2: { cookies: ["reject"] }, c3: { devices: ["d2"] } }), 8).text;
+    assert.doesNotMatch(plain, /not read as asked for|as not asked for/);
+  });
+
+  test("says of a check whose places did not fit the test that it was taken as asked for everywhere", () => {
+    const { report, text } = allHold({ ...briefOf(3, 0, { on: [wide, phone], cookies: [said("accept")] }), placesDropped: { checks: ["c1", "c3"], cookies: ["accept"] } }, 2);
+    for (const words of [
+      "c1, c3 were read as asked for in some places alone, and that reading does not fit the devices and the cookie answers of this test. So they were taken as asked for on every device and after every answer.",
+      "A way to answer a cookie notice was read as asked for on some devices alone, and that reading does not fit the devices of this test: accept it. So it was taken as asked for on every device.",
+    ]) assert.deepEqual([report.results[0]!.reason.includes(words), text.includes(`\n${words}\n`)], [true, true], `${words} ${report.results[0]!.reason}`);
+    assert.deepEqual(report.agent.brief.placesDropped, { checks: ["c1", "c3"], cookies: ["accept"] });
+    assert.match(allHold({ ...brief, placesDropped: { checks: ["c2"] } }, 2).report.results[0]!.reason, / c2 was read as asked for in some places alone, and that reading does not fit the devices and the cookie answers of this test\. So it was taken as asked for on every device and after every answer\.$/);
+  });
+
   test("of a test with one browser it says nothing of all this", () => {
-    const { report, text } = reported(outcomeOf({ brief: briefOf(2), weight: 1 }));
+    const { report, text } = reported(outcomeOf({ brief: briefOf(2) }));
     for (const key of ["browsers", "untried"]) assert.equal(key in report.agent, false, key);
     assert.match(text, /One browser session, kept open for the whole test\./);
-    assert.doesNotMatch(text, /at the same time/);
+    assert.doesNotMatch(text, /at the same time|Read from the instructions/);
+    assert.equal("placesDropped" in report.agent.brief, false);
   });
 });
 
@@ -444,7 +996,7 @@ class Team implements Driver {
   readonly live = true;
   readonly turns: { part: string; at: number; turn: Turn }[] = [];
   briefs = 0;
-  constructor(private readonly brief: BriefDraft, private readonly scripts: Record<string, Line[]>) {}
+  constructor(private readonly brief: ReturnType<typeof draftOf>, private readonly scripts: Record<string, Line[]>) {}
   async task<T>(job: TaskJob<T>): Promise<T> {
     this.briefs += 1;
     return job.schema.parse(this.brief);
@@ -459,7 +1011,7 @@ class Team implements Driver {
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
     const part = partIn(turn);
     this.turns.push({ part, at: Date.now(), turn: { ...turn, messages: [...turn.messages] } });
-    const script = this.scripts[part];
+    const script = this.scripts[part] ?? (this.scripts["any part"] ? (this.scripts[part] = [...this.scripts["any part"]]) : undefined);
     if (!script) throw new Error(`no script for the part "${part}"`);
     const content = (await script.shift()?.(turn)) ?? [finish()];
     return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
@@ -467,7 +1019,6 @@ class Team implements Driver {
   async close(): Promise<void> {}
 }
 
-const draftOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({ summary: "Look at the menu", checks: [{ text: "The menu opens.", kind: "verify" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...overrides });
 const checksOf = (count: number) => Array.from({ length: count }, (_, index) => ({ text: `Item ${index + 1}.`, kind: "verify" as const }));
 const place = (left: number, top: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
 const html = (title: string, body: string) => `<!doctype html><html><head><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}</style></head><body>${body}</body></html>`;
@@ -481,7 +1032,7 @@ const ON_DESKTOP = "on desktop, 1280×800";
 const ON_PHONE = "on phone, 412×839";
 
 /** A stand-in for the model API on this machine: it gives the brief for nothing, and what `reply` says for each turn of a conversation. */
-async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ content: Block[]; outputTokens: number }>) {
+async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ content: Block[]; outputTokens: number; cached?: number; written?: number }>) {
   const server = createServer((request, response) => {
     let raw = "";
     request.on("data", (piece) => (raw += piece));
@@ -489,8 +1040,8 @@ async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ conte
       const body = JSON.parse(raw) as Turn & { stream?: boolean };
       const message = { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", stop_sequence: null };
       if (!body.stream) {
-        const { content, outputTokens } = await reply(body);
-        return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...message, content, stop_reason: "tool_use", usage: { input_tokens: 0, output_tokens: outputTokens } }));
+        const { content, outputTokens, cached = 0, written = 0 } = await reply(body);
+        return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...message, content, stop_reason: "tool_use", usage: { input_tokens: 0, output_tokens: outputTokens, cache_read_input_tokens: cached, cache_creation_input_tokens: written } }));
       }
       const events: [string, unknown][] = [
         ["message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 } } }],
@@ -541,7 +1092,7 @@ describe("a test in several browsers at the same time", () => {
   });
 
   type Options = Partial<Pick<AgentOptions, "browsers" | "maxTurns" | "maxFresh" | "expectedSha" | "budget" | "driver">> & { live?: boolean };
-  const run = async (brief: Partial<BriefDraft>, scripts: Record<string, Line[]>, { live = true, ...options }: Options = {}) => {
+  const run = async (brief: Reading, scripts: Record<string, Line[]>, { live = true, ...options }: Options = {}) => {
     const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: "/" });
     const outDir = await mkdtemp(path.join(tmpdir(), "agent-team-"));
     const budget = options.budget ?? new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
@@ -568,7 +1119,7 @@ describe("a test in several browsers at the same time", () => {
         (turn) => [use("report_finding", { title: "Opened", what_was_seen: "It says so.", kind: "other", view: viewIn(turn), check_id: "c1" })],
         () => [use("fresh_session", { reason: "To look again." })],
         (turn) => [use("recheck_finding", { finding_id: 1, seen_again: false, note: "Not there.", view: viewIn(turn) })],
-        () => [answered("c1", "does_not_hold", { finding_ids: [1], not_asked_here: true }), answered("c2"), finish("All said.")],
+        () => [answered("c1", "does_not_hold", { finding_ids: [1] }), answered("c2"), finish("All said.")],
       ],
     });
     /** Without what differs between any two runs: moments, how long things took, and where the run was kept. */
@@ -584,7 +1135,7 @@ describe("a test in several browsers at the same time", () => {
       assert.equal(runs[1]![index], runs[0]![index], `${what}, with 1`);
       assert.equal(runs[2]![index], runs[0]![index], `${what}, with 8`);
     }
-    assert.doesNotMatch(runs[0]!.join(""), /not_asked_here"?:|notAskedHere|"browsers?"/);
+    assert.doesNotMatch(runs[0]!.join(""), /askedOnly|asked for only|"browsers?"/);
   });
 
   test("two devices are looked at at the same time, a little apart, and end in one report", async () => {
@@ -648,6 +1199,64 @@ describe("a test in several browsers at the same time", () => {
     assert.equal(new Set(names).size, names.length, "no picture is two steps'");
     const boxed = steps.filter((one) => one.box !== undefined);
     assert.deepEqual(boxed.map((one) => [one.browser, one.tool, one.box]), [[1, "click", { x: 20, y: 100, width: 200, height: 40 }]]);
+  });
+
+  test("parts that record a finding at the same moment each keep their own picture, page and steps, in the report and in the live log", async () => {
+    const parts = [1, 2, 3, 4].map((part) => ({ part, name: `for ${[2, 1, 0].map((back) => `c${part * 3 - back}`).join(", ")}`, page: `/own-${part}` }));
+    for (const { part, page } of parts) PAGES[page] = html(`Page ${part}`, `<h1 style="${place(20, 0, 300, 40)}">Page ${part}</h1><div style="${place(0, 60, 1280, 600)};background:hsl(${part * 80},80%,50%)"></div>`);
+    const all = gate("all four have looked");
+    let looked = 0;
+    /** The last picture each agent was shown: the one its finding is seen in. */
+    const shownTo = new Map<number, Buffer>();
+    const scripts = Object.fromEntries(parts.map(({ part, name, page }) => [name, [
+      () => [use("navigate", { url: page })],
+      async (turn: Turn) => {
+        shownTo.set(part, Buffer.from([...JSON.stringify(turn.messages).matchAll(/"type":"image","source":\{[^}]*"data":"([^"]+)"/g)].at(-1)![1]!, "base64"));
+        if ((looked += 1) === parts.length) all.open();
+        await all.passed();
+        return [use("report_finding", { title: `Seen on page ${part}`, what_was_seen: `This is page ${part}.`, kind: "other", view: viewIn(turn) })];
+      },
+      () => [use("scroll", { coordinate: at(300, 300), direction: "down", amount: 1 })],
+      () => [...[2, 1, 0].map((back) => answered(`c${part * 3 - back}`)), finish()],
+    ] as Line[]]));
+    const { outcome, events, picture, files } = await ran({ checks: checksOf(12) }, scripts, { browsers: 4 });
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.findings.map((one) => one.title).sort(), parts.map(({ part }) => `Seen on page ${part}`));
+    assert.equal(new Set(outcome.findings.map((one) => one.picture)).size, 4);
+    assert.equal((await files()).filter((name) => name.endsWith(".jpg")).length, 4);
+    assert.equal(new Set([...shownTo.values()].map((one) => one.toString("base64"))).size, 4);
+    for (const one of outcome.findings) {
+      const part = Number(one.title.at(-1));
+      assert.equal((await picture(one.picture!)).equals(shownTo.get(part)!), true, `the picture of page ${part} is what its own agent was shown`);
+      const [recorded, seen] = [outcome.steps[one.step - 1]!, outcome.steps[one.seenAt! - 1]!];
+      assert.deepEqual([recorded.tool, recorded.browser, seen.tool, seen.browser, one.where.includes(`/own-${part}`)], ["report_finding", part, "navigate", part, true], one.title);
+      assert.equal(outcome.devices[0]!.sessions.includes(one.session), true);
+    }
+    // What the live log told of a step is what the report has under that number: the same browser, and one of that browser's own pages.
+    const steps = (await events()).filter((one) => one.kind === "step");
+    assert.deepEqual([...new Set(steps.map((one) => one.step as number))], outcome.steps.map((_step, index) => index + 1));
+    for (const one of steps) {
+      const step = outcome.steps[(one.step as number) - 1]!;
+      assert.equal(one.browser, step.browser, `step ${one.step}`);
+      assert.equal(["/", `/own-${step.browser}`].includes(String(one.path ?? "/")), true, `step ${one.step} of browser ${step.browser} is told on ${one.path}`);
+    }
+    for (const { part } of parts) assert.deepEqual(outcome.steps.filter((one) => one.browser === part).map((one) => one.tool), ["navigate", "navigate", "report_finding", "scroll", "update_checklist", "update_checklist", "update_checklist", "finish"]);
+  });
+
+  test("the parts share what the pictures of one test may take of memory", async (t) => {
+    const most = new Map<Views, number>();
+    const add = Views.prototype.add;
+    t.mock.method(Views.prototype, "add", function (this: Views, view: Parameters<typeof add>[0]) {
+      most.set(this, (this as unknown as { most: number }).most);
+      return add.call(this, view);
+    });
+    const done = (): Line[] => [() => [answered("c1"), finish()]];
+    const devices = [{ kind: "desktop" as const, width: null, height: null, model: null }, { kind: "phone" as const, width: null, height: null, model: null }];
+    await ran({ checks: checksOf(1), devices }, { [ON_DESKTOP]: done(), [ON_PHONE]: done() }, { browsers: 2 });
+    assert.deepEqual([...most.values()], [MOST_BYTES / 2, MOST_BYTES / 2]);
+    most.clear();
+    await ran({ checks: checksOf(1) }, { "": done() }, { browsers: 2 });
+    assert.deepEqual([...most.values()], [MOST_BYTES]);
   });
 
   test("with no live log the report has the same form", async () => {
@@ -780,14 +1389,307 @@ describe("a test in several browsers at the same time", () => {
     }
   });
 
-  test("a part has its share of the turns, and what a part that is done did not take", async () => {
-    const two: Partial<BriefDraft> = { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] };
+  /** What an agent is told, once, when the test has room for a few more turns of each part alone. */
+  const LAST_CALL = /This part of the test has to end now:/;
+  /** How often a part was told so, and with how many turns after it. */
+  const toldIn = (turns: readonly Turn[]): { times: number; after: number } => {
+    const times = turns.length === 0 ? 0 : wordsIn({ role: "user", content: turns.at(-1)!.messages.flatMap((one) => (Array.isArray(one.content) ? one.content : [])) as never }).split(LAST_CALL).length - 1;
+    const first = turns.findIndex((turn) => LAST_CALL.test(lastWords(turn)));
+    return { times, after: first === -1 ? 0 : turns.length - first };
+  };
+
+  for (const { limit, limits, words } of [
+    { limit: "tokens", limits: { maxTokens: 700_000 }, words: /what the whole test may take of tokens is nearly used up/ },
+    { limit: "cost", limits: { maxUsd: 0.75 }, words: /what the whole test may cost is nearly used up/ },
+  ])
+    test(`near the limit on ${limit} every part is told once to end, and there is room for the last answer of each`, async () => {
+      const brief = draftOf({ checks: checksOf(12) });
+      const turns = new Map<string, Turn[]>();
+      const api = await standIn(brief, async (body) => {
+        const part = partIn(body);
+        const own = [...(turns.get(part) ?? []), body];
+        turns.set(part, own);
+        const items = [...part.matchAll(/c\d+/g)].map(([id]) => id);
+        // A conversation as it grows: what was there is read from the cache, and what is new is written to it.
+        const usage = own.length === 1 ? { written: 15_000 } : { cached: 12_000 + (own.length - 1) * 3_000, written: 3_000 };
+        const told = own.findIndex((turn) => LAST_CALL.test(lastWords(turn)));
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        // It looks on until it is told, and then answers in one reply and ends in the next: the first item alone has it seen.
+        if (told === -1) return { content: [use("find", { query: "Menu" })], outputTokens: 300, ...usage };
+        if (told === own.length - 1) return { content: [use("update_checklist", { items: items.map((id, index) => ({ id, status: index === 0 ? "holds" : "could_not_tell", note: index === 0 ? "Seen." : "Not got to." })) })], outputTokens: 1_500, ...usage };
+        return { content: [finish("What I saw.")], outputTokens: 300, ...usage };
+      });
+      try {
+        const budget = new Budget({ ...DEFAULT_LIMITS, ...limits }, DEFAULT_PRICES);
+        const driver = new ApiDriver({ routing: DEFAULT_ROUTING, budget, agent: { model: "claude-sonnet-5-5", effort: "medium" }, client: { baseURL: api.url, apiKey: "test-key" } });
+        const { outcome, report } = await ran({}, {}, { browsers: 4, budget, driver });
+        assert.equal(outcome.stopped, undefined);
+        assert.equal(turns.size, 4);
+        for (const [part, own] of turns) {
+          assert.deepEqual(toldIn(own), { times: 1, after: 2 }, part);
+          assert.match(lastWords(own.at(-2)!), words);
+        }
+        assert.deepEqual(outcome.checks.map((one) => one.status), Array.from({ length: 12 }, (_, index) => (index % 3 === 0 ? "holds" : "could not tell")));
+        assert.match(report.results[0]!.reason, new RegExp(`These parts of the test were asked to end because the limit on ${limit} was near: for c1, c2, c3; for c4, c5, c6; for c7, c8, c9; for c10, c11, c12\\.`));
+        const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = budget.summary().total;
+        assert.equal(inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens < budget.limits.maxTokens && budget.costUsd() < budget.limits.maxUsd, true);
+        // Not told long before it was needed either: most of it was used.
+        const used = limit === "tokens" ? (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens) / budget.limits.maxTokens : budget.costUsd() / budget.limits.maxUsd;
+        assert.equal(used > 0.5, true, `${Math.round(used * 100)}% of the limit was used`);
+      } finally {
+        await api.close();
+      }
+    });
+
+  test("near its limit of turns a part is told to end, and so is every part as the time runs out; with one browser nobody is", async () => {
+    const looks = (count: number): Line[] => Array.from({ length: count }, () => async () => { await new Promise((resolve) => setTimeout(resolve, 200)); return [use("find", { query: "Menu" })]; });
+    const few = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(9), "for c4, c5, c6": [() => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, maxTurns: 7 });
+    assert.deepEqual(toldIn(few.driver.of("for c1, c2, c3")), { times: 1, after: 3 });
+    assert.match(lastWords(few.driver.of("for c1, c2, c3")[4]!), /\[This part of the test has to end now: few turns are left\. Look at nothing more\. In your next reply give every item of yours its answer[^]*for one you have not, could_not_tell[^]*What you expect of an item is no answer\.[^]*call finish in that same reply\.\]/);
+    assert.deepEqual(toldIn(few.driver.of("for c4, c5, c6")), { times: 0, after: 0 });
+
+    const late = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(200), "for c4, c5, c6": looks(200) }, { browsers: 2, maxTurns: 200, budget: new Budget({ ...DEFAULT_LIMITS, maxMinutes: 0.2 }, DEFAULT_PRICES) });
+    for (const part of ["for c1, c2, c3", "for c4, c5, c6"]) {
+      const { times, after } = toldIn(late.driver.of(part));
+      assert.equal(times === 1 && after >= 2, true, `${part}: told ${times} times, ${after} turns before the end`);
+    }
+
+    const alone = await ran({ checks: checksOf(1) }, { "": looks(9) }, { browsers: 8, maxTurns: 5, budget: new Budget({ ...DEFAULT_LIMITS, maxTokens: 1_000_000 }, DEFAULT_PRICES) });
+    assert.deepEqual([toldIn(alone.driver.of("")).times, alone.driver.of("").length], [0, 5]);
+  });
+
+  test("as the time runs out each part is told to end by how long its own turns take, not by those of the slowest", async () => {
+    const budget = new Budget({ ...DEFAULT_LIMITS, maxMinutes: 0.2 }, DEFAULT_PRICES);
+    /** How much of the time was left when each was first told. */
+    const leftAsTold: Record<string, number> = {};
+    const looks = (name: string, every: number): Line[] => Array.from({ length: 200 }, () => async (turn) => {
+      if (lastWords(turn).includes("the time of the whole test is nearly up")) leftAsTold[name] ??= budget.left().minutes;
+      await new Promise((resolve) => setTimeout(resolve, every));
+      return [use("find", { query: "Menu" })];
+    });
+    await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks("slow", 1_200), "for c4, c5, c6": looks("quick", 60) }, { browsers: 2, maxTurns: 200, budget });
+    const { slow, quick } = leftAsTold;
+    // Three of its turns are more than three and a half seconds. The other needs a tenth of the time at the most.
+    assert.equal(slow !== undefined && slow > 0.03, true, `the slow one had ${slow} minutes left`);
+    assert.equal(quick !== undefined && quick < 0.03, true, `the quick one had ${quick} minutes left`);
+  });
+
+  test("a part that was told to end is not sent to look at more, and is asked once for the items it left out", async () => {
+    // It was given two devices and two answers, has opened one browser, and the site has pages it has not seen: each of these would hold finish.
+    const { outcome, driver } = await ran(
+      { checks: [...checksOf(1), { text: "Any problem.", kind: "report" }, { text: "Item 3.", kind: "verify", devices: [2] }], devices: [wide, tablet, phone, small], cookies: [{ answer: "accept", words: "accept" }, { answer: "reject", words: "refuse" }] },
+      {
+        "on desktop, 1280×800 and desktop, 800×1000": [...Array.from({ length: 3 }, (): Line => () => [use("find", { query: "Menu" })]), () => [answered("c1"), answered("c3"), finish("Early.")], () => [answered("c2", "could_not_tell"), finish("Now.")]],
+        "on phone, 412×839 and phone, 360×700": [...Array.from({ length: 3 }, (): Line => () => [use("find", { query: "Menu" })]), () => [answered("c1"), answered("c2"), finish("At once.")]],
+      },
+      { browsers: 2, maxTurns: 6 },
+    );
+    assert.equal(outcome.stopped, undefined);
+    const [wideTurns, phoneTurns] = ["on desktop, 1280×800 and desktop, 800×1000", "on phone, 412×839 and phone, 360×700"].map((part) => driver.of(part));
+    assert.deepEqual([wideTurns!.length, phoneTurns!.length], [5, 4]);
+    assert.match(lastWords(wideTurns![4]!), /Not finished: an item has no answer yet: c2 \(Any problem\.\)\. Answer could_not_tell for what you have not looked at, then call finish again\./);
+    // It answered an item for the other device from this one: it is told that this does not count, and not to open that one now.
+    assert.match(lastWords(wideTurns![4]!), /c3 was read as asked for on d2 \(desktop, 800×1000\) alone, and your answer to it names nothing you saw there\. So it counts as could_not_tell\. /);
+    assert.doesNotMatch(lastWords(wideTurns![4]!), /fresh_session|ways to answer|Pages the site/);
+  });
+
+  test("finish waits for the pages of the menu a part has not opened only while it was not told to end", async () => {
+    PAGES["/linked"] = html("Linked", `<header><nav><a href="/further">Further</a> <a href="/linked">Linked</a></nav></header><h1>Linked</h1>`);
+    PAGES["/further"] = html("Further", "<h1>Further</h1>");
+    const lastOf = async (taken: number): Promise<{ turns: number; told: boolean; last: string }> => {
+      const budget = new Budget({ ...DEFAULT_LIMITS, maxTokens: 100_000 }, DEFAULT_PRICES);
+      const { outcome, driver } = await ran(
+        { checks: [...checksOf(1), { text: "Any problem.", kind: "report" }], devices: [wide, phone] },
+        {
+          [ON_DESKTOP]: [
+            () => [use("navigate", { url: "/linked" })],
+            () => { budget.record({ input_tokens: taken, output_tokens: 0 }); return [use("find", { query: "Further" })]; },
+            () => [answered("c1"), answered("c2"), finish()],
+          ],
+          [ON_PHONE]: [() => [answered("c1"), answered("c2"), finish()]],
+        },
+        { browsers: 2, budget },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const turns = driver.of(ON_DESKTOP);
+      return { turns: turns.length, told: toldIn(turns).times === 1, last: lastWords(turns.at(-1)!) };
+    };
+    const [early, late] = [await lastOf(1_000), await lastOf(95_000)];
+    assert.deepEqual([early.told, early.turns > 3, /\/further/.test(early.last)], [false, true, true], "with room left it is told of the page");
+    assert.deepEqual([late.told, late.turns], [true, 3]);
+  });
+
+  test("each part has as many turns as a test with one browser, whatever the others take", async () => {
     const looks = (count: number): Line[] => Array.from({ length: count }, () => () => [use("read_page")]);
-    // Six turns for a whole test: two for each part to itself, and four shared by their work. The desktop takes one of its four.
-    const { outcome, driver } = await ran(two, { [ON_DESKTOP]: [() => [answered("c1"), finish()]], [ON_PHONE]: looks(20) }, { browsers: 2, maxTurns: 6 });
-    assert.deepEqual([driver.of(ON_DESKTOP).length, driver.of(ON_PHONE).length], [1, 6]);
-    assert.match(outcome.stopped!, /^This part of the test reached its limit of 6 turns before its agent finished\. This was the part of the test on phone, 412×839\./);
-    assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell"]);
+    const short = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(9), "for c4, c5, c6": [...looks(6), () => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, maxTurns: 7 });
+    assert.deepEqual([short.driver.of("for c1, c2, c3").length, short.driver.of("for c4, c5, c6").length], [7, 7]);
+    assert.match(short.outcome.stopped!, /^This part of the test reached its limit of 7 turns before its agent finished\. This was the part of the test for c1, c2, c3\. The other part finished\.$/);
+    assert.deepEqual(short.outcome.checks.map((one) => one.status), ["not checked", "not checked", "not checked", "holds", "holds", "holds"]);
+    // With no limit given, what a test always had: a part that needs 44 turns has them.
+    const long = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": [() => [answered("c1"), answered("c2"), answered("c3"), finish()]], "for c4, c5, c6": [...looks(43), () => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, live: false });
+    assert.deepEqual([long.outcome.stopped, long.driver.of("for c4, c5, c6").length], [undefined, 44]);
+  });
+
+  /** The cases of each item that the agent of a part is asked for, going by nothing but what it is told in its first message. */
+  const toldToLookAt = (turn: Turn): Record<string, string[]> => {
+    const words = wordsIn(turn.messages[0]!);
+    const listed = [...words.matchAll(/^- (d\d): (desktop|phone),/gm)].map(([, id, kind]) => ({ id: id!, kind: kind! }));
+    const devices = listed.length > 0 ? listed : [{ id: "d1", kind: /^The window: (desktop|phone),/m.exec(words)![1]! }];
+    const answers = [...words.split("How the instructions say to answer a cookie notice:")[1]!.split("\n\n")[0]!.matchAll(/^- (accept|refuse) it/gm)].map(([, answer]) => answer!);
+    return Object.fromEntries(
+      [...words.matchAll(/^- (c\d+) \[verify\] (.*)$/gm)].map(([, id, text]) => {
+        const [, on, after] = / \(asked for only (?:on (d\d(?: and d\d)*))?(?:, and only )?(?:where the cookie notice is answered so: ([a-z ;]+))?\)$/.exec(text!) ?? [];
+        assert.equal(text!.includes("asked for") && !on && !after, false, text);
+        return [id!, devices.flatMap((device) => (on && !on.includes(device.id) ? [] : answers.flatMap((answer) => (after && !after.includes(answer) ? [] : [`${device.kind} ${answer}`]))))];
+      }),
+    );
+  };
+
+  for (const [browsers, parts] of [[2, 2], [4, 4], [8, 7]] as const)
+    test(`a list with things for a desktop alone, for a phone alone and after one answer alone, in ${browsers} browsers: each is asked for where it belongs and nowhere else, and holds where that holds`, async () => {
+      /** An agent that does what it is told: it begins anew where its items are asked for after two answers, and then answers them all. */
+      const answers = (turn: Turn) => [...Object.keys(toldToLookAt(turn)).map((id) => answered(id)), finish("All fine.")];
+      const script: Line[] = [(turn) => (new Set(Object.values(toldToLookAt(turn)).flat()).size > 1 ? [use("fresh_session", { reason: "The other answer." })] : answers(turn)), answers];
+      const { outcome, report, text, driver } = await ran(shopList.reading, { "any part": script }, { browsers, live: false });
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(outcome.browsers, parts);
+      const told = driver.turns.filter(({ turn }) => turn.messages.length === 1).map(({ turn }) => toldToLookAt(turn));
+      assert.equal(told.length, parts);
+      for (const [id, cases] of Object.entries(shopList.cases)) assert.deepEqual(told.flatMap((one) => one[id] ?? []).sort(), cases.split(", ").sort(), id);
+      assert.deepEqual(outcome.checks.map((one) => [one.id, one.status]), Object.keys(shopList.cases).sort((one, other) => Number(one.slice(1)) - Number(other.slice(1))).map((id) => [id, "holds"]));
+      const read = "Read from the instructions as asked for on a desktop after accepting cookies alone: c3, c4, c5; on a phone alone: c6, c7, c8; on a desktop after refusing cookies alone: c9.";
+      assert.equal(report.results[0]!.reason, `The agent finished. What it reports are AI observations, not independently verified. ${read}`);
+      assert.equal(text.includes(`\n${read}\n`), true);
+    });
+
+  test("a browser that has several devices is told on which of them each item is asked for, and so is the one that has them all", async () => {
+    const script: Line[] = [() => [use("fresh_session", { reason: "The other device.", device: "d2" })], (turn) => [...Object.keys(toldToLookAt(turn)).map((id) => answered(id)), finish("All fine.")]];
+    const checks = [...checksOf(1), { text: "Item 2.", kind: "verify" as const, devices: [1] }, { text: "Item 3.", kind: "verify" as const, devices: [2, 3], cookies: [2] }];
+    const { outcome, driver } = await ran({ devices: [wide, tablet, phone], cookies: [{ answer: "accept", words: "", devices: [1, 3] }, { answer: "reject", words: "" }, { answer: "manage", words: "" }], checks }, { "any part": script }, { browsers: 2, live: false });
+    assert.equal(outcome.browsers, 2);
+    const [both, alone] = driver.turns.filter(({ turn }) => turn.messages.length === 1).map(({ turn }) => wordsIn(turn.messages[0]!));
+    for (const line of ["- c1 [verify] Item 1.\n", "- c2 [verify] Item 2. (asked for only on d1)\n", "- c3 [verify] Item 3. (asked for only on d2, and only where the cookie notice is answered so: refuse it)\n", "- accept it (asked for only on d1)\n", "- refuse it\n"]) assert.equal(both!.includes(line), true, `${line} ${both}`);
+    for (const line of ["- c1 [verify] Item 1.\n", "- c3 [verify] Item 3. (asked for only where the cookie notice is answered so: refuse it)\n", "- accept it\n", "- refuse it\n"]) assert.equal(alone!.includes(line), true, `${line} ${alone}`);
+
+    // All of it on the phone is one browser's test, and begins there. The desktop that the instructions name is not opened, and the report says why.
+    const one = await ran({ devices: [wide, phone], cookies: [{ answer: "accept", words: "On the desktop.", devices: [1] }], checks: [{ text: "Item 1.", kind: "verify", devices: [2] }, { text: "Item 2.", kind: "verify", devices: [2] }] }, { "": [() => [answered("c1"), answered("c2"), finish("All fine.")]] }, { browsers: 4 });
+    assert.equal(one.outcome.browsers, undefined);
+    const first = wordsIn(one.driver.turns[0]!.turn.messages[0]!);
+    assert.match(first, /The window: phone, 412×839\./);
+    assert.match(first, /- c1 \[verify\] Item 1\.\n- c2 \[verify\] Item 2\.\n/);
+    assert.doesNotMatch(first, /1280×800|cookie notice/);
+    assert.equal(asked.filter((each) => each.path === "/").slice(-1).every((each) => isPhone(each.headers)), true);
+    assert.deepEqual([one.driver.turns.length, one.outcome.checks.map((each) => [each.status, each.devices, each.askedOnly])], [1, [["holds", ["d2"], { devices: ["d2"] }], ["holds", ["d2"], { devices: ["d2"] }]]]);
+    // Its result is of the whole test as it was read.
+    assert.deepEqual([one.outcome.devices.map((each) => [each.id, each.sessions]), one.outcome.brief.devices.length, one.outcome.brief.cookies], [[["d1", []], ["d2", [1]]], 2, [{ ...said("accept", "On the desktop."), devices: ["d1"] }]]);
+    assert.equal(one.report.results[0]!.reason, "The agent finished. What it reports are AI observations, not independently verified. Not looked at on desktop, 1280×800. No check of this test was read as asked for there. Read from the instructions as asked for on a phone alone: c1, c2. Read from the instructions as the way to answer a cookie notice on a desktop alone: accept it.");
+    assert.equal(one.text.includes("\n**Not looked at on desktop, 1280×800.** No check of this test was read as asked for there.\n"), true, one.text);
+    assert.doesNotMatch(one.text, /ended without looking/);
+  });
+
+  test("finish waits for no device and no cookie answer that nothing is asked for on or after", async () => {
+    // The phone has nothing to be looked at for, and so has refusing: the report says so, and the agent is not sent there.
+    const { outcome, driver, report } = await ran(
+      { devices: [wide, phone], cookies: [{ answer: "accept", words: "" }, { answer: "reject", words: "" }], checks: [{ text: "Item 1.", kind: "verify", devices: [1], cookies: [1] }] },
+      { "": [() => [answered("c1"), finish("All fine.")]] },
+      { browsers: 4, live: false },
+    );
+    assert.deepEqual([outcome.browsers, outcome.stopped, driver.turns.length], [undefined, undefined, 1]);
+    assert.equal(report.results[0]!.reason, [
+      "The agent finished. What it reports are AI observations, not independently verified.",
+      "Not looked at on phone, 412×839. No check of this test was read as asked for there.",
+      "The instructions name 2 ways to answer a cookie notice (accept it; refuse it). The website was looked at in 1 browser session on desktop, 1280×800, so not every one was tried from a clean start.",
+      "Read from the instructions as asked for on a desktop after accepting cookies alone: c1.",
+    ].join(" "));
+  });
+
+  test("a check that is asked for on one device alone is not answered by what another shows, and its agent is told so at once", async () => {
+    /** A part with a desktop and a phone, and another with a second desktop: the first has a check for the phone alone, and one for wherever cookies are accepted, which is the phone alone as well. */
+    const part = async (script: Line[]) => {
+      const { outcome, text, driver } = await ran(
+        { devices: [wide, phone, tablet], cookies: [{ answer: "accept", words: "", devices: [2] }], checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The menu opens.", kind: "verify", devices: [2] }, { text: "The chat appears.", kind: "verify", cookies: [1] }] },
+        { "on desktop, 1280×800 and phone, 412×839, with cookies accepted": script, "on desktop, 800×1000": [() => [answered("c1"), finish()]] },
+        { browsers: 2, live: false },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const row = (id: string): string => text.split("\n").find((line) => line.startsWith(`| ${id} |`))!;
+      return { outcome, row, told: driver.of("on desktop, 1280×800 and phone, 412×839, with cookies accepted").map(lastWords), of: (id: string) => outcome.checks.find((one) => one.id === id)! };
+    };
+    const all = (turn: Turn) => use("update_checklist", { items: ["c1", "c2", "c3"].map((id) => ({ id, status: "holds", note: `Words on ${id}.`, views: [viewIn(turn)] })) });
+    const toPhone = () => use("fresh_session", { reason: "The phone.", device: "d2" });
+
+    // Seen on the desktop, and never answered again: neither stands, and the first, asked for everywhere, does.
+    const left = await part([(turn) => [all(turn), toPhone()], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.deepEqual(["c1", "c2", "c3"].map((id) => [left.of(id).status, left.of(id).devices]), [["holds", ["d1", "d2", "d3"]], ["could not tell", ["d1"]], ["could not tell", ["d1"]]]);
+    assert.equal(left.of("c2").note, `Words on c2. ${SEEN_ELSEWHERE}`);
+    assert.match(left.row("c2"), /\| Couldn't confirm \|.*Seen on: desktop, 1280×800\./);
+    assert.match(left.told[1]!, /c2 and c3 were read as asked for on d2 \(phone, 412×839\) alone, and your answers to them name nothing you saw there\. So they count as could_not_tell\./);
+    assert.doesNotMatch(left.told[1]!, /c1 was read|c1 and/);
+
+    // Answered again from the phone, it stands, and nothing more is said of it.
+    const again = await part([(turn) => [all(turn), toPhone()], (turn) => [all(turn), answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()]]);
+    assert.deepEqual(["c1", "c2", "c3"].map((id) => [again.of(id).status, again.of(id).devices]), [["holds", ["d1", "d2", "d3"]], ["holds", ["d2"]], ["holds", ["d2"]]]);
+    assert.equal(again.of("c2").note, "Words on c2.");
+    assert.equal(again.told.length, 2);
+
+    // With both looked at and no view named, nothing says that it was seen on the phone.
+    const unnamed = await part([() => [toPhone()], () => [use("update_checklist", { items: ["c1", "c2", "c3"].map((id) => ({ id, status: id === "c3" ? "could_not_tell" : "holds", note: `Words on ${id}.` })) })], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.deepEqual([unnamed.of("c2").status, unnamed.of("c2").note], ["could not tell", `Words on c2. ${SEEN_ELSEWHERE}`]);
+    assert.equal(unnamed.of("c3").note, "Words on c3.", "an agent that could not tell is not corrected");
+    assert.match(unnamed.told[2]!, /c2 was read as asked for on d2 \(phone, 412×839\) alone, and your answer to it names nothing you saw there\. So it counts as could_not_tell\./);
+    assert.match(unnamed.told[2]!, /no view was named for c1, c3:/, "what is asked for one of them is not asked for twice");
+  });
+
+  test("a problem seen on another device does not fail a check that is asked for on one alone, and stays recorded", async () => {
+    const part = async (script: Line[]) => {
+      const { outcome } = await ran(
+        { devices: [wide, phone, tablet], checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The menu opens.", kind: "verify", devices: [2] }] },
+        { "on desktop, 1280×800 and phone, 412×839": script, "on desktop, 800×1000": [() => [answered("c1"), finish()]] },
+        { browsers: 2, live: false },
+      );
+      return outcome;
+    };
+    const problem = (turn: Turn) => use("report_finding", { title: "Menu stays shut", what_was_seen: "Nothing opens.", kind: "other", view: viewIn(turn), check_id: "c2" });
+    const numbered = (turn: Turn): number => Number(/Finding (\d+)/.exec(lastWords(turn))![1]);
+    const toPhone = () => use("fresh_session", { reason: "The phone.", device: "d2" });
+    const elsewhere = await part([(turn) => [problem(turn)], (turn) => [answered("c2", "does_not_hold", { views: [viewIn(turn)], finding_ids: [numbered(turn)] }), toPhone()], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    const [, menu] = elsewhere.checks;
+    assert.deepEqual([menu!.status, menu!.note, menu!.findings], ["could not tell", `Words on c2. ${SEEN_ELSEWHERE}`, [1]]);
+    assert.deepEqual(elsewhere.findings.map((one) => [one.title, one.device, one.checkId]), [["Menu stays shut", "d1", "c2"]]);
+    // A finding recorded on the phone is seen there, whatever the answer leaves out.
+    const there = await part([() => [toPhone()], (turn) => [problem(turn)], (turn) => [answered("c2", "does_not_hold", { finding_ids: [numbered(turn)] })], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.deepEqual([there.checks[1]!.status, there.checks[1]!.note, there.findings.map((one) => one.device)], ["does not hold", "Words on c2.", ["d2"]]);
+  });
+
+  test("no agent can say of an item that it is not its own: what it could not tell, nobody could", async () => {
+    const { outcome, driver } = await ran(
+      { checks: [...checksOf(2), { text: "On mobile, the menu opens.", kind: "verify" }], devices: [wide, phone] },
+      { [ON_DESKTOP]: [() => [answered("c1"), answered("c2"), answered("c3", "could_not_tell", { note: "That is for the phone." }), finish("All fine.")]], [ON_PHONE]: [() => [answered("c1"), answered("c2"), answered("c3"), finish("All fine.")]] },
+      { browsers: 2 },
+    );
+    assert.deepEqual(outcome.checks.map((one) => one.status), ["holds", "holds", "could not tell"]);
+    assert.match(outcome.checks[2]!.note, /On desktop, 1280×800: could not tell\. That is for the phone\./);
+    const [first, after] = driver.of(ON_DESKTOP);
+    assert.match(wordsIn(first!.messages[0]!), /Each item listed below is yours to look at\. [^\n]* One that you cannot look at is could_not_tell, whatever its words say/);
+    assert.equal(after, undefined);
+  });
+
+  test("a finding that a part ties to another part's item keeps that item, and the item no longer holds", async () => {
+    const { outcome, text, driver } = await ran(
+      { checks: checksOf(6) },
+      {
+        "for c1, c2, c3": [() => [answered("c1"), answered("c2"), answered("c3"), finish("All fine.")]],
+        "for c4, c5, c6": [
+          (turn) => [use("report_finding", { title: "Menu is shut", what_was_seen: "It does not open.", kind: "other", view: viewIn(turn), check_id: "c1" }), use("report_finding", { title: "Of no item", what_was_seen: "Odd.", kind: "other", view: viewIn(turn), check_id: "c9" })],
+          () => [answered("c4"), answered("c5"), answered("c6"), finish("One problem.")],
+        ],
+      },
+      { browsers: 2 },
+    );
+    assert.deepEqual(outcome.findings.map((one) => [one.title, one.checkId]), [["Menu is shut", "c1"], ["Of no item", undefined]]);
+    assert.deepEqual(outcome.checks.map((one) => [one.status, one.findings]), [["could not tell", [1]], ...[2, 3, 4, 5, 6].map(() => ["holds", []])]);
+    assert.match(lastWords(driver.of("for c4, c5, c6")[1]!), /Finding 1 recorded[^]* c1 is an item of another part: the finding is put down against it there\./);
+    assert.match(text, /\| c1 \|[^\n]*Couldn't confirm[^\n]*Another part of the test recorded a problem with this: finding 1\./);
   });
 
   test("a fresh session that one part opens is not there for another any more", async () => {
@@ -836,6 +1738,31 @@ describe("a test in several browsers at the same time", () => {
     assert.doesNotMatch(outcome.stopped!, /This was the part/);
     assert.equal(refused < 7, true, "the part that was refused went no further");
     assert.equal(driver.of(ON_PHONE).length < 400, true, "nor did the other");
+    assert.equal(outcome.checks[0]!.status, "not checked");
+  });
+
+  test("a part whose agent was being asked as another met the end of the run asks nothing more", async () => {
+    const asking = gate("the phone's agent is being asked");
+    instead = (at) => (at.startsWith("/busy") ? 503 : undefined);
+    const busy = () => asked.filter((one) => one.path.startsWith("/busy")).length;
+    const { outcome, driver } = await ran(
+      { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] },
+      {
+        [ON_DESKTOP]: Array.from({ length: 8 }, (_, index) => async () => { if (index === 0) await asking.passed(); return [use("navigate", { url: `/busy-${index}` })]; }),
+        [ON_PHONE]: [
+          // It answers in words alone, so no step of its own can notice the stop, and only once the website is asked for nothing more.
+          async () => {
+            asking.open();
+            for (let [before, still] = [-1, 0]; still < 10; still = busy() === before && before > 0 ? still + 1 : 0, before = busy()) await new Promise((resolve) => setTimeout(resolve, 100));
+            return [{ type: "text", text: "I will look at the menu now." }];
+          },
+          () => [answered("c1"), finish()],
+        ],
+      },
+      { browsers: 2 },
+    );
+    assert.equal(outcome.safeguards!.stop!.kind, "website-refused");
+    assert.equal(driver.of(ON_PHONE).length, 1);
     assert.equal(outcome.checks[0]!.status, "not checked");
   });
 

@@ -3,21 +3,22 @@
 // test with one browser has.
 //
 // The parts work under the run's one set of limits: one budget, one set of safeguards with one pace toward the website,
-// and one memory of the secrets that any of them reads. What a part may do is what any test may do, no more. A part that
+// and one memory of the secrets that any of them reads. What they share is the money, the tokens and the time. Each part's
+// conversation may be as long as any test's. What a part may do is what any test may do, no more. A part that
 // ends early ends no other. And no answer becomes surer by being put together: a check holds only where every part that
 // was asked it saw it hold, and what one device showed is never said of another.
 import { BudgetExceeded } from "../budget.ts";
 import { Safeguards, type RunSafeguards } from "../execute/safeguards.ts";
 import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
-import type { Brief, CookieAnswer } from "./brief.ts";
+import { answersOn, askedAfter, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
-import { AT_ODDS, calledFor, carryOut, cookiesUntriedWords, MAX_TURNS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, scrubbed, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
+import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, RUNS_OWN, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { deviceWords, type Device } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
 
-/** One part of a test: what one browser with its own agent carries out. `weight`: how much work it is, beside the others. */
-export type Lane = { brief: Brief; weight: number };
+/** One part of a test: what one browser with its own agent carries out. */
+export type Lane = { brief: Brief };
 
 /** The most browsers one test may use at the same time. */
 export const MOST_BROWSERS = 8;
@@ -49,26 +50,26 @@ function dealt(loads: readonly number[], most: readonly number[], browsers: numb
   return counts;
 }
 
-const OF_A_DESKTOP = /\b(?:desktops?|laptops?|computers?)\b/i;
-const OF_A_PHONE = /\b(?:phones?|mobiles?|smartphones?|iphones?|android|handsets?)\b/i;
-/** Words after which naming a device may mean every other one. */
-const NOT_SO = /\b(?:not?|never|except|unless|without|but|other|only|cannot)\b|n['’]t\b/i;
+/** What is asked for on one device after one answer to a cookie notice, or with none: what one browser can do from one clean start. */
+type Case = { answers: CookieAnswer[]; verify: Brief["checks"]; looks: Brief["checks"] };
 
-/**
- * The answers to a cookie notice asked for on a device, each with all that is said of it. An answer whose words name one
- * kind of device, and nothing that could turn them round, is not given on the other kind: "accept on desktop, refuse on
- * mobile" is two cases and not four. Any doubt, and it is given on both: a case too many costs a browser, and one too
- * few would be a gap.
- */
-function answersOn(brief: Brief, device: Device): CookieAnswer[][] {
-  const kinds = new Set(brief.devices.map((one) => one.kind));
-  const asked = (brief.cookies ?? []).filter(({ words }) => {
-    const [desktop, phone] = [OF_A_DESKTOP.test(words), OF_A_PHONE.test(words)];
-    return kinds.size < 2 || desktop === phone || NOT_SO.test(words) || desktop === (device.kind === "desktop");
+/** The cases of one device, by where each check is asked for. None where nothing is asked for there. */
+function casesOf(brief: Brief, device: Device): Case[] {
+  const asked = brief.checks.flatMap((check) => {
+    const after = askedAfter(check, brief.cookies, device.id);
+    return after.length === 0 ? [] : [{ check, after }];
   });
-  const each = new Map<string, CookieAnswer[]>();
-  for (const one of asked) each.set(one.answer, [...(each.get(one.answer) ?? []), one]);
-  return each.size === 0 ? [[]] : [...each.values()];
+  const saidOf = (answers: readonly unknown[]): CookieAnswer[] => (brief.cookies ?? []).filter((one) => answers.includes(one.answer) && answersOn([one], device.id).length > 0);
+  // With nothing to confirm here, the looks for problems are the whole of it, whatever the answers.
+  if (asked.every(({ check }) => check.kind === "report")) return asked.length === 0 ? [] : [{ answers: saidOf(asked.flatMap(({ after }) => after)), verify: [], looks: asked.map(({ check }) => check) }];
+  return casesOn(brief, device.id)
+    .map((answer) => ({
+      answers: saidOf([answer]),
+      verify: asked.flatMap(({ check, after }) => (check.kind === "verify" && after.includes(answer) ? [check] : [])),
+      // A look for problems is done once on each device: after the first answer it is asked for after.
+      looks: asked.flatMap(({ check, after }) => (check.kind === "report" && after[0] === answer ? [check] : [])),
+    }))
+    .filter(({ verify, looks }) => verify.length + looks.length > 0);
 }
 
 /** The checks of one device with one answer, shared among so many browsers. Looks for any problem stay together, in the first. */
@@ -82,15 +83,17 @@ function sharesOf(verify: Brief["checks"], reports: Brief["checks"], browsers: n
 
 /**
  * How a test is shared out among at most `most` browsers. What needs a browser of its own anyway comes first: each
- * device, and on each device each answer to a cookie notice. More browsers than that share the checks of one, and where
- * there are fewer, one takes several devices or answers. A look for any problem is never cut up, for no part of it is
- * the whole: it goes to one browser on each device. Where the instructions ask for a clean browser for each check, one
- * check is enough for a browser. One part, with the brief as it was read, where there is nothing to gain. Pure.
+ * device, and on each device each answer to a cookie notice, wherever anything is asked for after it. A part is given a
+ * check only for the cases it is asked for in, and each of those is one part's. More browsers than that share the checks
+ * of one case, and where there are fewer, one takes several devices or answers. A look for any problem is never cut up, for
+ * no part of it is the whole: it goes to one browser on each device. Where the instructions ask for a clean browser for
+ * each check, one check is enough for a browser. One part, with the brief as it was read, where there is nothing to gain:
+ * only a device that nothing is asked for on is no part's. Pure.
  */
 export function lanesOf(brief: Brief, most: number): Lane[] {
-  const verify = brief.checks.filter((check) => check.kind === "verify");
-  const reports = brief.checks.filter((check) => check.kind === "report");
-  const laneOf = (devices: Device[], cookies: CookieAnswer[], asked: Brief["checks"]): Lane => {
+  const laneOf = (devices: Device[], cases: readonly Case[], asked: Brief["checks"] = cases.flatMap(({ verify, looks }) => [...verify, ...looks])): Lane => {
+    const answers = new Set(cases.flatMap((one) => one.answers));
+    const cookies = (brief.cookies ?? []).filter((one) => answers.has(one));
     const checks = brief.checks.filter((check) => asked.includes(check));
     const part: Brief = { ...brief, devices, cookies, checks };
     // Whichever of these a part does not have is absent, as in a brief that says nothing of it.
@@ -98,40 +101,35 @@ export function lanesOf(brief: Brief, most: number): Lane[] {
     if (checks.length < 2) delete part.cleanEach;
     delete part.checksLeftOut;
     delete part.devicesLeftOut;
-    const looks = checks.filter((check) => check.kind === "report").length;
-    return { brief: part, weight: devices.length * (Math.max(1, new Set(cookies.map((one) => one.answer)).size) * (checks.length - looks) + looks * REPORT_WEIGHT) };
+    delete part.placesDropped;
+    return { brief: part };
   };
-  const onEach = brief.devices.map((device) => {
-    const answers = answersOn(brief, device);
-    // With nothing to confirm after each answer, the look for problems is the whole of it, whatever the answers.
-    return { device, answers: verify.length === 0 ? [answers.flat()] : answers };
-  });
-  const whole: Lane[] = [{ brief, weight: laneOf(brief.devices, brief.cookies ?? [], brief.checks).weight }];
+  const whole: Lane[] = [{ brief }];
   if (most <= 1 || brief.checks.length === 0) return whole;
+  const onEach = brief.devices.map((device) => ({ device, cases: casesOf(brief, device) })).filter(({ cases }) => cases.length > 0);
 
   let lanes: Lane[];
-  if (most <= onEach.length) {
-    lanes = runsOf(onEach, most).map((some) => {
-      const asked = new Set(some.flatMap(({ answers }) => answers.flat()));
-      return laneOf(some.map(({ device }) => device), (brief.cookies ?? []).filter((one) => asked.has(one)), brief.checks);
-    });
-  } else {
-    /** How many browsers the checks of one answer can use, and how much work they are. Looks for problems are done once on each device: with its first answer. */
-    const useful = (first: boolean): number => {
-      const looks = first && reports.length > 0 ? 1 : 0;
-      return Math.max(1, looks + (brief.cleanEach ? verify.length : Math.floor(verify.length / LEAST_CHECKS)));
-    };
-    const work = (first: boolean): number => verify.length + (first ? reports.length * REPORT_WEIGHT : 0);
-    const sum = (answers: readonly unknown[], of: (first: boolean) => number): number => answers.reduce((all: number, _one, index) => all + of(index === 0), 0);
-    const browsers = dealt(onEach.map(({ answers }) => sum(answers, work)), onEach.map(({ answers }) => sum(answers, useful)), most);
-    lanes = onEach.flatMap(({ device, answers }, index) => {
+  if (most <= onEach.length) lanes = runsOf(onEach, most).map((some) => laneOf(some.map(({ device }) => device), some.flatMap(({ cases }) => cases)));
+  else {
+    /** How many browsers one case can use, and how much work it is. */
+    const useful = ({ verify, looks }: Case): number => Math.max(1, (looks.length > 0 ? 1 : 0) + (brief.cleanEach ? verify.length : Math.floor(verify.length / LEAST_CHECKS)));
+    const work = ({ verify, looks }: Case): number => verify.length + looks.length * REPORT_WEIGHT;
+    const sum = (cases: readonly Case[], of: (one: Case) => number): number => cases.reduce((all, one) => all + of(one), 0);
+    const browsers = dealt(onEach.map(({ cases }) => sum(cases, work)), onEach.map(({ cases }) => sum(cases, useful)), most);
+    lanes = onEach.flatMap(({ device, cases }, index) => {
       const count = browsers[index]!;
-      if (count <= answers.length) return runsOf(answers, count).map((some, at) => laneOf([device], some.flat(), at === 0 ? brief.checks : verify));
-      const each = dealt(answers.map((_one, at) => work(at === 0)), answers.map((_one, at) => useful(at === 0)), count);
-      return answers.flatMap((answer, at) => sharesOf(verify, at === 0 ? reports : [], each[at]!).map((checks) => laneOf([device], answer, checks)));
+      if (count <= cases.length) return runsOf(cases, count).map((some) => laneOf([device], some));
+      const each = dealt(cases.map(work), cases.map(useful), count);
+      return cases.flatMap((one, at) => sharesOf(one.verify, one.looks, each[at]!).map((checks) => laneOf([device], [one], checks)));
     });
   }
-  return lanes.length === 1 ? whole : lanes;
+  if (lanes.length > 1) return lanes;
+  // One browser has the test as it was read, but for a device that nothing is asked for on: it would begin on that one, or be sent there.
+  if (onEach.length === brief.devices.length) return whole;
+  const devices = onEach.map(({ device }) => device);
+  const cookies = brief.cookies?.filter((one) => devices.some(({ id }) => answersOn([one], id).length > 0)) ?? [];
+  const { cookies: _all, ...rest } = brief;
+  return [{ brief: { ...rest, devices, ...(cookies.length > 0 ? { cookies } : {}) } }];
 }
 
 const COOKIES_SAID: Record<CookieAnswer["answer"], string> = { accept: "with cookies accepted", reject: "with cookies refused", manage: "with cookies chosen in the notice's settings" };
@@ -139,10 +137,29 @@ const capital = (words: string): string => `${words.slice(0, 1).toUpperCase()}${
 const sentence = (words: string): string => (/[.!?]["')\]]*$/.test(words) ? words : `${words}.`);
 const clip = (words: string, most: number): string => (words.length > most ? `${words.slice(0, Math.max(0, most))}…` : words);
 
+const devicesInWords = ({ brief }: Lane): string => `on ${brief.devices.map(deviceWords).join(" and ")}`;
+const cookiesInWords = ({ brief }: Lane): string => [...new Set(brief.cookies?.map((one) => COOKIES_SAID[one.answer]))].join(" and ");
+
+/** What a part has of its devices and its answers to a cookie notice for one check: those the check is asked for on and after. */
+function forCheck({ askedOnly }: Brief["checks"][number], { brief }: Lane): Lane {
+  const devices = brief.devices.filter(({ id }) => askedAfter({ askedOnly }, brief.cookies, id).length > 0);
+  const after = devices.flatMap(({ id }) => askedAfter({ askedOnly }, brief.cookies, id));
+  return { brief: { ...brief, devices, ...(brief.cookies ? { cookies: brief.cookies.filter((one) => after.includes(one.answer)) } : {}) } };
+}
+
+/** After which of the answers to a cookie notice that a check is asked for after it was given to no part, on the devices of one of those it was given to (`having`), in words. "" where there are none. */
+function notGivenAfter(check: Brief["checks"][number], whole: Brief, { brief }: Lane, having: readonly Lane[]): string {
+  const left = brief.devices.flatMap(({ id }) => {
+    const given = having.flatMap((lane) => (lane.brief.devices.some((one) => one.id === id) ? askedAfter(check, lane.brief.cookies, id) : []));
+    return askedAfter(check, whole.cookies, id).flatMap((answer) => (answer === undefined || given.includes(answer) ? [] : [COOKIES_SAID[answer]]));
+  });
+  return [...new Set(left)].join(" or ");
+}
+
 /** What tells each of some parts from the others, in words: its devices, its answers to a cookie notice, and its items where those are alike. */
 function partsInWords(lanes: readonly Lane[]): string[] {
-  const devices = lanes.map(({ brief }) => `on ${brief.devices.map(deviceWords).join(" and ")}`);
-  const cookies = lanes.map(({ brief }) => [...new Set(brief.cookies?.map((one) => COOKIES_SAID[one.answer]))].join(" and "));
+  const devices = lanes.map(devicesInWords);
+  const cookies = lanes.map(cookiesInWords);
   const several = (words: readonly string[]): boolean => new Set(words).size > 1;
   const told = lanes.map((_lane, index) => [several(devices) ? devices[index]! : "", several(cookies) ? cookies[index]! : ""].filter(Boolean).join(", "));
   return told.map((words, index) => (words === "" || told.filter((one) => one === words).length > 1 ? [words, `for ${lanes[index]!.brief.checks.map((check) => check.id).join(", ")}`].filter(Boolean).join(", ") : words));
@@ -162,10 +179,16 @@ function fairly(lengths: readonly number[], total: number): number[] {
 /** Words that are to stand before others: a bracket they open and do not close would take in what follows, and could make it read as a note of the run's own. */
 const closed = (words: string): string => words.replace(/[[【［](?=[^\]】］]*$)/gu, "(");
 
-/** What the parts carried out. `numbers`: for each step of the part, its number in the whole test; where one part has none, the parts' steps follow each other. */
-export type Carried = { lane: Lane; outcome: AgentOutcome; numbers?: readonly number[] };
+/** A limit of the run, or of one conversation of it (its turns). */
+export type Limit = "turns" | "cost" | "tokens" | "time";
 
-/** The longest a check's note put together of several may be, without a sentence of the run's own after it, and the longest closing words. */
+/**
+ * What the parts carried out. `numbers`: for each step of the part, its number in the whole test; where one part has none,
+ * the parts' steps follow each other. `near`: the limit that was near when the part was told to end. Absent where it was not.
+ */
+export type Carried = { lane: Lane; outcome: AgentOutcome; numbers?: readonly number[]; near?: Limit };
+
+/** The longest that the agents' words in a check's note may be together, and the longest closing words. */
 const NOTE_MOST = 2_000;
 const SUMMARY_MOST = 4_000;
 
@@ -198,9 +221,10 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   for (const one of recorded) {
     const { finding } = one;
     const page = pageOf(finding.where);
-    // Code joins two only where it can be sure: the same page, kind and title, for the same item, and the same said of whose doing it is.
-    const key = page === undefined ? undefined : JSON.stringify([page, finding.kind, finding.title.toLowerCase().replace(/\s+/g, " ").trim(), finding.checkId ?? "", finding.ownRefusal === true, finding.ownRefusalTied === true]);
-    let same = key === undefined ? undefined : joined.find((other) => other.key === key && other.seenBy.every(({ part }) => part !== one.part));
+    // Code joins two only where it can be sure: the same page, kind and title, for the same item, seen on another device, and
+    // the same said of whose doing it is. Two broken images of one page read alike: with no item, or on one device, nothing says they are one.
+    const key = page === undefined || finding.checkId === undefined ? undefined : JSON.stringify([page, finding.kind, finding.title.toLowerCase().replace(/\s+/g, " ").trim(), finding.checkId, finding.ownRefusal === true, finding.ownRefusalTied === true]);
+    let same = key === undefined ? undefined : joined.find((other) => other.key === key && other.seenBy.every((seen) => seen.part !== one.part && seen.finding.device !== finding.device));
     if (same) same.seenBy.push(one);
     else joined.push((same = { key, seenBy: [one] }));
     renumbered[one.part]!.set(finding.id, joined.indexOf(same) + 1);
@@ -226,45 +250,63 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     return { ...kept, seen: `${sentence(kept.seen)} (Also recorded ${others.map(({ part }) => names[part]).join("; ")}.)`, also: others.map(seenAs) };
   });
 
+  /** Where a part looked: on what, and after which answer to a cookie notice. */
+  const placeOf = (lane: Lane, part: number): string => [brief.devices.length > 1 ? devicesInWords(lane) : "", cookiesInWords(lane)].filter(Boolean).join(", ") || names[part]!;
+  /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
+  const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)");
+  /** A part's note in two: its agent's words, and the sentence of the run's own that code put after them, "" where there is none. What has to be cut is cut from the first alone. */
+  const inTwo = (part: number, note: string): { words: string; own: string } => {
+    const own = RUNS_OWN.find((words) => note.endsWith(words)) ?? "";
+    return { words: retold(part, note.slice(0, note.length - own.length).trimEnd()), own };
+  };
   const mergedCheck = (check: Brief["checks"][number]): Check => {
     const having = parts.flatMap(({ lane, outcome }, part) => {
       const answer = outcome.checks.find((one) => one.id === check.id);
       if (!answer) return [];
-      const against = outcome.findings.some((finding) => !finding.ownRefusal && (finding.checkId === check.id || answer.findings.includes(finding.id)));
-      return [{ part, lane, answer, stopped: outcome.stopped, elsewhere: answer.notAskedHere === true && !against }];
+      return [{ part, lane: forCheck(check, lane), answer, stopped: outcome.stopped }];
     });
-    const linked = [...new Set(having.flatMap(({ part, answer }) => answer.findings.map((id) => renumbered[part]!.get(id) ?? id)))].sort((one, other) => one - other);
+    // A problem with it that a part recorded which was not given the item counts against it as one of its own parts' does.
+    const fromOthers = [...new Set(outcomes.flatMap((outcome, part) => (having.some((one) => one.part === part) ? [] : outcome.findings.flatMap((finding) => (finding.checkId === check.id && !finding.ownRefusal ? renumbered[part]!.get(finding.id)! : [])))))].sort((one, other) => one - other);
+    const linked = [...new Set([...having.flatMap(({ part, answer }) => answer.findings.map((id) => renumbered[part]!.get(id) ?? id)), ...fromOthers])].sort((one, other) => one - other);
+    const told = (answer: Check): Check => {
+      if (fromOthers.length === 0) return answer;
+      // The run's own sentence stays the last: that the two are at odds is as true of another part's finding.
+      const atOdds = answer.status === "holds" || answer.note.endsWith(AT_ODDS);
+      const note = plainly(answer.note.endsWith(AT_ODDS) ? answer.note.slice(0, -AT_ODDS.length).trim() : answer.note);
+      const recorded = `Another part of the test recorded a problem with this: ${fromOthers.length === 1 ? "finding" : "findings"} ${fromOthers.join(", ")}.`;
+      return { ...answer, status: answer.status === "holds" ? "could not tell" : answer.status, note: [note === "" ? "" : sentence(note), recorded, atOdds ? AT_ODDS : ""].filter(Boolean).join(" ") };
+    };
     if (having.length === 0) return { ...check, status: "not checked", note: "", findings: [] };
-    if (having.length === 1) {
+    // A look for any problem is done after one answer to a cookie notice alone (`lanesOf`): what it says is of that answer, and the others are named.
+    const left = having.map(({ lane }) => notGivenAfter(check, brief, lane, having.map((one) => one.lane)));
+    const someLeft = left.some((words) => words !== "");
+    if (having.length === 1 && !someLeft) {
       const { part, answer } = having[0]!;
-      const { notAskedHere: _own, ...kept } = answer;
-      return { ...kept, note: retold(part, answer.note), findings: linked };
+      const { words, own } = inTwo(part, answer.note);
+      return told({ ...answer, note: [clip(words, NOTE_MOST), own].filter(Boolean).join(" "), findings: linked });
     }
-    // An item that asks something of another part alone is that part's to answer. Where each says so, nobody could tell.
-    const asked = having.filter(({ elsewhere }) => !elsewhere);
-    const said = (status: Check["status"]) => asked.filter(({ answer }) => answer.status === status);
-    const status: Check["status"] = asked.length === 0 ? "could not tell" : said("does not hold").length > 0 ? "does not hold" : said("holds").length === asked.length ? "holds" : said("not checked").length === asked.length ? "not checked" : "could not tell";
+    const said = (status: Check["status"]) => having.filter(({ answer }) => answer.status === status);
+    const status: Check["status"] = said("does not hold").length > 0 ? "does not hold" : said("holds").length === having.length ? "holds" : said("not checked").length === having.length ? "not checked" : "could not tell";
     const devicesOf = (some: typeof having): string[] => brief.devices.map((one) => one.id).filter((id) => some.some(({ answer }) => answer.devices?.includes(id)));
     // What fails on one device is said of that one, and the others beside it. What could not be told is said of all that were looked at.
-    const answered = asked.filter(({ answer }) => answer.status !== "not checked");
+    const answered = having.filter(({ answer }) => answer.status !== "not checked");
     const devices = devicesOf(status === "does not hold" ? said(status) : answered);
     const otherwiseOn = devicesOf(answered).filter((id) => !devices.includes(id));
 
-    const labels = partsInWords(having.map(({ lane }) => lane));
-    /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
-    const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)");
+    const several = brief.devices.length > 1;
+    const labels = someLeft ? having.map(({ lane, part }) => placeOf(lane, part)) : partsInWords(having.map(({ lane }) => lane));
     const pieces = having
-      .map(({ part, answer, stopped, elsewhere }, index) => {
-        const how = elsewhere ? "not asked there, as its agent read the instructions" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
-        return { first: !elsewhere && answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}`, note: closed(plainly(retold(part, answer.note))) };
+      .map(({ part, answer, stopped }, index) => {
+        const how = answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
+        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}`, ...inTwo(part, answer.note) };
       })
       .sort((one, other) => Number(other.first) - Number(one.first));
-    const room = fairly(pieces.map(({ note }) => note.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
-    const note = ownWordsOnly(pieces.map(({ head, note: words }, index) => (words === "" ? head : `${head} ${sentence(clip(words, room[index]!))}`)).join(" "));
+    const room = fairly(pieces.map(({ words }) => words.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
+    const note = ownWordsOnly(pieces.map(({ head, words, own }, index) => [head, words === "" ? "" : sentence(closed(clip(words, room[index]!))), plainly(own)].filter(Boolean).join(" ")).join(" "));
     // The run's own sentence stands of the whole where it is all that keeps the whole from an answer.
     const untold = said("could not tell");
-    const own = status === "could not tell" && untold.length > 0 && said("not checked").length === 0 ? [OWN_DOING, AT_ODDS].find((words) => untold.every(({ answer }) => answer.note.endsWith(words))) : undefined;
-    return { ...check, status, note: own === undefined ? note : `${note} ${own}`, findings: linked, ...(devices.length > 0 ? { devices } : {}), ...(otherwiseOn.length > 0 ? { otherwiseOn } : {}) };
+    const own = status === "could not tell" && untold.length > 0 && said("not checked").length === 0 ? RUNS_OWN.find((words) => untold.every(({ answer }) => answer.note.endsWith(words))) : undefined;
+    return told({ ...check, status, note: own === undefined ? note : `${note} ${own}`, findings: linked, ...(devices.length > 0 ? { devices } : {}), ...(otherwiseOn.length > 0 ? { otherwiseOn } : {}) });
   };
 
   const devices = brief.devices.map((device) => ({ ...device, sessions: outcomes.flatMap((outcome, part) => (outcome.devices.find((one) => one.id === device.id)?.sessions ?? []).map((session) => sessionIn(part, session))) }));
@@ -275,12 +317,11 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       steps[numbers[part]![at]! - 1] = { ...step, input, summary: step.tool.endsWith("_finding") ? retold(part, step.summary) : step.summary, browser: part + 1 };
     }
 
-  const untried = cookiesUntriedWords(brief, devices)
-    ? []
-    : parts.flatMap(({ lane, outcome }, part) => {
-        const words = outcome.turns > 0 ? cookiesUntriedWords(lane.brief, outcome.devices) : undefined;
-        return words ? [`${capital(names[part]!)}: ${words.short}. ${words.why}`] : [];
-      });
+  const checks = brief.checks.map(mergedCheck);
+  const untried = [
+    ...cookiesSaid(brief, parts),
+    ...endedInTime(parts, names),
+  ];
   const environments = outcomes.flatMap(({ environment }) => environment ?? []);
   const environment = Object.fromEntries(Object.entries(environments[0] ?? {}).filter(([key, value]) => environments.every((one) => one[key as keyof typeof one] === value)));
   const stopped = whyStopped(parts, names);
@@ -299,7 +340,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   return {
     instructions: first.instructions,
     brief,
-    checks: brief.checks.map(mergedCheck),
+    checks,
     findings,
     ...(summary === undefined ? {} : { summary }),
     ...(stopped === undefined ? {} : { stopped }),
@@ -323,6 +364,48 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     briefMs: first.briefMs,
     startPath: first.startPath,
   };
+}
+
+/**
+ * Which of the answers to a cookie notice are not known to have been tried, where there are any. A notice is answered
+ * once from a clean start in each browser session, so this goes by the parts, their devices and their answers: two sessions of one part are no sign that
+ * another part's answer was tried. A device that no part looked at anything on is not spoken of here: that is said by itself.
+ */
+function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
+  const named = [...new Set(brief.cookies?.map((one) => one.answer))];
+  const several = brief.devices.length > 1;
+  const gaps = brief.devices.flatMap((device) => {
+    const where = several ? `on ${deviceWords(device)}, ` : "";
+    const had = parts.flatMap(({ lane, outcome }) => {
+      const answers = casesOn(lane.brief, device.id).filter((answer) => answer !== undefined);
+      const sessions = outcome.devices.find((one) => one.id === device.id)?.sessions.length;
+      return sessions === undefined || answers.length === 0 ? [] : [{ answers, sessions }];
+    });
+    if (had.every(({ sessions }) => sessions === 0)) return [];
+    const tried = new Set(had.flatMap(({ answers, sessions }) => (sessions >= answers.length ? answers : [])));
+    // An answer that every check was read as asked for without is no part's, and nobody gave it.
+    const missed = new Set(answersOn(brief.cookies, device.id).flatMap((answer) => (had.some(({ answers }) => answers.includes(answer)) ? [] : [`${where}not to ${COOKIE_WORDS[answer]}, for nothing was read as asked for after that${several ? " there" : ""}`])));
+    for (const { answers, sessions } of had) {
+      const left = answers.filter((answer) => !tried.has(answer)).map((answer) => `to ${COOKIE_WORDS[answer]}`);
+      if (left.length === 0) continue;
+      if (sessions === 0) for (const one of left) missed.add(`${where}not ${one}`);
+      else missed.add(`${where}${sessions} browser session${sessions === 1 ? "" : "s"} ${left.join(" and ")}`);
+    }
+    return [...missed];
+  });
+  if (gaps.length === 0) return [];
+  return [`The instructions name ${named.length} ways to answer a cookie notice (${named.map((answer) => COOKIE_WORDS[answer]).join("; ")}). Not each is known to have been tried from a clean start: ${gaps.join("; ")}.`];
+}
+
+/**
+ * Which parts were told to end, and the limit that was near for them, a sentence for each limit. That is all code knows: it
+ * is not said to be why an item has no answer, for the agent may have had a reason of its own.
+ */
+function endedInTime(parts: readonly Carried[], names: readonly string[]): string[] {
+  return [...new Set(parts.flatMap(({ near }) => near ?? []))].map((limit) => {
+    const told = names.filter((_name, part) => parts[part]!.near === limit);
+    return `${told.length === 1 ? "This part" : "These parts"} of the test ${told.length === 1 ? "was" : "were"} asked to end because the limit on ${limit} was near: ${told.join("; ")}.`;
+  });
 }
 
 /**
@@ -373,8 +456,9 @@ export function laneWords(lanes: readonly Lane[], part: number): string {
     `This test is shared out among ${lanes.length} testers who work at the same time, each in a browser of its own. You are one of them. The instructions above are for the whole test. Your part of it is this: ${names[part]}. Carry out the items listed below, and nothing else.`,
     "The others carry out the rest:",
     ...others,
-    "Do not do their part, and do not write that it was not done: what they record is put together with what you record. Say what you saw, never what another part may show. Every limit in the instructions holds for you as well.",
-    "An item can ask for something on a device, or after an answer to a cookie notice, that is in another part alone. Answer it could_not_tell with not_asked_here set to true, and say so in its note. Never use that for something you could have looked at and did not.",
+    "Do not do their part, and do not write that it was not done: what they record is put together with what you record. A problem you come upon that belongs to an item of theirs is still yours to record, with that item's id. Say what you saw, never what another part may show. Every limit in the instructions holds for you as well.",
+    "Each item listed below is yours to look at. The instructions were read as asking for it where you are or, with \"asked for only\" beside it, in those of your places alone. One that you cannot look at is could_not_tell, whatever its words say, with the reason in its note.",
+    "What the test may cost and how long it may take is shared by all of you, and can run out while you are at work. So give an item its answer with update_checklist as soon as you have it, in the same reply as your next step. When you are told to end, end.",
     "Findings are numbered across all parts, so your numbers may have gaps. Fresh sessions are few, and shared: open one only for what your part calls for, or to look again at a finding of yours.",
   ].join("\n");
 }
@@ -403,18 +487,6 @@ class PartLog extends LiveLog {
 }
 
 /**
- * How many turns each part may take before any has ended. A part has to do for itself what every test does whatever it
- * checks (open the page, close its notices, look the page over, finish): a third of the turns of a whole test covers
- * that, and the rest is dealt out by how much work each part is. So a test with one part would have the turns it always
- * had, and more parts have more turns together, since they do more of the same twice. What the test may cost and how
- * long it may take do not grow with that: those are the limits that hold.
- */
-export function turnsOf(weights: readonly number[], most: number): number[] {
-  const all = weights.reduce((sum, weight) => sum + weight, 0);
-  return weights.map((weight) => Math.max(1, Math.floor(most / 3 + ((most * 2) / 3) * (weight / all))));
-}
-
-/**
  * How many fresh sessions each part has to itself, and how many are left for any of them to look again: together with the
  * browsers the parts begin in never more than a test may open. What the parts' own devices, answers and checks call for
  * comes first, dealt out in turn where there are not enough.
@@ -435,9 +507,54 @@ export function freshOf(lanes: readonly Lane[], given?: number): { own: number[]
   return { own, common: left };
 }
 
+/** Room for this many more turns of each part still going is left when they are told to end: for the one it may be in the middle of, one for its last answers, and one to spare. */
+const LAST_TURNS = 3;
+/** The last answers of a part are many at once: about so many tokens more than a step has, and so many minutes. Of a short test's time never more than a tenth. */
+const LAST_ANSWERS = 2_000;
+const LAST_MINUTES = 1;
+
+/** One call of a part's conversation: how long the conversation was with its answer, and what it cost. */
+export type Called = { tokens: number; usd: number };
+/** What the last turns of a part take, all together. `dearerUsd`: how much dearer its last call could be than one now, as the conversation grows until then. */
+export type Ahead = { tokens: number; usd: number; dearerUsd: number };
+
+/** What the last turns of a part will take, going by its calls so far: two at least. `written` and `answered`: the price of so many tokens as new words of a conversation, and as an answer. Pure. */
+export function aheadOf(calls: readonly Called[], written: (tokens: number) => number, answered: (tokens: number) => number): Ahead {
+  // The first call writes to the cache all that the later ones read there: it says nothing of what a turn costs.
+  const last = calls.slice(1).slice(-LAST_TURNS);
+  const now = calls.at(-1)!.tokens;
+  const grows = Math.max(0, now - calls.at(-1 - last.length)!.tokens) / last.length;
+  return {
+    tokens: LAST_TURNS * now + grows * ((LAST_TURNS * (LAST_TURNS + 1)) / 2),
+    usd: (LAST_TURNS * last.reduce((sum, one) => sum + one.usd, 0)) / last.length + answered(LAST_ANSWERS),
+    dearerUsd: written(LAST_TURNS * grows),
+  };
+}
+
+/**
+ * Which limit of the run is so near that a part has to end now. An agent may keep its answers for the end: one that is
+ * stopped at a limit then leaves none, whatever it has seen. What is spent is spent by all of the parts still going
+ * (`going`), so it has to be enough for the last turns of each. The time passes for all of them at once, so there a part
+ * goes by what its own last turns take (`minutes`), and a slow one ends no other. Pure.
+ */
+export function nearing(left: { usd: number; tokens: number; minutes: number; dearest: number }, going: readonly Ahead[], minutes: number, maxMinutes: number): Limit | undefined {
+  const all = (of: (ahead: Ahead) => number): number => going.reduce((sum, one) => sum + of(one), 0);
+  if (left.tokens <= all((one) => one.tokens)) return "tokens";
+  // The last of their calls, too, is only let through with room for the dearest answer it could get.
+  if (left.usd <= left.dearest + Math.max(0, ...going.map((one) => one.dearerUsd)) + all((one) => one.usd)) return "cost";
+  if (left.minutes <= Math.max(minutes, Math.min(LAST_MINUTES, maxMinutes / 10))) return "time";
+  return undefined;
+}
+
+/** What the agent of a part is told then. Nothing in it may read as leave to answer for what was not looked at. */
+function lastCall(near: Limit): string {
+  const why = { turns: "few turns are left", cost: "what the whole test may cost is nearly used up", tokens: "what the whole test may take of tokens is nearly used up", time: "the time of the whole test is nearly up" }[near];
+  return `This part of the test has to end now: ${why}. Look at nothing more. In your next reply give every item of yours its answer with update_checklist: for one you have looked at, what you saw; for one you have not, could_not_tell, with a note that you did not get to it. What you expect of an item is no answer. Record with report_finding any problem you have seen and not recorded yet. Then call finish in that same reply.`;
+}
+
 /** Carries out a test in several browsers at the same time, one for each part, and gives back one outcome. */
 export async function runTeam(options: AgentOptions, begun: Begun, lanes: readonly Lane[]): Promise<AgentOutcome> {
-  const { live } = options;
+  const { live, budget } = options;
   const began = Date.now();
   const safeguards = Safeguards.of(options.manifest);
   // What one part learns of a secret, every part is told of: its pictures so far are let go too, and the log withholds it.
@@ -445,10 +562,8 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
   const held = new Held((values) => {
     for (const learned of toldOfSecrets) learned(values);
   });
-  const mostTurns = options.maxTurns ?? MAX_TURNS;
-  const turns = turnsOf(lanes.map((lane) => lane.weight), mostTurns);
   const fresh = freshOf(lanes, options.maxFresh);
-  const parts = lanes.map(() => ({ ended: false, freshOpened: 0, numbers: [] as number[], outcome: undefined as AgentOutcome | undefined, error: undefined as unknown, failed: false }));
+  const parts = lanes.map(() => ({ ended: false, freshOpened: 0, numbers: [] as number[], outcome: undefined as AgentOutcome | undefined, error: undefined as unknown, failed: false, began: 0, calls: [] as Called[], near: undefined as Limit | undefined }));
   let findings = 0;
   let steps = 0;
   /** The number a part's step has in the whole test: given as it is first told of, so that the log's own order is that of the numbers. */
@@ -464,15 +579,18 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
     begunInLog[event.kind] = true;
     return event;
   };
-  /** What parts that have ended did not take of their turns is shared by those still going: it never takes from anyone, and the turns of all together stay what they were. */
-  const turnsFor = (part: number): number => {
-    const unused = parts.reduce((sum, one, index) => sum + (one.ended ? turns[index]! - (one.outcome?.turns ?? 0) : 0), 0);
-    const going = parts.filter((one) => !one.ended).length;
-    return Math.min(mostTurns, turns[part]! + Math.floor(Math.max(0, unused) / Math.max(1, going)));
-  };
   const freshFor = (part: number): number => {
     const taken = parts.reduce((sum, one, index) => sum + Math.max(0, one.freshOpened - fresh.own[index]!), 0);
     return Math.max(parts[part]!.freshOpened, fresh.own[part]!) + Math.max(0, fresh.common - taken);
+  };
+  /** What the last turns of each part still going will take. One that has not taken two yet is counted as the others are on average. */
+  const ahead = (model: string): Ahead[] => {
+    const going = parts.filter(({ ended }) => !ended);
+    const known = going.flatMap(({ calls }) =>
+      calls.length < 2 ? [] : [aheadOf(calls, (tokens) => budget.billOf({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: tokens }, model), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model))],
+    );
+    const usual = (of: (one: Ahead) => number): number => known.reduce((sum, one) => sum + of(one), 0) / Math.max(1, known.length);
+    return [...known, ...going.slice(known.length).map(() => ({ tokens: usual((one) => one.tokens), usd: usual((one) => one.usd), dearerUsd: usual((one) => one.dearerUsd) }))];
   };
 
   const carry = async (lane: Lane, part: number): Promise<void> => {
@@ -484,6 +602,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         own.outcome = begun.notBegun(safeguards.stop.words, lane.brief);
         return;
       }
+      own.began = Date.now();
       const share: Share = {
         words: laneWords(lanes, part),
         safeguards,
@@ -493,8 +612,14 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         },
         // What the pictures may take of memory is shared as well.
         views: new Views(Math.floor(MOST_BYTES / lanes.length)),
+        isItem: (id) => begun.brief.checks.some((check) => check.id === id),
         nextFinding: () => (findings += 1),
-        mostTurns: () => turnsFor(part),
+        hasToEnd: ({ usage, model }, turnsLeft) => {
+          own.calls.push({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model) });
+          if (own.near !== undefined) return undefined;
+          own.near = turnsLeft <= LAST_TURNS ? "turns" : nearing(budget.left(), ahead(model), (LAST_TURNS * (Date.now() - own.began)) / 60_000 / own.calls.length, budget.limits.maxMinutes);
+          return own.near && lastCall(own.near);
+        },
         mostFresh: () => freshFor(part),
         opensFresh: () => void (own.freshOpened += 1),
         stepped: (step) => void numbered(part, step),
@@ -518,7 +643,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
     lanes.map((lane, part) => {
       const { outcome } = parts[part]!;
       numbered(part, outcome!.steps.length);
-      return { lane, outcome: outcome!, numbers: parts[part]!.numbers };
+      return { lane, outcome: outcome!, numbers: parts[part]!.numbers, near: parts[part]!.near };
     }),
   );
   // A part may have ended before another learned of a secret: all that any of them wrote goes once more through all that is known by now.

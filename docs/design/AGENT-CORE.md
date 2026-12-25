@@ -906,35 +906,85 @@ session, except the last five:
 `--browsers <n>` (1 to 8, default 1) lets one test use several browsers at once, each with an agent of its own
 (`src/agent/team.ts`). With 1, or where a test has nothing to gain from more, it is carried out as described above.
 
-*How a test is shared out.* The instructions are read once. What needs a browser of its own anyway comes first: each
-device, and on each device each answer to a cookie notice. Two devices, two answers and six things to check are four
-browsers with six checks each. More browsers than that share the checks of one, at least three to a browser, and where
-there are fewer, one browser takes several devices or answers in turn, as a test with one browser does. Where a clean
-browser for each check is asked for, one check is enough for a browser. A look for any problem is never cut up, for no
-part of it is the whole: it goes to one browser on each device. Each agent is given the instructions whole, with every
-limit in them, its own part, and what the others cover.
+*Where each thing is asked for.* Instructions ask for some things on one device alone, or after one answer to a cookie
+notice alone, and it is often a heading or a column of a table that says so. Only the instructions as a whole tell that,
+so it is read with them, before any browser opens. Where a test may have several browsers the reader says three things
+more: of each check, on which devices and after which answers it is asked for, and of each answer, on which devices. It
+names each place by its position in its own list, counted from 1, and by what stands there (the kind of device, or of
+answer), and an empty list is everywhere. It is told to narrow only what is asked for in one place alone, and to leave
+the list empty in any doubt: what is narrowed by mistake is never tested where it was asked for, and what is asked for
+everywhere by mistake only takes longer. With one browser it is asked none of this, and the request is what it was, to
+the character.
+
+Code holds that reading to the test. A position that is not in the list, or where something else stands than the reader
+says, a device or an answer that the limits of a test left out, places that leave a check with nowhere to be looked at:
+then the check is asked for everywhere, and the result says so. A position of 0 shows a reader that counted from 0, so
+none of its positions is taken. Code cannot see a narrowing that fits the test and is wrong all the same. So it is said
+of each check that was narrowed, whatever came of it: in its row, in one sentence with the others in the result ("Read
+from the instructions as asked for on a phone alone: c2, c5."), and in `run.json` (`askedOnly` on the check, `devices`
+on an answer to a cookie notice). Where a check is asked for after an answer that is itself asked for on some devices
+alone, the devices named are those left once both are put together, and what fell away is said. How well a model reads
+such wordings can be tried with `test/wordings/places.ts`, which asks a real one and is no part of the tests.
+
+An answer to such a check has to rest on something seen where the check is asked for. One that names nothing seen there is
+left as "could not tell" by code, whether it was that the check holds or that it does not, and the agent is told at once
+where to look. A problem it recorded on another device stays recorded.
+
+*How a test is shared out.* What needs a browser of its own anyway comes first: each device, and on each device each
+answer to a cookie notice, wherever anything is asked for there. A browser is given a check only for the cases it is asked
+for in, and each case of each check belongs to one browser. Two devices, two answers and six things to check everywhere
+are four browsers with six checks each. More browsers than that share the checks of one case, at least three to a browser,
+and where there are fewer, one browser takes several devices or answers in turn, as a test with one browser does, and is
+told in which of them each check is asked for. Where a clean browser for each check is asked for, one check is enough for
+a browser. A look for any problem is never cut up, for no part of it is the whole: it goes to one browser on each device,
+after the first cookie answer it is asked for after, and its note says after which it was done and after which it was not.
+Each agent is given the instructions whole, with every limit in them, its own part, and what the others cover. A device
+that nothing is asked for on is opened by none, also where one browser carries out the whole test, and the report says of
+it that no check was read as asked for there.
+
+*Cookie answers.* The result says which answers are not known to have been tried. That goes by the parts, their devices
+and their answers, not by how many browsers there were. An answer that nothing is asked for after is no part's, and is
+among them.
 
 *What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
 cases of the calls that are open. One that does not fit only because others are open waits for them. One set of
 safeguards, so one pace toward the website and one count of its refusals, whichever browser met them. One time limit.
-One memory of the secrets that any of them read: from then on it is taken out of every part's words, and every
-part's earlier pictures are let go. The browsers open a second and a half apart.
+One memory of the secrets that any of them read: from then on it is taken out of every part's words, and the pictures
+that every part has kept of its views so far are let go. A picture already saved with a finding stays, as it does with
+one browser. The browsers open a second and a half apart.
 
-*Turns.* A part has to do for itself what every test does whatever it checks: open the page, deal with its notices,
-look it over, finish. A third of a whole test's 60 turns is for that, and the other two thirds are dealt out by how much
-work each part is. So four even parts have 30 each. What a part that is done did not take goes to those still going, and no
-conversation goes past 60. More browsers have more turns together, since they do some things more than once. The money
-and the time do not grow with them. Fresh sessions: what each part's own devices, answers and checks call for is its
-own, the ones to look again at a finding are for whoever asks first, and there are never more than nine browsers in all.
+*What each part has to itself.* Its conversation, of up to 60 turns as in any test: turns are not shared, the money, the
+tokens and the time are. Calls that wait for room are let in in the order they asked, so a quick part cannot keep a slow
+one waiting for more than one call of its own. Fresh sessions: what each part's own devices, answers and checks call for
+is its own, the ones to look again at a finding are for whoever asks first, and there are never more than nine browsers
+in all.
+
+*The token limit comes first.* A long test in several browsers can reach the limit on tokens (`--max-tokens`, 3,000,000
+unless set) long before the one on cost. Every call counts its whole conversation again, also what is read from the
+cache at a small part of the price, and more browsers mean more conversations. In trials with a scripted model, thirty
+checks on two devices came to it with between about $0.50 and $1.40 of the $2 spent, with four browsers as with eight.
+For a test of that length it can be set higher: the limit on cost holds as before.
+
+*Ending in good time.* An agent may keep its answers for the end, and one that is stopped at a limit leaves none. So each
+part is told once to end. Money and tokens are spent by all, so it is told when they are enough for only about three more
+turns of every part still going, with room for the dearest answer to the last call. Turns are its own, and the time
+passes for all at once, so there each part goes by three turns of its own: a slow part ends no quick one. It is to answer
+each item with what it has seen, and "could not tell" for what it has not looked at. Finish then waits for nothing more
+to be looked at. The result names each part that was told to end and the limit that was near, and no more: why an item has
+no answer is for the agent to say. A test with one browser is told nothing of this.
 
 *One report.* A check carried out by several holds only if it held in every part that was asked it. If it did not hold
 in one, it does not hold, and the report names that device; the others are named beside it with their own answer.
-Anything else is "could not tell", or "not checked" where nobody got to it. An item can ask something of one device
-alone: the agent of another part says that it was not asked there, and that part does not count, unless it recorded a
-problem with the item. Two findings are joined only where code can be sure that they are one (the same page, kind,
-title and item, from two browsers): the finding then keeps both devices, places and pictures. Otherwise both stay.
+Anything else is "could not tell", or "not checked" where nobody got to it. The parts that were asked are those it was
+read as asked for in, and no agent decides that an item is not its own: one that cannot look at an item of its part
+answers "could not tell", and that is then what the whole says. A problem counts against the item it belongs to,
+whichever part met it: an item answered as holding is then "could not tell", as with one browser. Two findings are
+joined only where code can be sure that they are one (the same page, kind and title, for the same item, on two devices):
+the finding then keeps both devices, places and pictures. Otherwise both stay.
 A part that fails or runs out ends no other. What it had is kept, what it did not get to is not checked, and the
-report says which part ended early and why. The run as a whole then did not finish.
+report says which part ended early and why. The run as a whole then did not finish. Where another part met a problem
+with an item that nobody got to, its row names the finding. A note that is too long for the report is cut in the agents'
+words, never in what code says.
 
 *For whoever watches.* The live log stays one log of one scenario. A step has the number it has in the report, and
 `browser` says which browser took it. A reader that does not know the field can leave it out: each step names its own

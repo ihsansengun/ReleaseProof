@@ -273,7 +273,10 @@ Options:
   --browsers <n>        run, with --core agent: how many browsers may share one test at the same
                         time, 1 to ${MOST_BROWSERS} (default 1). Each has an agent of its own and a part of the
                         test, under the one set of limits of the run. A test with nothing to
-                        gain from it is carried out in one
+                        gain from it is carried out in one. A long test in several browsers can
+                        reach the limit on tokens (--max-tokens) well before the one on cost, as
+                        every call counts its whole conversation again: about 30 checks on two
+                        devices are enough. The parts are then told to finish with what they have
   --questions ask|assume   run: what an open question about the requirements does (default ask).
                         ask: a scenario that depends on one is blocked until someone answers.
                         assume: for a run nobody attends. Each question gets a stated working

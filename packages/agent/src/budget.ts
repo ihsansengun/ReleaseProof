@@ -117,6 +117,8 @@ export class Budget {
   private readonly open = new Set<OpenCall>();
   private readonly waiting: { call: OpenCall; begin: (done: () => void) => void; refuse: (error: BudgetExceeded) => void }[] = [];
   private wake: NodeJS.Timeout | undefined;
+  /** The most that any call so far could have cost, as it asked for room. */
+  private dearest = 0;
 
   constructor(
     readonly limits: Limits = DEFAULT_LIMITS,
@@ -143,16 +145,22 @@ export class Budget {
     return (this.byStage[this.stage] ??= empty());
   }
 
-  record(usage: ReportedUsage, model?: string) {
-    const s = this.current();
+  /** What a call cost, at the price of the model that served it. */
+  billOf(usage: ReportedUsage, model?: string): number {
     const prompt = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     const p = pricesFor(model, prompt, this.prices);
-    s.usd +=
+    return (
       (usage.input_tokens * p.input +
         usage.output_tokens * p.output +
         (usage.cache_read_input_tokens ?? 0) * p.cacheRead +
         (usage.cache_creation_input_tokens ?? 0) * p.cacheWrite) /
-      1_000_000;
+      1_000_000
+    );
+  }
+
+  record(usage: ReportedUsage, model?: string) {
+    const s = this.current();
+    s.usd += this.billOf(usage, model);
     s.calls++;
     s.inputTokens += usage.input_tokens;
     s.outputTokens += usage.output_tokens;
@@ -257,6 +265,7 @@ export class Budget {
    * (BudgetExceeded) in the words `refuses` has for it, and nobody waits past the run's time limit.
    */
   reserve(worstCaseUsd: number, worstCaseTokens = 0): Promise<() => void> {
+    this.dearest = Math.max(this.dearest, worstCaseUsd);
     return new Promise((begin, refuse) => {
       this.waiting.push({ call: { stage: this.stage, usd: worstCaseUsd, tokens: worstCaseTokens }, begin, refuse });
       this.admit();
@@ -302,6 +311,16 @@ export class Budget {
     const cap = this.limits.stageUsd?.[this.stage];
     const run = this.limits.maxUsd - this.costUsd() - this.held();
     return Math.max(0, cap === undefined ? run : Math.min(run, cap - this.current().usd - this.held(this.stage)));
+  }
+
+  /**
+   * What is left of each limit beside what is spent, for whoever has to end in good time. `dearest`: the most that any
+   * call so far could have cost. A call is let through only with room for that, however little it then costs.
+   */
+  left(): { usd: number; tokens: number; minutes: number; dearest: number } {
+    const cap = this.limits.stageUsd?.[this.stage];
+    const usd = this.limits.maxUsd - this.costUsd();
+    return { usd: cap === undefined ? usd : Math.min(usd, cap - this.current().usd), tokens: this.limits.maxTokens - this.tokens(), minutes: this.limits.maxMinutes - this.minutes(), dearest: this.dearest };
   }
 
   /** The limit that has been reached, in words, or undefined if none has. */

@@ -9,10 +9,10 @@ import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
-import { MOST_CHECKS, type CookieAnswer } from "./brief.ts";
+import { answersOn, askedAfter, casesOn, MOST_CHECKS, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
-import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, PHONE_NAME } from "./device.ts";
+import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 
 /** The agent core's part of `run.json`. */
@@ -22,9 +22,11 @@ export type AgentSection = {
   /**
    * `checksLeftOut`: things to check the instructions named past the most a test takes; not tested. Absent where none
    * were. `devicesLeftOut`: the same of devices and window sizes. `cookies`: how the instructions say to answer a cookie
-   * notice, as a model read them; absent where they say nothing of it.
+   * notice, as a model read them; absent where they say nothing of it. `placesDropped`: the checks, and those answers,
+   * that were read as asked for in some places alone where that did not fit the test, and so were taken as asked for
+   * everywhere; absent where there are none. Where each check was read as asked for alone is with the check.
    */
-  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[]; cleanEach?: true };
+  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[]; cleanEach?: true; placesDropped?: Brief["placesDropped"] };
   /** What the test was to look at the website on, each with the browser sessions it was looked at in (`AgentOutcome.devices`). A finding and a check name them by id. */
   devices: AgentOutcome["devices"];
   checks: Check[];
@@ -41,7 +43,7 @@ export type AgentSection = {
   sessions: number;
   /** How many browsers the test was shared out among at the same time (`AgentOutcome.browsers`). Absent where there was one. */
   browsers?: number;
-  /** What a part of such a test did not try as the instructions say, where the whole does not show it (`AgentOutcome.untried`). Absent where there is nothing of the kind. */
+  /** What such a test did not try as the instructions may mean it, as code knows it of its parts (`AgentOutcome.untried`). Absent where there is nothing of the kind. */
   untried?: string[];
   /** The instructions ask for each check to begin in a browser of its own, and not each is known to have had one (`AgentOutcome.sharedSessions`). Absent otherwise. */
   sharedSessions?: true;
@@ -95,29 +97,97 @@ export const leftOutWords = (count: number): string =>
 const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Not each of those this test carried out is reported to have had one of its own.";
 
 /** Said where some answers are not said to rest on every device the website was looked at on: one that names none may rest on each. */
-function notOnEachWords(of: Pick<AgentSection, "checks" | "devices">): string | undefined {
-  const partly = notOnEach(of.checks, of.devices);
+function notOnEachWords(of: { brief: Pick<AgentSection["brief"], "cookies">; checks: AgentSection["checks"]; devices: AgentSection["devices"] }): string | undefined {
+  const partly = notOnEach(of.checks, of.devices, of.brief.cookies);
   return partly.length === 0 ? undefined : `Not every check is said to have been looked at on every device: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "is" : "are"} not.`;
 }
 
-/** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. */
-function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devices: AgentSection["devices"]; turns: number }): string | undefined {
-  const untried = of.turns > 0 ? cookiesUntriedWords(of.brief, of.devices) : undefined;
+/** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. Of one that several browsers shared that is in `untried`: how many sessions they opened together says nothing of it. */
+function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devices: AgentSection["devices"]; turns: number; browsers?: number }): string | undefined {
+  const untried = of.turns > 0 && of.browsers === undefined ? cookiesUntriedWords(of.brief, of.devices) : undefined;
   return untried && `${untried.short[0]!.toUpperCase()}${untried.short.slice(1)}. ${untried.why}`;
 }
 
-/** What the instructions name that the test did not do as they say, in words, a sentence or two each. */
-function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "sharedSessions" | "untried">): string[] {
-  // Of a test on one device it is said by why the test stopped.
-  const unseen = outcome.turns > 0 && outcome.devices.length > 1 ? outcome.devices.filter((device) => device.sessions.length === 0) : [];
-  const { short, why } = neverLookedAtWords(unseen);
+const AFTER: Record<CookieAnswer["answer"], string> = { accept: "accepting cookies", reject: "refusing cookies", manage: "choosing in the settings of the cookie notice" };
+
+/** Devices of a test, in words: by the kind where it has no other of that, and by the size where it has. */
+function onWords(on: readonly AgentSection["devices"][number][], devices: AgentSection["devices"]): string {
+  const [one] = on;
+  return `on ${on.length === 1 && devices.every((other) => other === one || other.kind !== one!.kind) ? `a ${one!.kind}` : on.map(deviceWords).join(" and ")}`;
+}
+
+type AskedCheck = Pick<Check, "askedOnly">;
+/**
+ * The places that a check was read as asked for in alone, in words: "on a phone", "on a desktop after accepting cookies".
+ * Its devices are those that are left once the answers to a cookie notice it is asked for after are put to them: no other
+ * was it given to.
+ */
+function placeWords(check: AskedCheck, cookies: Brief["cookies"], devices: AgentSection["devices"]): string {
+  const on = devices.filter(({ id }) => askedAfter(check, cookies, id).length > 0);
+  const after = check.askedOnly?.cookies;
+  return [on.length < devices.length ? onWords(on, devices) : "", after ? `after ${after.map((answer) => AFTER[answer]).join(" or ")}` : ""].filter(Boolean).join(" ");
+}
+
+/** The answers to a cookie notice that a check is asked for after alone and that are not asked for on every device it is asked for on: each with the devices it is missing on, in words. */
+const gapsOf = ({ askedOnly }: AskedCheck, cookies: Brief["cookies"], devices: AgentSection["devices"]): { answer: CookieAnswer["answer"]; on: string }[] =>
+  (askedOnly?.cookies ?? []).flatMap((answer) => {
+    const without = devices.filter(({ id }) => (askedOnly?.devices?.includes(id) ?? true) && !answersOn(cookies, id).includes(answer));
+    return without.length === 0 ? [] : [{ answer, on: onWords(without, devices) }];
+  });
+
+/**
+ * How the instructions were read where they ask for something in some places alone, a sentence each. It is a reading, and
+ * a wrong one leaves something out that nobody looked at: so it is said of every test that has one, whatever came of it.
+ */
+function readingWords({ brief, checks, devices }: { brief: Pick<AgentSection["brief"], "cookies" | "placesDropped">; checks: AgentSection["checks"]; devices: AgentSection["devices"] }): string[] {
+  /** Each place with what is asked for in it alone, in one line. */
+  const byPlace = (some: readonly (readonly [string, string])[]): string => {
+    const places = new Map<string, Set<string>>();
+    for (const [place, what] of some) places.set(place, (places.get(place) ?? new Set()).add(what));
+    return [...places].map(([place, what]) => `${place} alone: ${[...what].join(", ")}`).join("; ");
+  };
+  const only = byPlace(checks.flatMap((check) => (check.askedOnly ? [[placeWords(check, brief.cookies, devices), check.id] as const] : [])));
+  // The same answer can be named for several devices, once for each.
+  const ways = byPlace(
+    [...new Set(brief.cookies?.map((one) => one.answer))].flatMap((answer) => {
+      const on = devices.filter(({ id }) => answersOn(brief.cookies, id).includes(answer));
+      return on.length === devices.length ? [] : [[onWords(on, devices), COOKIE_WORDS[answer]] as const];
+    }),
+  );
+  const gaps = new Map<string, string[]>();
+  for (const check of checks)
+    for (const { answer, on } of gapsOf(check, brief.cookies, devices)) {
+      const gap = `${AFTER[answer][0]!.toUpperCase()}${AFTER[answer].slice(1)} was not read as asked for ${on}`;
+      gaps.set(gap, [...(gaps.get(gap) ?? []), check.id]);
+    }
+  const { checks: lost = [], cookies: lostWays = [] } = brief.placesDropped ?? {};
+  return [
+    only === "" ? "" : `Read from the instructions as asked for ${only}.`,
+    ways === "" ? "" : `Read from the instructions as the way to answer a cookie notice ${ways}.`,
+    ...[...gaps].map(([gap, ids]) => `${gap}, so ${ids.join(", ")} ${ids.length === 1 ? "was" : "were"} taken as not asked for after it there.`),
+    lost.length === 0 ? "" : `${lost.join(", ")} ${lost.length === 1 ? "was" : "were"} read as asked for in some places alone, and that reading does not fit the devices and the cookie answers of this test. So ${lost.length === 1 ? "it was" : "they were"} taken as asked for on every device and after every answer.`,
+    lostWays.length === 0 ? "" : `A way to answer a cookie notice was read as asked for on some devices alone, and that reading does not fit the devices of this test: ${lostWays.map((answer) => COOKIE_WORDS[answer]).join("; ")}. So it was taken as asked for on every device.`,
+  ].filter(Boolean);
+}
+
+/** What is said of the devices the instructions name that the website was not looked at on: those the test never came to, and those that nothing was read as asked for on. None in a test on one device: there it is said by why the test stopped. */
+function unseenWords({ brief, checks, devices, turns }: { brief: Pick<AgentSection["brief"], "cookies">; checks: AgentSection["checks"]; devices: AgentSection["devices"]; turns: number }): { short: string; why: string }[] {
+  const unseen = turns > 0 && devices.length > 1 ? devices.filter((device) => device.sessions.length === 0) : [];
+  const unasked = unseen.filter(({ id }) => casesOn({ checks, cookies: brief.cookies }, id).length === 0);
+  const missed = unseen.filter((one) => !unasked.includes(one));
+  return [...(missed.length > 0 ? [neverLookedAtWords(missed)] : []), ...(unasked.length > 0 ? [notAskedForWords(unasked)] : [])];
+}
+
+/** What the instructions name that the test did not do as they say, in words, a sentence or two each, and how they were read where that decided what was done where. */
+function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "browsers" | "sharedSessions" | "untried">): string[] {
   return [
     (outcome.brief.checksLeftOut ?? 0) > 0 ? leftOutWords(outcome.brief.checksLeftOut!) : undefined,
-    unseen.length > 0 ? `${short} ${why}` : undefined,
+    ...unseenWords(outcome).map(({ short, why }) => `${short} ${why}`),
     notOnEachWords(outcome),
     ...outcome.devices.map(notAsAskedWords),
     outcome.brief.devicesLeftOut ? devicesLeftOutWords(outcome.brief.devicesLeftOut) : undefined,
     cookiesWords(outcome),
+    ...readingWords(outcome),
     ...(outcome.untried ?? []),
     outcome.sharedSessions ? SHARED_SESSIONS : undefined,
   ].filter((words): words is string => words !== undefined);
@@ -192,7 +262,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     ...(context.safeguards ? { safeguards: context.safeguards } : {}),
     agent: {
       instructions: outcome.instructions,
-      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}), ...(outcome.brief.cleanEach ? { cleanEach: true as const } : {}) },
+      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}), ...(outcome.brief.cleanEach ? { cleanEach: true as const } : {}), ...(outcome.brief.placesDropped ? { placesDropped: outcome.brief.placesDropped } : {}) },
       devices: outcome.devices,
       checks: outcome.checks,
       findings: outcome.findings,
@@ -321,8 +391,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   }
   lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
   // A device nothing was looked at on is said before the answers are read: they say nothing of it.
-  const unseen = agent.devices.filter((device) => device.sessions.length === 0);
-  if (began && agent.devices.length > 1 && unseen.length > 0) lines.push(`**${neverLookedAtWords(unseen).short}** ${neverLookedAtWords(unseen).why}`, "");
+  for (const { short, why } of unseenWords(agent)) lines.push(`**${short}** ${why}`, "");
 
   lines.push("## What was asked", "");
   for (const text of agent.instructions.trim().split("\n")) lines.push(`> ${text.replace(/</g, "&lt;")}`);
@@ -343,19 +412,24 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (partly) lines.push(partly, "");
   const untried = cookiesWords(agent);
   if (untried) lines.push(untried, "");
-  for (const words of agent.untried ?? []) lines.push(line(words, 600), "");
+  // These are code's own words, every one of them: nothing in them is cut.
+  for (const words of [...readingWords(agent), ...(agent.untried ?? [])]) lines.push(line(words, Infinity), "");
   if (agent.sharedSessions) lines.push(SHARED_SESSIONS, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
   lines.push("## Checklist", "");
   if ((agent.brief.checksLeftOut ?? 0) > 0) lines.push(leftOutWords(agent.brief.checksLeftOut ?? 0), "");
-  // What several browsers said of one check stands in one note, and is not cut where the words of one would end.
-  const noteMost = agent.browsers ? 2_400 : 700;
+  // What several browsers said of one check stands in one note. The agents' words in it are cut where it is put together (`mergeOutcomes`), so that no sentence of the run's own is lost here.
+  const noteMost = agent.browsers ? Infinity : 700;
   lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
   for (const check of agent.checks) {
     const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
-    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
-    lines.push(`| ${check.id} | ${line(check.text, 400)} | ${wordsOf(check)} | ${saw} |`);
+    // One browser of several may have met a problem with an item that another was to answer and did not get to.
+    const met = agent.browsers ? site.filter((finding) => finding.checkId === check.id || check.findings.includes(finding.id)).map((finding) => finding.id) : [];
+    const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
+    const gaps = gapsOf(check, agent.brief.cookies, agent.devices).map(({ answer, on }) => `, and ${AFTER[answer]} as not asked for ${on}`).join("");
+    const read = check.askedOnly ? ` (Read from the instructions as asked for ${placeWords(check, agent.brief.cookies, agent.devices)} alone${gaps}.)` : "";
+    lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw} |`);
   }
   lines.push("");
 

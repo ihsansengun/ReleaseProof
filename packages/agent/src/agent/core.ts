@@ -26,7 +26,7 @@ import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type 
 import { LIVE_LIMITS, livePath, type LiveEvent, type LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
-import { limitsInWords, readBrief, type Brief, type CookieAnswer } from "./brief.ts";
+import { answersOn, askedAfter, casesOn, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
@@ -51,10 +51,10 @@ export type Check = {
    * Absent while there is no answer.
    */
   devices?: string[];
+  /** The devices, and the answers to a cookie notice, that the instructions were read as asking for it on or after alone. Absent where it is asked for everywhere, and in every test with one browser. */
+  askedOnly?: AskedOnly;
   /** The devices it was looked at on with another answer than this one, in a test that several browsers shared (`team.ts`): the note says which. Absent where there are none. */
   otherwiseOn?: string[];
-  /** Only within one part of such a test, and never in its outcome: the agent answered that the item asks this of another part alone (`mergeOutcomes`). */
-  notAskedHere?: true;
 };
 
 export const FINDING_KINDS = ["broken image", "overlapping elements", "visible error", "missing content", "content not loading", "control does not work", "layout", "cannot dismiss overlay", "other"] as const;
@@ -118,7 +118,7 @@ export type AgentOutcome = {
   sessions: number;
   /** How many browsers the test was shared out among, each with an agent of its own at the same time (`team.ts`). Absent where there was one. */
   browsers?: number;
-  /** What a part of such a test did not try as the instructions say, where the whole does not show it. Absent where there is nothing of the kind. */
+  /** What such a test did not try as the instructions may mean it, as code knows it of its parts, a sentence or two each. Absent where there is nothing of the kind. */
   untried?: string[];
   /**
    * What the test was to look at the website on, as the instructions name it, the first first (`Brief.devices`), each with
@@ -202,9 +202,12 @@ export type Share = {
   /** What any part has read out of fields that hold a secret. `learned` is told of it, whichever part read it. */
   held: (learned: (values: string[]) => void) => Held;
   views: Views;
+  /** Whether the whole test has such an item: a finding of this part may belong to one of another's. */
+  isItem: (id: string) => boolean;
   /** The parts count their findings together, so that no two of them, and no two pictures, have the same number. */
   nextFinding: () => number;
-  mostTurns: () => number;
+  /** Told of each turn that another is to follow, with the turns that are left. Gives back what the agent is told, once, when this part has to end for the limits to leave room for its last answers. */
+  hasToEnd: (response: Pick<Anthropic.Beta.BetaMessage, "usage" | "model">, turnsLeft: number) => string | undefined;
   /** The most fresh sessions this part may open as things stand, those it has opened included. */
   mostFresh: () => number;
   /** Told when a fresh session is about to be opened. */
@@ -215,7 +218,7 @@ export type Share = {
   began: (outcome: AgentOutcome) => void;
 };
 
-export const MAX_TURNS = 60;
+const MAX_TURNS = 60;
 /**
  * Finish waits for a look over the rest of the site within reach only while this many turns are left, and no more
  * than half of the run's money and time is spent: a look the run's limits would cut short is not asked for.
@@ -236,8 +239,9 @@ const MOST_PICTURES = 85;
  */
 export const MOST_FRESH = 2;
 export const MOST_FRESH_EVER = 8;
-/** How many sessions what a test is to look at calls for beyond the first: one for each device, answer to a cookie notice and check that wants its own. */
-export const calledFor = (brief: Brief): number => brief.devices.length * Math.max(1, new Set(brief.cookies?.map((one) => one.answer)).size) * (brief.cleanEach ? Math.max(1, brief.checks.length) : 1) - 1;
+/** How many sessions what a test is to look at calls for beyond the first: one for each device, answer to a cookie notice and check that wants its own, wherever it is asked for. */
+export const calledFor = (brief: Brief): number =>
+  Math.max(1, brief.devices.reduce((sum, { id }) => sum + (brief.cleanEach ? brief.checks.reduce((all, check) => all + askedAfter(check, brief.cookies, id).length, 0) : casesOn(brief, id).length), 0)) - 1;
 export const SCENARIO_ID = "agent";
 /** Where a test keeps its evidence, under the run's directory: where every scenario of a run keeps its own. */
 export const EVIDENCE_DIR = `scenarios/${SCENARIO_ID}`;
@@ -479,16 +483,6 @@ export function tokensOf(text: string): number {
   return Math.ceil((text.length - other) / 3) + other;
 }
 
-/**
- * The same tools for one part of a test that several browsers share. An item can ask for something on one device, or after
- * one answer to a cookie notice, that is another part's alone: that is no failure to tell, and is said apart from one.
- */
-const SHARED_TOOLS = structuredClone(CUSTOM_TOOLS);
-(SHARED_TOOLS.find((tool) => tool.name === "update_checklist")!.input_schema.properties as { items: { items: { properties: Record<string, unknown> } } }).items.items.properties.not_asked_here = {
-  type: "boolean",
-  description: "true, with could_not_tell, only where the item asks for this on another device or after another cookie answer than any of your part, so that it is not yours to look at. Say in the note which.",
-};
-
 const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
 /** The agent's tools whose answer is of the page itself. */
 const READS: ReadonlySet<string> = new Set([...LOOKS, "inspect"]);
@@ -501,7 +495,7 @@ const WENT_ON = "The window went to another address, or loaded its page anew, me
 for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
 
 // A model may send null where a field is optional: it is read as left out.
-const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish(), views: z.unknown().optional(), not_asked_here: z.unknown().optional() })).min(1).max(40) });
+const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish(), views: z.unknown().optional() })).min(1).max(40) });
 // Which view is named is read by `Views.named`, whatever was sent: a finding is never refused for it.
 const FindingInput = z.object({ view: z.unknown().optional(), title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
 const FreshInput = z.object({ reason: z.string().max(1_000), device: z.string().max(200).nullish() });
@@ -521,12 +515,12 @@ type LookedAt = readonly (Pick<Device, "id" | "kind" | "width" | "height"> & { r
 /**
  * Said where the instructions name more ways to answer a cookie notice than there were browsers to give them in, on each
  * device: a notice is answered once from a clean start in each. Undefined where they do not. A device that nothing was
- * looked at on is not spoken of here: that is said by itself.
+ * looked at on is not spoken of here: that is said by itself. `wanted`: how many ways each device is to have.
  */
-export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices: LookedAt): { short: string; why: string } | undefined {
+export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices: LookedAt, wanted = (id: string): number => answersOn(cookies, id).length): { short: string; why: string } | undefined {
   const answers = [...new Set(cookies?.map((one) => one.answer))];
   const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : devices;
-  if (looked.every(({ sessions }) => sessions.length >= answers.length)) return undefined;
+  if (looked.every(({ id, sessions }) => sessions.length >= wanted(id))) return undefined;
   const each = looked.map((one) => `in ${one.sessions.length} browser session${one.sessions.length === 1 ? "" : "s"}${devices.length > 1 ? ` on ${deviceWords(one)}` : ""}`);
   return {
     short: `the instructions name ${answers.length} ways to answer a cookie notice (${answers.map((answer) => COOKIE_WORDS[answer]).join("; ")})`,
@@ -534,10 +528,22 @@ export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices
   };
 }
 
-/** The checks with an answer that does not rest on every device the website was looked at on: what each was seen on is with it. None in a test on one device. */
-export function notOnEach(checks: readonly Pick<Check, "id" | "status" | "devices" | "otherwiseOn">[], devices: LookedAt): Pick<Check, "id" | "devices">[] {
+/** The checks with an answer that does not rest on every device the website was looked at on and the check is asked for on: what each was seen on is with it. None in a test on one device. */
+export function notOnEach(checks: readonly Pick<Check, "id" | "status" | "devices" | "otherwiseOn" | "askedOnly">[], devices: LookedAt, cookies: Brief["cookies"]): Pick<Check, "id" | "devices">[] {
   const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : [];
-  return checks.filter((check) => check.status !== "not checked" && looked.some(({ id }) => !check.devices?.includes(id) && !check.otherwiseOn?.includes(id)));
+  return checks.filter((check) => check.status !== "not checked" && looked.some(({ id }) => askedAfter(check, cookies, id).length > 0 && !check.devices?.includes(id) && !check.otherwiseOn?.includes(id)));
+}
+
+/**
+ * Where in a test, or in one part of it, an item is asked for, where that is not everywhere in it: said beside the item in
+ * the first message. "" where it is, and so always in a test with one browser.
+ */
+function onlyWhere(item: Pick<Check, "askedOnly">, { devices, cookies }: Brief): string {
+  const on = devices.filter(({ id }) => askedAfter(item, cookies, id).length > 0);
+  const answers = [...new Set(on.flatMap(({ id }) => answersOn(cookies, id)))];
+  const after = answers.filter((answer) => item.askedOnly?.cookies?.includes(answer) ?? true);
+  const places = [on.length < devices.length ? `on ${on.map((one) => one.id).join(" and ")}` : "", after.length < answers.length ? `where the cookie notice is answered so: ${after.map((answer) => COOKIE_WORDS[answer]).join("; ")}` : ""].filter(Boolean);
+  return places.length === 0 ? "" : ` (asked for only ${places.join(", and only ")})`;
 }
 
 /** The devices of a test, for its first message: what the window is, and what others there are to look at. */
@@ -563,9 +569,28 @@ export const OWN_DOING = "[Set by the run, not by the agent: the only finding th
 /** The note code puts on a check answered "holds" while a finding about the website is recorded against it. */
 export const AT_ODDS = "[Set by the run, not by the agent: the agent answered that this holds, and also recorded a finding about the website against it. The two are at odds, so it is left as could not tell.]";
 
+/** The note code puts on an answer to a check that is asked for on some devices alone, where nothing says that it was seen on one of them: see `seenWhereAsked`. */
+export const SEEN_ELSEWHERE = "[Set by the run, not by the agent: this was read as asked for on some devices alone, and the agent's answer names nothing it saw on any of them, so it is left as could not tell.]";
+
+/** Every sentence code puts at the end of a check's note. */
+export const RUNS_OWN = [OWN_DOING, AT_ODDS, SEEN_ELSEWHERE];
+
+/**
+ * Whether an answer rests on something seen on a device that the check is asked for on. What one device shows says nothing
+ * of another: neither that it holds there nor that it does not. An answer that it does not hold rests on its findings as
+ * well as on the views it names, and code knows the device of each. Always true where the check is asked for on every
+ * device that this browser has, and so in every test with one browser.
+ */
+function seenWhereAsked(check: Check, { devices, cookies }: Brief, findings: readonly Finding[]): boolean {
+  const asked = check.askedOnly ? devices.filter(({ id }) => askedAfter(check, cookies, id).length > 0) : devices;
+  if (asked.length === devices.length) return true;
+  const seenOn = new Set([...(check.devices ?? []), ...(check.status === "does not hold" ? findings.filter((finding) => check.findings.includes(finding.id) || finding.checkId === check.id).map((finding) => finding.device) : [])]);
+  return asked.some(({ id }) => seenOn.has(id));
+}
+
 /**
  * A passage written in the form of a note of the run's own: the bracket such a note opens with and its first words
- * (`OWN_DOING`, `AT_ODDS`), in any case, however its letters are spaced or broken up, through the bracket that closes
+ * (`OWN_DOING`, `AT_ODDS`, `SEEN_ELSEWHERE`), in any case, however its letters are spaced or broken up, through the bracket that closes
  * it, or to the end where none does. Up to three words may stand between the bracket and those words ("[Also set by
  * the run, …]"): whoever reads such a note takes it for the run's as well.
  */
@@ -578,7 +603,7 @@ const NOT_THE_RUNS = "(Here the agent wrote a passage in the form of a note of t
 
 /**
  * Words of the model's own (a note, a summary, a finding) without any passage in the form the run's own notes have.
- * Only code writes those (`settle`), and whoever reads a note takes them as the run's statement, so what the model
+ * Only code writes those (`RUNS_OWN`), and whoever reads a note takes them as the run's statement, so what the model
  * wrote in that form is taken out, and the place says so. Applied after `plain`, so that a character that is not seen
  * cannot keep the form from being recognised.
  */
@@ -656,7 +681,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
   try {
     const begun = await begin(options);
     const lanes = "over" in begun ? [] : lanesOf(begun.brief, options.browsers ?? 1);
-    outcome = "over" in begun ? begun.over : lanes.length > 1 ? await runTeam(options, begun, lanes) : await carryOut(options, begun);
+    outcome = "over" in begun ? begun.over : lanes.length > 1 ? await runTeam(options, begun, lanes) : await carryOut(options, { ...begun, brief: lanes[0]!.brief });
+    // What one browser was not given of the test is as much part of what was read, and the report says so.
+    if (!("over" in begun) && lanes.length === 1 && lanes[0]!.brief !== begun.brief) {
+      const had = outcome.devices;
+      outcome = { ...outcome, brief: begun.brief, devices: begun.brief.devices.map((device) => had.find((one) => one.id === device.id) ?? { ...device, sessions: [] }) };
+    }
   } catch (error) {
     // As every run's log ends, also one that failed: with that it did not get to its end.
     options.live?.emit({ kind: "ended", stopped: "The run failed before the test ended." });
@@ -718,7 +748,7 @@ async function begin(options: AgentOptions): Promise<Begun | { over: AgentOutcom
   }
   let brief: Brief;
   try {
-    brief = await readBrief(driver, options.instructions, `${start.pathname}${start.search}`);
+    brief = await readBrief(driver, options.instructions, `${start.pathname}${start.search}`, (options.browsers ?? 1) > 1);
   } catch (error) {
     live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
     return { over: notBegun(`The instructions could not be read into a checklist, so nothing was tested. ${wordsOf(error)}`) };
@@ -726,7 +756,7 @@ async function begin(options: AgentOptions): Promise<Begun | { over: AgentOutcom
   live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
   // The brief is the model's reading, in words the report repeats: held to what every other word of the model's is.
   const asRead = (words: string): string => ownWordsOnly(plain(words));
-  brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead), ...(brief.cookies ? { cookies: brief.cookies.map(({ answer, words }) => ({ answer, words: asRead(words) })) } : {}), devices: brief.devices.map((one) => (one.models ? { ...one, models: one.models.map(asRead) } : one)) };
+  brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead), ...(brief.cookies ? { cookies: brief.cookies.map((one) => ({ ...one, words: asRead(one.words) })) } : {}), devices: brief.devices.map((one) => (one.models ? { ...one, models: one.models.map(asRead) } : one)) };
   return { brief, start, startedAt, briefMs: Date.now() - briefAsked, notBegun };
 }
 
@@ -896,12 +926,14 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   /** The summary given when finish waited for a look over the rest of the site within reach. */
   let heldSummary: string | undefined;
   let warnedFew = false;
+  /** Set when this part of a test was told to end (`Share.hasToEnd`): finish waits for nothing more to be looked at then. */
+  let toEnd = false;
   /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), the agent's stopping without a call, a reply cut off, or a model that could not be asked. */
   let stoppedByRun = false;
-  /** The most turns this conversation may take: of a test that several share, its part. */
-  const mostTurns = (): number => share?.mostTurns() ?? options.maxTurns ?? MAX_TURNS;
+  /** The most turns this conversation may take. */
+  const mostTurns = options.maxTurns ?? MAX_TURNS;
   /** Whether there is room left for a look over the rest of the site: turns, and half of the money and of the time. */
-  const roomToLookOver = (): boolean => mostTurns() - outcome.turns >= (share ? Math.min(REACH_TURNS_LEFT, Math.ceil(mostTurns() / 3)) : REACH_TURNS_LEFT) && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
+  const roomToLookOver = (): boolean => mostTurns - outcome.turns >= REACH_TURNS_LEFT && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
   let pictures = 0;
   let toldRefused = 0;
   let toldSiteRefused = 0;
@@ -1144,6 +1176,20 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
 
   /** One of the agent's own tools. */
   const namedDevice = (one: Device): string => `${one.id} (${deviceWords(one)})`;
+  /** What the agent is told at once of answers that rest on nothing seen where their items are asked for: what is to be looked at, for each place together. "" for none. */
+  const elsewhereWords = (items: readonly Check[]): string => {
+    const byPlace = new Map<string, Set<string>>();
+    for (const check of items) {
+      const place = brief.devices.filter(({ id }) => askedAfter(check, brief.cookies, id).length > 0).map(namedDevice).join(" and ");
+      byPlace.set(place, (byPlace.get(place) ?? new Set()).add(check.id));
+    }
+    const each = [...byPlace].map(([place, ids]) => {
+      const one = ids.size === 1;
+      return ` ${[...ids].join(" and ")} ${one ? "was" : "were"} read as asked for on ${place} alone, and your ${one ? "answer to it names" : "answers to them name"} nothing you saw there. So ${one ? "it counts" : "they count"} as could_not_tell.`;
+    });
+    if (each.length === 0) return "";
+    return `${each.join("")}${toEnd ? "" : " Look there (open it with fresh_session and its id as device where it is not open), and give each its answer again with the views it rests on."}`;
+  };
   const own = async (name: string, input: unknown): Promise<Outcome> => {
     // Nothing is measured, pictured or looked at again on a page of another website: the window is brought back first.
     // A finding is what the agent saw before: it is kept at once, wherever the window is by then (below).
@@ -1162,6 +1208,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const unknown: string[] = [];
       /** The items whose answer names no view, where it could have been seen on more than one device. */
       const unsaid: string[] = [];
+      /** The items whose answer rests on nothing seen where they are asked for. */
+      const elsewhere: Check[] = [];
       const looked = outcome.devices.filter((one) => one.sessions.length > 0);
       const lookedIn = looked.flatMap((one) => one.sessions);
       for (const item of parsed.data.items) {
@@ -1174,16 +1222,18 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         const same = check.status === STATUS[item.status] ? (check.devices ?? []) : [];
         check.status = STATUS[item.status]!;
         check.note = modelsWords(item.note.trim());
-        if (share && item.not_asked_here === true && item.status === "could_not_tell") check.notAskedHere = true;
-        else delete check.notAskedHere;
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
         // With no view named it was seen in the one session the website was looked at in, where there is no other.
         restsOn.set(check.id, new Set([...(restsOn.get(check.id) ?? []), ...(seenIn.length === 0 && lookedIn.length === 1 ? lookedIn : seenIn.map((one) => one.session))]));
-        if (seenIn.length === 0 && looked.length > 1) unsaid.push(check.id);
         const seenOn = new Set([...same, ...(seenIn.length > 0 ? seenIn.map((one) => one.device) : brief.devices.length === 1 ? [device.id] : looked.length === 1 ? [looked[0]!.id] : [])]);
         check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.has(id));
+        if (check.status !== "could not tell" && !seenWhereAsked(check, brief, findings)) {
+          check.status = "could not tell";
+          check.note = `${check.note} ${SEEN_ELSEWHERE}`.trim();
+          elsewhere.push(check);
+        } else if (seenIn.length === 0 && looked.length > 1) unsaid.push(check.id);
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
       }
       // Each check carried out on a device wants a browser of its own there: with fewer opened by now, some shared one, whatever is opened later.
@@ -1199,7 +1249,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const taken = settle(checks, findings);
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
-      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
+      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back}${elsewhereWords(elsewhere.filter((check) => check.note.endsWith(SEEN_ELSEWHERE)))} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
       const parsed = FindingInput.safeParse(input);
@@ -1240,7 +1290,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         refusedButNotWhy = !ownRefusal && weights.length > 0;
       }
       // Kept before anything waits on the page: a page that froze, was closed or left the website takes no finding with it.
-      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: view?.session ?? outcome.sessions, device: view?.device ?? device.id, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
+      const itsOwn = checks.some((check) => check.id === given.check_id);
+      const anothers = !itsOwn && share?.isItem(given.check_id ?? "") === true;
+      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && (itsOwn || anothers) ? { checkId: given.check_id } : {}), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: view?.session ?? outcome.sessions, device: view?.device ?? device.id, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
       recordedIn.set(id, outcome.sessions);
       // A place given for a view that is not known is in no picture there is.
@@ -1248,6 +1300,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       if (view) await addViewPicture(finding, `finding-${id}.jpg`, view, place);
       else await addPicture(finding, `finding-${id}.jpg`, place);
       const notes = [`Finding ${id} recorded${pictureWords(finding, view)}.`];
+      if (anothers) notes.push(`${given.check_id} is an item of another part: the finding is put down against it there.`);
       // The window is brought back only now, with the finding kept.
       const away = await broughtHome();
       if (away) notes.push(away);
@@ -1342,11 +1395,11 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const left = checks.filter((check) => check.status === "not checked");
       // A device the instructions name and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
       const unlooked = outcome.devices.filter((one) => one.sessions.length === 0);
-      const justOpened = browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
-      const noneLeft = outcome.sessions > mostFresh();
+      const justOpened = !toEnd && browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
+      const noneLeft = toEnd || outcome.sessions > mostFresh();
       const unseenOn = noneLeft ? [] : unlooked.filter((one) => one !== justOpened);
-      const answersLeft = noneLeft ? undefined : cookiesUntriedWords(brief, outcome.devices);
-      const partly = noneLeft ? [] : notOnEach(checks, outcome.devices);
+      const answersLeft = noneLeft ? undefined : cookiesUntriedWords(brief, outcome.devices, (id) => casesOn(brief, id).filter((answer) => answer !== undefined).length);
+      const partly = noneLeft ? [] : notOnEach(checks, outcome.devices, brief.cookies);
       const unseenWords = [
         justOpened ? `${namedDevice(justOpened)} has only just opened, and you have not seen the website on it yet. Look at it, and bring the answers up to date.` : "",
         unseenOn.length === 0 ? "" : `the instructions name ${unseenOn.map(namedDevice).join(" and ")}, and nothing was looked at on ${unseenOn.length === 1 ? "it" : "them"}. Open ${unseenOn.length === 1 ? "it" : "each"} with fresh_session and its id as device, look at what is asked for there, and bring the answers up to date. Or say in your summary why not.`,
@@ -1361,10 +1414,10 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       }
       if (left.length > 0 && !finishRefused) {
         finishRefused = true;
-        return { parts: [said(`Not finished: ${unseenWords === "" ? "" : `${unseenWords} And `}${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you, then call finish again.`)], error: true, held: "unnoted" };
+        return { parts: [said(`Not finished: ${unseenWords === "" ? "" : `${unseenWords} And `}${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. ${toEnd ? "Answer could_not_tell for what you have not looked at" : `Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you`}, then call finish again.`)], error: true, held: "unnoted" };
       }
       // Only once every item has an answer: a finish let through with items left is the end, as it always was.
-      const within = looksOver && reachHeld < 2 && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
+      const within = looksOver && !toEnd && reachHeld < 2 && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
       // The second time, only for a form that was used in one way at most, as far as code can tell, whether or not the
       // agent was told of it before: a form that could be used once can usually be used again. What the agent says of why
       // it was not is not read by code. A page or a form it was told of before, and that nothing says it opened or used,
@@ -1373,7 +1426,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
         reachHeld += 1;
         heldSummary = modelsWords(parsed.data.summary.trim());
-        return { parts: [said(reachWords(brief, unseen, mostTurns() - outcome.turns, reachHeld > 1, (words) => browser.takenOut(words)))], error: true, held: "noted" };
+        return { parts: [said(reachWords(brief, unseen, mostTurns - outcome.turns, reachHeld > 1, (words) => browser.takenOut(words)))], error: true, held: "noted" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
@@ -1407,8 +1460,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   };
 
   const messages: Anthropic.Beta.BetaMessageParam[] = [];
-  const ownTools = share ? SHARED_TOOLS : CUSTOM_TOOLS;
-  const tools: Anthropic.Beta.BetaToolUnion[] = [browserToolset(), ...ownTools];
+  const tools: Anthropic.Beta.BetaToolUnion[] = [browserToolset(), ...CUSTOM_TOOLS];
   /**
    * The one place a message for the model is put together and sent on. Every text in it, at any depth, has the run's
    * secrets and every value read from a field that holds a secret taken out. A tool result marked as an error holds
@@ -1480,7 +1532,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
             "",
             ...(share ? [share.words, ""] : []),
             "Read into a checklist (use these ids with update_checklist):",
-            ...checks.map((check) => `- ${check.id} [${check.kind}] ${check.text}`),
+            ...checks.map((check) => `- ${check.id} [${check.kind}] ${check.text}${onlyWhere(check, brief)}`),
             "",
             "Limits set in the instructions:",
             `- Stay on the page under test: ${brief.stayOnStartPage ? "yes. Code refuses or undoes any step that leaves it. Links may be looked at, not followed." : "not required; the whole site under test may be visited."}`,
@@ -1490,7 +1542,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             "",
             ...windowWords(brief, mostFresh()),
-            ...(brief.cookies ? ["", "How the instructions say to answer a cookie notice:", ...brief.cookies.map(({ answer, words }) => `- ${COOKIE_WORDS[answer]}${words === "" ? "" : `: ${words}`}`)] : []),
+            ...(brief.cookies ? ["", "How the instructions say to answer a cookie notice:", ...brief.cookies.map(({ answer, words, devices }) => `- ${COOKIE_WORDS[answer]}${words === "" ? "" : `: ${words}`}${onlyWhere({ askedOnly: { ...(devices ? { devices } : {}) } }, brief)}`)] : []),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",
             // What the opening said of its page is told only where that is still the page in the window: it has no view of its own.
@@ -1506,14 +1558,14 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       pictures += 1;
       tell(first);
 
-      let promptTokens = tokensOf(SYSTEM) + tokensOf(JSON.stringify(ownTools)) + tokensOf(JSON.stringify(first[0])) + 8_500;
+      let promptTokens = tokensOf(SYSTEM) + tokensOf(JSON.stringify(CUSTOM_TOOLS)) + tokensOf(JSON.stringify(first[0])) + 8_500;
       /** What the last message added to the prompt, roughly: its text, and a picture's worth for each picture. */
       let added = pictureTokens(device);
       const sizeOf = (parts: readonly Part[]): number => parts.reduce((sum, part) => sum + (part.type === "text" ? tokensOf(part.text) : pictureTokens(device)), 0);
       let quiet = 0;
       while (!finished && outcome.stopped === undefined) {
-        if (outcome.turns >= mostTurns()) {
-          outcome.stopped = `${share ? "This part of the test" : "The test"} reached its limit of ${mostTurns()} turns before ${share ? "its" : "the"} agent finished.`;
+        if (outcome.turns >= mostTurns) {
+          outcome.stopped = `${share ? "This part of the test" : "The test"} reached its limit of ${mostTurns} turns before ${share ? "its" : "the"} agent finished.`;
           stoppedByRun = true;
           break;
         }
@@ -1641,8 +1693,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         if (saidNoNow) extra.push(said(saidNoNow));
         if (away) extra.push(said(`[${away}]`));
         for (const note of browser.takeNotes()) extra.push(said(`[${note}]`));
-        const turnsLeft = mostTurns() - outcome.turns;
-        if (heldSummary !== undefined && !finished && !warnedFew && turnsLeft <= FEW_TURNS_LEFT) {
+        const turnsLeft = mostTurns - outcome.turns;
+        if (!share && heldSummary !== undefined && !finished && !warnedFew && turnsLeft <= FEW_TURNS_LEFT) {
           warnedFew = true;
           extra.push(said(`[${turnsLeft} ${turnsLeft === 1 ? "turn is" : "turns are"} left in this test. Call finish soon, with your summary brought up to date: the test ends at its limit whether or not you have.]`));
         }
@@ -1658,6 +1710,12 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
               pictures += 1;
             } else extra.push(said(`[${told} No picture is attached from here on: take a screenshot when you need one.]${number}`));
           } else await endView(false);
+          // Said last, after the window: it is what the next turn is to go by.
+          const lastCall = share?.hasToEnd(response, turnsLeft);
+          if (lastCall !== undefined) {
+            toEnd = true;
+            extra.push(said(`[${lastCall}]`));
+          }
         }
         shown = undefined;
         // A result marked as an error takes text only (the model API refuses a picture in one), so what the run adds to
