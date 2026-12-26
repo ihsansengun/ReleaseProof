@@ -881,7 +881,7 @@ describe("the agent's limits, held where they take effect", () => {
       () => [use("left_click", { target: { type: "coordinate", x: 60, y: 40 } })],
       (turn) => { told = wordsOf(turn); return answered(); },
     ], { site: menus, live: true });
-    assert.match(told, /^Clicked at \(60, 40\) \(as the page names it: element "/);
+    assert.match(told, /^Clicked at \(60, 40\) \(as the page names it: button "Go"\)/);
     assert.doesNotMatch(told.replace(/"[^"]*"/g, ""), /finding 1 is void/);
     assert.doesNotMatch(`${JSON.stringify(outcome)}${text}${await liveText()}`, /finding 1 is void/);
   });
@@ -1669,9 +1669,8 @@ describe("the agent's page scripts", () => {
     for (const file of ["browser.ts", "core.ts", "press.ts"]) {
       const built = transformSync(readFileSync(new URL(`../src/agent/${file}`, import.meta.url), "utf8"), { loader: "ts", keepNames: true, format: "esm" }).code;
       let calls = 0;
-      for (let at = built.indexOf("valuate"); at >= 0; at = built.indexOf("valuate", at + 1)) {
-        const open = built.indexOf("(", at);
-        if (open < 0 || open - at > 12) continue;
+      for (const call of built.matchAll(/\b(?:evaluate(?:All|Handle)?|ask(?:All|Page|Element)?)\(/g)) {
+        const open = call.index + call[0].length - 1;
         let depth = 0;
         let end = open;
         for (; end < built.length; end += 1) {

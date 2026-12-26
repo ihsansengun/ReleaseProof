@@ -10,6 +10,7 @@ import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
+import { ask, askAll, askPage } from "./apart.ts";
 import { ADVERTISING_WORDS, decideSequence, EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
@@ -361,9 +362,7 @@ export async function describePage(session: Pick<Session, "page" | "vault">): Pr
   // Icon glyphs are left out: they carry no meaning as text and cannot be repeated back.
   let snapshot = session.vault.scrub(await page.locator("body").ariaSnapshot()).replace(ICON_GLYPHS, "");
   // Whatever sits in a password field is hidden, whether or not we know it.
-  const typed = await page
-    .locator('input[type="password"]')
-    .evaluateAll((inputs) => inputs.map((i) => (i as HTMLInputElement).value).filter((v) => v.length > 0));
+  const typed = await askAll(page.locator('input[type="password"]'), (inputs) => inputs.map((i) => (i as HTMLInputElement).value).filter((v) => v.length > 0));
   for (const value of typed) snapshot = snapshot.split(value).join("[REDACTED]");
   const body =
     snapshot.length > SNAPSHOT_LIMIT
@@ -506,7 +505,7 @@ async function countIn(session: Session, target: z.infer<typeof PageTarget>): Pr
     // is empty: that is what an empty collection looks like. Words found by
     // their text, with nothing inside them, are a name and not a container.
     const named = ref.within.by === "text" || ref.within.by === "label";
-    const hollow = named && (await container.evaluate((el) => el.childElementCount)) === 0;
+    const hollow = named && (await ask(container, (el) => el.childElementCount)) === 0;
     if (kind !== "value" || hollow) {
       throw new Error(
         `Not counted: the container ${describeRef(ref.within)} is ${kind !== "value" ? `a ${kind}` : "text with nothing inside it"}. It names a section and does not hold its items. Point "within" at the list, table, group or section itself. Nothing was read.`,
@@ -546,7 +545,7 @@ async function countIn(session: Session, target: z.infer<typeof PageTarget>): Pr
     // in it: the page may draw its items as something else, and 0 would then
     // be read whatever it shows. The zero stands only when the place holds
     // nothing but its headings, says it is empty, or held such items earlier.
-    const holds = await (root as Locator).evaluate((el) => {
+    const holds = await ask(root as Locator, (el) => {
       const text = (el as HTMLElement).innerText ?? "";
       let rest = text;
       for (const h of el.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"], legend, caption, summary, thead, label')) {
@@ -757,7 +756,7 @@ async function readSequence(
   if (kind !== "value") {
     throw new Error(`Not read: the container ${describeRef(target.within)} is a ${kind}. It names a section and does not hold its items. Point "within" at the list, table or section itself. Nothing was read.`);
   }
-  const shape = await container.evaluate((el, s) => (el.matches(s.list) ? "list" : el.matches(s.table) ? "table" : "section"), { list: LIST, table: TABLE });
+  const shape = await ask(container, (el, s) => (el.matches(s.list) ? "list" : el.matches(s.table) ? "table" : "section"), { list: LIST, table: TABLE });
   if (target.by === "cell" && (shape !== "table" || target.items)) throw new FormError(`by=cell reads a column of a table's rows: point "within" at the table itself${target.items ? ', and leave "items" out' : ""}.`);
   let every: Locator;
   let named: string;
@@ -776,7 +775,7 @@ async function readSequence(
     );
   }
   const items = every.filter({ visible: true });
-  const place = await container.evaluate((el) => ({ rightToLeft: getComputedStyle(el).direction === "rtl", language: (el.closest("[lang]")?.getAttribute("lang") ?? "").trim() }));
+  const place = await ask(container, (el) => ({ rightToLeft: getComputedStyle(el).direction === "rtl", language: (el.closest("[lang]")?.getAttribute("lang") ?? "").trim() }));
 
   // Items may still be arriving: the count must hold still before anything is read.
   const deadline = Date.now() + LOCATE_TIMEOUT_MS;
@@ -793,7 +792,8 @@ async function readSequence(
 
   // The function below runs in the page. It is written without named helpers,
   // which a transpiler may wrap in code the page does not have.
-  const readItems = (verdicts: { tested: string[]; hits: number[] } | undefined) => items.evaluateAll(
+  const readItems = (verdicts: { tested: string[]; hits: number[] } | undefined) => askAll(
+    items,
     (els, a) => {
       for (let i = 0; i < els.length; i++) {
         for (let j = 0; j < els.length; j++) {
@@ -1072,7 +1072,8 @@ async function readSequence(
   const readOnce = async () => {
     let verdicts: { tested: string[]; hits: number[] } | undefined;
     if (match) {
-      const texts = await items.evaluateAll(
+      const texts = await askAll(
+        items,
         (els, a) => {
           const seen = new Set<string>();
           let size = 0;
@@ -1250,7 +1251,8 @@ async function locateCell(page: Page, target: z.infer<typeof PageTarget>): Promi
   }
   // The function below runs in the page. It is written without named helpers,
   // which a transpiler may wrap in code the page does not have.
-  const found = await rows.evaluate(
+  const found = await ask(
+    rows,
     (el, { column, cells }) => {
       const row = el.closest('tr, [role="row"]');
       const table = row ? row.closest('table, [role="table"], [role="grid"]') : null;
@@ -1316,7 +1318,7 @@ async function locateLabelled(page: Page, target: z.infer<typeof PageTarget>): P
     return { locator: lines, text: squash(value) };
   }
   if (controlCount === 1) return { locator: controls };
-  const tag = await labels.evaluate((el) => el.tagName);
+  const tag = await ask(labels, (el) => el.tagName);
   const value = tag === "DT" ? labels.locator("xpath=following-sibling::*[1][self::dd]") : labels.locator("xpath=following-sibling::td");
   const values = await value.count();
   if (values !== 1) throw new Error(`The label "${target.value}" has ${values} values beside it, not one. Nothing was read.`);
@@ -1337,7 +1339,7 @@ async function locateTarget(page: Page, target: z.infer<typeof PageTarget>): Pro
  * field shows.
  */
 async function elementKind(locator: Locator): Promise<"heading" | "label" | "value"> {
-  return locator.evaluate((el) => {
+  return ask(locator, (el) => {
     if (el.matches("input, select, textarea, output, meter, progress")) return "value";
     if (el.closest('h1, h2, h3, h4, h5, h6, [role="heading"]')) return "heading";
     if (el.closest('label, legend, caption, th, dt, summary, [role="columnheader"], [role="rowheader"], [role="term"]')) return "label";
@@ -1461,10 +1463,10 @@ async function readText(session: Session, target: Target): Promise<{ text: strin
   if (valueOfLine !== undefined) {
     // The value of a "Label: value" line, already separated from its label.
     text = valueOfLine;
-  } else if (await locator.evaluate((el) => el.matches("input, select, textarea")).catch(() => false)) {
+  } else if (await ask(locator, (el) => el.matches("input, select, textarea")).catch(() => false)) {
     // A form control shows its value, not its inner text.
     text = squash(
-      await locator.evaluate((el) =>
+      await ask(locator, (el) =>
         el instanceof HTMLSelectElement ? (el.selectedOptions[0]?.textContent ?? "") : (el as HTMLInputElement | HTMLTextAreaElement).value,
       ),
     );
@@ -1880,16 +1882,17 @@ async function gatherEvidence(
     };
     if (found.locator && (found.matched ?? 1) === 1) {
       evidence.target.visible = await found.locator.isVisible().catch(() => undefined);
-      evidence.target.element = await found.locator
-        .evaluate((el) => {
+      evidence.target.element = await ask(
+        found.locator,
+        (el) => {
           const text = (el.parentElement?.textContent ?? "").replace(/\s+/g, " ").trim();
           return {
             tag: el.tagName.toLowerCase(),
             role: el.getAttribute("role") ?? undefined,
             context: text.length > 120 ? `${text.slice(0, 120)}…` : text,
           };
-        })
-        .catch(() => undefined);
+        },
+      ).catch(() => undefined);
     }
   }
   return scrubbed(s.vault, evidence);
@@ -2248,8 +2251,9 @@ async function mayShow(s: Session, field: Locator, value: string): Promise<boole
   if (overlaps(value, s.testData ?? []) || overlaps(value, s.hiddenEntries ?? [])) return false;
   if (looksPrivate(value)) return false;
   // Inside the page no helper is defined: a function declared here would not exist there.
-  const about = await field
-    .evaluate((el) => {
+  const about = await ask(
+    field,
+    (el) => {
       // What names the field, what describes it, and the text beside it, each as elements to read.
       const nodes: (Element | null)[][] = [[], [], []];
       const naming: string[] = [el.getAttribute("aria-label") ?? "", el.getAttribute("placeholder") ?? "", el.getAttribute("title") ?? ""];
@@ -2288,8 +2292,8 @@ async function mayShow(s: Session, field: Locator, value: string): Promise<boole
         search: type === "search" || el.getAttribute("role") === "searchbox" || landmark !== null,
         options: el.tagName === "SELECT" ? Array.from((el as HTMLSelectElement).options).map((o) => (o.textContent ?? "").replace(/\s+/g, " ").trim()).filter((o) => o !== "") : [],
       };
-    })
-    .catch(() => undefined);
+    },
+  ).catch(() => undefined);
   if (!about) return false;
   if (PRIVATE_TYPES.has(about.type)) return false;
   // Every autocomplete token but "on" and "off" names a kind of personal detail or credential.
@@ -2404,9 +2408,9 @@ const handlers: Handlers = {
     // The file field itself takes the files directly. Anything else must open
     // the browser's file dialog when clicked; that dialog is the only way a
     // file enters the page, and it is given these synthetic files and no other.
-    const field = await control.evaluate((el) => el.tagName === "INPUT" && (el as HTMLInputElement).type === "file").catch(() => false);
+    const field = await ask(control, (el) => el.tagName === "INPUT" && (el as HTMLInputElement).type === "file").catch(() => false);
     if (field) {
-      if (made.length > 1 && !(await control.evaluate((el) => (el as HTMLInputElement).multiple))) {
+      if (made.length > 1 && !(await ask(control, (el) => (el as HTMLInputElement).multiple))) {
         throw new Error("This file field takes one file. Nothing was chosen.");
       }
       await control.setInputFiles(made);
@@ -2803,8 +2807,9 @@ const readsLikeFailure = (line: string) => FAILURE_WORDS.some((p) => p.test(line
  * where documentation and logs show such words, and anything editable.
  */
 async function failureLines(page: Page): Promise<string[]> {
-  const lines = await page
-    .evaluate(() => {
+  const lines = await askPage(
+    page,
+    () => {
       const skip = new Set<string>();
       const quoted = document.querySelectorAll("pre, code, kbd, samp, blockquote, textarea, [contenteditable]");
       for (let i = 0; i < quoted.length; i++) {
@@ -2818,8 +2823,8 @@ async function failureLines(page: Page): Promise<string[]> {
         if (line !== "" && line.length <= 500 && !skip.has(line)) out.push(line);
       }
       return out;
-    })
-    .catch(() => [] as string[]);
+    },
+  ).catch(() => [] as string[]);
   return [...new Set(lines.filter(readsLikeFailure))];
 }
 

@@ -385,13 +385,11 @@ test("a page cannot have a held field let go by making one question about it fai
   assert.ok(result.capture!.steps.slice(2).some((entry) => entry.screenshot !== undefined), JSON.stringify(result.capture!.steps));
 });
 
-test("a field whose place the page does not give as numbers gets no picture, and that is counted", async () => {
+test("a field whose place the page does not give as numbers is covered", async () => {
   const { result, dir } = await run([step("navigate", { path: "/unmeasured" }), FINISH], true);
   const entry = result.capture!.steps[0]!;
-  assert.equal(entry.screenshot, undefined);
-  assert.equal(entry.noScreenshot, "The picture could not be taken.");
-  assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith("step-1")), []);
-  assert.ok(result.capture!.leftOut.screenshots >= 1);
+  assert.match(entry.screenshot ?? "", /^step-1\.png$/, entry.noScreenshot);
+  for (const [x, y] of [[30, 100], [600, 300], [1180, 500]] as const) assert.deepEqual(await pixel(path.join(dir, entry.screenshot!), x, y), [0x3a, 0x3a, 0x3a], `at ${x}, ${y}`);
 });
 
 test("every field is covered or no picture is kept: fields beyond a count are never left showing", async () => {

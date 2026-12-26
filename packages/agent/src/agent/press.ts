@@ -8,12 +8,13 @@
 // It is shut unless a step has opened it, for that step's press alone. So a press on a page that has opened meanwhile,
 // or in a frame nobody looked at, is stopped as well.
 import { randomBytes } from "node:crypto";
-import { selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type Page } from "playwright";
+import type { BrowserContext, CDPSession, ElementHandle, Frame, Page } from "playwright";
+import { ask, askElement } from "../execute/apart.ts";
 import { ALARMS, DELETED_THINGS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.ts";
 
 /**
  * The world of script the engine has for itself in every document: it sees the page, and the page does not see it. The
- * gate runs in it, and is spoken to from outside the page's own world as well (`VOICE`).
+ * gate runs in it, and is spoken to from outside the page's own world as well (`SAY`).
  */
 export const OWN_WORLD = "releaseproof";
 
@@ -33,7 +34,7 @@ const PROMISE = new RegExp(String.raw`^SEP*((cancel\s+(at\s+)?any\s?time|(with\s
 /**
  * The gate. Runs in the engine's own world of every document, before any script of the page. It listens at the window, on
  * the way down, where nothing of the page can come before it. `channel` names the events the run speaks to it by
- * (`VOICE`), and `bell` those the page's own world tells it by (`doorbell`).
+ * (`SAY`), and `bell` those the page's own world tells it by (`doorbell`).
  */
 const gate = (channel: string, bell: string): string => `(() => {
   const channel = ${JSON.stringify(channel)}, bell = ${JSON.stringify(bell)};
@@ -438,7 +439,7 @@ type Finger = readonly [kind: "touchstart" | "touchmove" | "touchend", x: number
  * (`fits`): asked and told in one go. "taken": the page took it for itself, and the browser then makes no press and no
  * scroll of it. Where it has come to be something else while the finger was on it, it is told that the touch was broken
  * off. Not so of a finger that draws something (`drawn`): on that many a page does what it does as the finger lifts, so it
- * is told nothing more. Runs in the browser library's world (`VOICE`).
+ * is told nothing more. Runs in the browser library's world (`SAY`).
  */
 const TELL_FINGER = `(one, [kind, x, y], fits, drawn) => {
   if (!fits && (drawn || kind === "touchstart")) return "changed";
@@ -449,37 +450,27 @@ const TELL_FINGER = `(one, [kind, x, y], fits, drawn) => {
 }`;
 
 /**
- * How the run speaks to the gate, and has it answer: through a selector engine of the browser library, which runs in a
- * world of script of its own. So nothing of the page hears what is said, nor can say anything itself, and nothing the
- * page has done to its own events is in the way. An event that both of the engine's worlds can hear carries the words, and
- * the element they are of; the answer comes back written on an element that is in no page.
+ * How the run speaks to the gate, and has it answer: in the world of script the browser library has for itself
+ * (`execute/apart.ts`). So nothing of the page hears what is said, nor can say anything itself, and nothing the page has
+ * done to its own events is in the way. An event that both of the engine's worlds can hear carries the words, and the
+ * element they are of.
  */
-const VOICE = "rpgate";
-const VOICE_SOURCE = `({
-  query(root, body) { return this.queryAll(root, body)[0]; },
-  queryAll(root, body) {
-    const { channel, words, finger } = JSON.parse(decodeURIComponent(body));
-    const letter = new DragEvent(channel, { relatedTarget: root, dataTransfer: new DataTransfer() });
-    letter.dataTransfer.setData("text/plain", JSON.stringify(words));
-    const found = [];
-    // What a press was stopped on is handed over as the element it is.
-    if (words.do === "which") visualViewport.addEventListener(channel + "-which", (event) => { found.push(event.relatedTarget); }, { once: true });
-    visualViewport.dispatchEvent(letter);
-    if (words.do === "which") return found;
-    const answer = document.createElement("i");
-    answer.title = letter.dataTransfer.getData("text/plain");
-    if (finger) answer.title = (${TELL_FINGER})(root, finger, JSON.parse(answer.title).fits === true, words.drawn === true);
-    return [answer];
-  }
-})`;
-let voice: Promise<void> | undefined;
-/** Once in a process: the browser library keeps a selector engine for every page it opens afterwards. */
-function voiced(): Promise<void> {
-  voice ??= selectors.register(VOICE, VOICE_SOURCE, { contentScript: true });
-  // One that failed is tried again by the next session, not remembered.
-  voice.catch(() => void (voice = undefined));
-  return voice;
-}
+const LETTER = `
+  const letter = new DragEvent(channel, { relatedTarget: on, dataTransfer: new DataTransfer() });
+  letter.dataTransfer.setData("text/plain", JSON.stringify(words));`;
+type Letter = { readonly channel: string; readonly words: Record<string, unknown>; readonly finger?: Finger };
+const SAY = new Function("on", "{ channel, words, finger }", `${LETTER}
+  visualViewport.dispatchEvent(letter);
+  const said = JSON.parse(letter.dataTransfer.getData("text/plain"));
+  return finger ? { told: (${TELL_FINGER})(on, finger, said.fits === true, words.drawn === true) } : said;
+`) as (on: Element, letter: Letter) => Said;
+/** What a press was stopped on is handed over as the element it is. */
+const WHICH = new Function("on", "{ channel, words }", `${LETTER}
+  let found = null;
+  visualViewport.addEventListener(channel + "-which", (event) => { found = event.relatedTarget; }, { once: true });
+  visualViewport.dispatchEvent(letter);
+  return found;
+`) as (on: Element, letter: Letter) => Element | null;
 
 /**
  * What of a press the gate stopped. `kind`: at which event of it ("touch": before a finger was told of, by what it was
@@ -492,7 +483,7 @@ function voiced(): Promise<void> {
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element>; readonly led?: Led };
 type Led = { readonly submits: boolean; readonly to: string | null };
 type Passed = { readonly element: ElementHandle<Element>; readonly facts?: ControlFacts };
-type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean; holding?: boolean; drawing?: boolean };
+type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean; holding?: boolean; drawing?: boolean; told?: "told" | "taken" | "changed" };
 
 /** The run's side of the gate. */
 export class PressGate {
@@ -514,7 +505,6 @@ export class PressGate {
 
   /** Puts the gate into every document that opens from now on. Before the first page is asked for. */
   async stand(context: BrowserContext, control: CDPSession): Promise<void> {
-    await voiced();
     await context.addInitScript(doorbell(this.bell));
     await this.standIn(control);
   }
@@ -560,8 +550,7 @@ export class PressGate {
    * something, and its end is told only where a pointer may let go of that. "changed" also where the page it lay on is gone.
    */
   async finger(on: ElementHandle<Element>, kind: Finger[0], [x, y]: readonly [number, number], drawn = false): Promise<"told" | "taken" | "changed"> {
-    const told = await this.ask(on, { do: "finger", kind, drawn }, [kind, x, y]);
-    return told === "told" || told === "taken" ? told : "changed";
+    return (await this.ask(on, { do: "finger", kind, drawn }, [kind, x, y]))?.told ?? "changed";
   }
 
   /** Whether this says nothing of itself against something being drawn to it. No answer is a no, and a yes opens nothing: what is let go of there is judged as that is done. */
@@ -596,29 +585,19 @@ export class PressGate {
     if (!found) return undefined;
     // What the page it began in was to hear of the end came to another.
     this.holding ||= drawing;
-    const on = await found.by.$(this.voice({ do: "which" })).catch(() => null);
+    const on = await askElement(found.by, WHICH, { channel: this.channel, words: { do: "which" } }).catch(() => undefined);
     return { kind: found.said.stopped!, clicks: found.said.clicks ?? 0, elsewhere: elsewhere || found.said.elsewhere === true, ...(on ? { on } : {}), ...(found.said.led ? { led: found.said.led } : {}) };
   }
 
   /** Undefined where no gate answered: the page is gone, or is no page that has one. */
   private async say(on: ElementHandle<Element>, words: Record<string, unknown>): Promise<Said | undefined> {
-    const said = JSON.parse((await this.ask(on, words)) ?? "{}") as Said;
-    return said.answered ? said : undefined;
+    const said = await this.ask(on, words);
+    return said?.answered ? said : undefined;
   }
 
-  /** What was answered, as it was written. Undefined where nothing was, or not soon: a page that is only being opened may not. */
-  private async ask(on: ElementHandle<Element>, words: Record<string, unknown>, finger?: Finger): Promise<string | undefined> {
-    const answer = async (): Promise<string | undefined> => {
-      const written = await on.$(this.voice(words, finger));
-      const said = await written?.getAttribute("title");
-      void written?.dispose().catch(() => undefined);
-      return said ?? undefined;
-    };
-    return soon(answer(), 4_000, () => (this.silent = true));
-  }
-
-  private voice(words: Record<string, unknown>, finger?: Finger): string {
-    return `${VOICE}=${encodeURIComponent(JSON.stringify({ channel: this.channel, words, ...(finger ? { finger } : {}) })).replaceAll("'", "%27")}`;
+  /** What was answered. Undefined where nothing was, or not soon: a page that is only being opened may not. */
+  private ask(on: ElementHandle<Element>, words: Record<string, unknown>, finger?: Finger): Promise<Said | undefined> {
+    return soon(ask(on, SAY, { channel: this.channel, words, ...(finger ? { finger } : {}) }), 4_000, () => (this.silent = true));
   }
 }
 

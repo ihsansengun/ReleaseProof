@@ -1,6 +1,7 @@
 import type { ElementHandle, Locator, Page, Request, Response, Route } from "playwright";
 import { livePath, type LiveAttempt } from "../live.ts";
 import type { AssertionResult, Manifest } from "../schema.ts";
+import { ask, askElement, askPage, NATIVE } from "./apart.ts";
 import { browserRequestAllowed, type RequestPolicy, type BrowserRequest } from "./request-policy.ts";
 import { locate, requestAllowed, settlingSince, type Session } from "./tools.ts";
 
@@ -443,15 +444,12 @@ const FORM_TEXT = `
  * anywhere else on the page: a page can say "test card" or "demo mode" about anything.
  */
 export async function paymentTestMode(page: Page, element?: Locator): Promise<{ shown: boolean; provider?: string; why: string }> {
-  const html = await page
-    .evaluate("document.documentElement ? document.documentElement.outerHTML.slice(0, 3000000) : ''")
-    .then((value) => String(value))
-    .catch(() => "");
+  const html = await askPage(page, () => (document.documentElement ? document.documentElement.outerHTML.slice(0, 3000000) : "")).catch(() => "");
   if (PROVIDER_LIVE.test(html)) return { shown: false, why: "the page carries a payment provider's live key" };
   for (const [marker, provider] of PROVIDER_TEST_MODE) {
     if (marker.test(html)) return { shown: true, provider, why: `the page runs ${provider} in its test mode` };
   }
-  const form = element ? await element.evaluate(new Function("el", FORM_TEXT) as (el: Element) => string).then(String).catch(() => "") : "";
+  const form = element ? await ask(element, new Function("el", FORM_TEXT) as (el: Element) => string).catch(() => "") : "";
   if (TEST_MODE_WORDS.some((words) => words.test(form))) return { shown: true, why: "the payment form says its payments are in a test mode or simulated" };
   if (cardNumbersIn(form).some((n) => ANY_TEST_CARD.has(n))) return { shown: true, why: "the payment form shows a published test card number" };
   return { shown: false, why: "the page shows no payment provider's test mode" };
@@ -526,7 +524,7 @@ export type ChallengeSignal = (typeof CHALLENGE_SIGNALS)[number];
 export const PAGE_CONTENT_LEAST = 200;
 
 /**
- * What marks a CAPTCHA in a page, in the page's own script: the providers' frames by address, their widgets by class,
+ * What marks a CAPTCHA in a page, as asked of the page: the providers' frames by address, their widgets by class,
  * and the fields their widgets fill in. General markers of common providers only, as in `CHALLENGE_SCRIPT`.
  *
  * A frame is of one of two kinds. "challenge": the provider's puzzle itself, or a provider whose every frame is one;
@@ -580,7 +578,8 @@ const CAPTCHA_MARKERS = `
  * hidden by its own style or a container's, clipped away, or moved off the page, as a provider keeps its challenge
  * frame until it presents it. Where it is uncertain which, it is a challenge: the run stops, and nothing is decided.
  */
-const CHALLENGE_SCRIPT = `(() => {
+const CHALLENGE_SCRIPT = `
+  ${NATIVE}
   ${CAPTCHA_MARKERS}
   const hidden = (node) => {
     const style = getComputedStyle(node);
@@ -589,12 +588,12 @@ const CHALLENGE_SCRIPT = `(() => {
   const shown = (el) => {
     const box = el.getBoundingClientRect();
     if (box.width < 20 || box.height < 20) return false;
-    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    for (let node = el; node; node = native(node, "parentElement")) {
       if (hidden(node)) return false;
       if (node !== el) {
         const style = getComputedStyle(node);
         const clips = style.overflow !== "visible" || style.overflowX !== "visible" || style.overflowY !== "visible";
-        const room = node.getBoundingClientRect();
+        const room = native(node, "getBoundingClientRect")();
         if (clips && (room.width < 20 || room.height < 20)) return false;
       }
     }
@@ -604,7 +603,7 @@ const CHALLENGE_SCRIPT = `(() => {
     return box.right > 0 && box.left < window.innerWidth && top + box.height > 0;
   };
   const covers = (el) => {
-    const box = el.getBoundingClientRect();
+    const box = native(el, "getBoundingClientRect")();
     return box.width >= window.innerWidth * 0.5 && box.height >= window.innerHeight * 0.5;
   };
   const text = document.body ? (document.body.innerText || "") : "";
@@ -616,7 +615,7 @@ const CHALLENGE_SCRIPT = `(() => {
     if ((field.getAttribute("name") || "") === "q") return true;
     return /\\bsearch/i.test([field.getAttribute("name"), field.id, field.getAttribute("placeholder"), field.getAttribute("aria-label")].join(" "));
   };
-  const fillableIn = (root) => Array.from(root.querySelectorAll("input, textarea, select")).some((field) => {
+  const fillableIn = (root) => Array.from(native(root, "querySelectorAll")("input, textarea, select")).some((field) => {
     if (field.matches(ANSWERS) || field.closest(WIDGETS)) return false;
     const type = (field.getAttribute("type") || "text").toLowerCase();
     if (field.tagName === "INPUT" && ["hidden", "submit", "button", "reset", "image"].includes(type)) return false;
@@ -625,7 +624,7 @@ const CHALLENGE_SCRIPT = `(() => {
   // The form a check belongs to: its own form element, where it has one, and otherwise the nearest container that holds
   // both the check and a field to fill in. Only where that has fields of its own does the check protect a form.
   const holds = (el) => {
-    const own = el.closest("form");
+    const own = native(el, "closest")("form");
     if (own) return fillableIn(own);
     for (let node = el.parentElement; node && node !== document.documentElement; node = node.parentElement) if (fillableIn(node)) return true;
     return false;
@@ -641,17 +640,17 @@ const CHALLENGE_SCRIPT = `(() => {
     if (!protects(frame)) return { what: found.what, signal: "lone-human-check" };
   }
   for (const widget of Array.from(document.querySelectorAll(WIDGETS))) {
-    if (!widget.hasAttribute("data-sitekey")) continue;
-    const size = (widget.getAttribute("data-size") || "").toLowerCase();
-    const appearance = (widget.getAttribute("data-appearance") || "").toLowerCase();
+    if (!native(widget, "hasAttribute")("data-sitekey")) continue;
+    const size = (native(widget, "getAttribute")("data-size") || "").toLowerCase();
+    const appearance = (native(widget, "getAttribute")("data-appearance") || "").toLowerCase();
     if (size === "invisible" || appearance === "interaction-only" || appearance === "execute") continue;
-    if (widget.getClientRects().length === 0 || hidden(widget)) continue;
+    if (native(widget, "getClientRects")().length === 0 || hidden(widget)) continue;
     if (covers(widget)) return { what: "a CAPTCHA widget", signal: "covering-frame" };
     if (!protects(widget)) return { what: "a CAPTCHA widget", signal: "lone-human-check" };
   }
   const ids = ["challenge-form", "challenge-running", "challenge-stage", "cf-challenge-running", "challenge-error-text", "px-captcha", "sec-if-cpt-container", "sec-cpt-if"];
   for (const id of ids) if (document.getElementById(id)) return { what: "a challenge page", signal: "challenge-markers" };
-  if (window._cf_chl_opt || window.gokuProps) return { what: "a challenge page", signal: "challenge-markers" };
+  if (marked) return { what: "a challenge page", signal: "challenge-markers" };
   const title = (document.title || "").replace(/\\s+/g, " ").trim();
   if (/^(just a moment|attention required|human verification|security check(point)?|verify(ing)? you are (a )?human|are you a (robot|human))\\b/i.test(title)) return { what: "a challenge page", signal: "challenge-title" };
   // Words that ask the visitor to prove they are human. Where they are is found by going down from the page to the
@@ -660,19 +659,19 @@ const CHALLENGE_SCRIPT = `(() => {
   // with fields of its own (as holds tells it) are that form's check. Anything else is a challenge, whatever the website's own
   // layout (a header, a search, a footer) shows around it.
   const patterns = ${HUMAN_CHECK_WORDS};
-  const asks = (el) => { const said = el.innerText || ""; return patterns.some((pattern) => pattern.test(said)); };
+  const asks = (el) => { const said = native(el, "innerText") || ""; return patterns.some((pattern) => pattern.test(said)); };
   if (!document.body || !asks(document.body)) return null;
   let words = document.body;
   for (let deeper = true; deeper; ) {
     deeper = false;
-    for (const child of Array.from(words.children)) {
+    for (const child of Array.from(native(words, "children"))) {
       if (child instanceof HTMLElement && asks(child)) { words = child; deeper = true; break; }
     }
   }
-  const part = words.closest('main, [role="main"], dialog, [role="dialog"], [role="alertdialog"], article') || document.body;
-  if ((part.innerText || "").length > 3000 || holds(words)) return null;
+  const part = native(words, "closest")('main, [role="main"], dialog, [role="dialog"], [role="alertdialog"], article') || document.body;
+  if ((native(part, "innerText") || "").length > 3000 || holds(words)) return null;
   return { what: "a page that asks to prove the visitor is human", signal: "human-check-words" };
-})()`;
+`;
 
 /** Whether the page shows a bot challenge, and what kind. */
 export async function challengeOn(page: Page): Promise<string | undefined> {
@@ -681,10 +680,9 @@ export async function challengeOn(page: Page): Promise<string | undefined> {
 
 /** The bot challenge the page shows, if it shows one: what it is, in the engine's words, and how it was told. */
 export async function challengeFound(page: Page): Promise<{ what: string; signal: ChallengeSignal } | undefined> {
-  const found = (await page.evaluate(CHALLENGE_SCRIPT).catch(() => null)) as { what?: unknown; signal?: unknown } | null;
-  if (found === null || typeof found !== "object" || typeof found.what !== "string") return undefined;
-  const signal = CHALLENGE_SIGNALS.find((known) => known === found.signal);
-  return signal === undefined ? undefined : { what: found.what, signal };
+  // Two providers leave their mark in the page script's own names.
+  const marked = (await page.evaluate("Boolean(window._cf_chl_opt || window.gokuProps)").catch(() => false)) === true;
+  return (await askPage(page, new Function("document", "marked", CHALLENGE_SCRIPT) as (document: Document, marked: boolean) => { what: string; signal: ChallengeSignal } | null, marked).catch(() => null)) ?? undefined;
 }
 
 /**
@@ -696,6 +694,7 @@ export async function challengeFound(page: Page): Promise<{ what: string; signal
  * script may send what the form holds with, whether or not it is a submit button. Run in the page.
  */
 const HUMAN_CHECK_AT = `
+  ${NATIVE}
   ${CAPTCHA_MARKERS}
   const attr = (name) => (el.getAttribute ? el.getAttribute(name) || "" : "");
   const labels = el.labels ? Array.from(el.labels).map((label) => label.innerText).join(" ") : "";
@@ -714,7 +713,7 @@ const HUMAN_CHECK_AT = `
     }
   }
   if (!form) return { own, form: false, sends };
-  const text = form.innerText || "";
+  const text = native(form, "innerText") || "";
   return { own, form: captchaIn(form) || ${HUMAN_CHECK_WORDS}.some((pattern) => pattern.test(text)) || /\\bcaptcha\\b/i.test(text), sends };
 `;
 
@@ -724,9 +723,9 @@ const HUMAN_CHECK_AT = `
  * the form as one that holds a check, and the element as one that sends it (`unread`). Nothing is sent on a guess.
  */
 export async function humanCheckAt(located: Locator): Promise<{ own: boolean; form: boolean; sends: boolean; unread?: true }> {
-  const found = (await located.evaluate(new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: unknown; form: unknown; sends: unknown }).catch(() => null)) as { own: unknown; form: unknown; sends: unknown } | null;
-  if (found === null || typeof found !== "object") return { own: false, form: true, sends: true, unread: true };
-  return { own: found.own === true, form: found.form === true, sends: found.sends === true };
+  const found = await ask(located, new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: boolean; form: boolean; sends: boolean }).catch(() => null);
+  if (found === null) return { own: false, form: true, sends: true, unread: true };
+  return found;
 }
 
 // ---- cookie and region dialogs ---------------------------------------------------------------------------------
@@ -816,10 +815,7 @@ const STILL_SHOWN = `(dialog) => {
 
 /** The dialog that asks only for a visitor's preferences that an element lies in (`PREFERENCE_DIALOG_AT`), if any. */
 export async function preferenceDialogAt(located: Locator): Promise<ElementHandle<Element> | undefined> {
-  const handle = await located.evaluateHandle(new Function("el", PREFERENCE_DIALOG_AT) as (el: Element) => Element | null).catch(() => undefined);
-  const dialog = handle?.asElement() ?? undefined;
-  if (dialog === undefined) await handle?.dispose().catch(() => undefined);
-  return dialog as ElementHandle<Element> | undefined;
+  return askElement(located, new Function("el", PREFERENCE_DIALOG_AT) as (el: Element) => Element | null).catch(() => undefined);
 }
 
 
@@ -904,6 +900,7 @@ export const DELETED_THINGS = String.raw`(recently\s+)?deleted(\s+(items|files|f
  * press to that reading (`agent/press.ts`) with one and the same script.
  */
 export const READ_CONTROL = `
+  ${NATIVE}
   const squash = (value) => String(value || "").replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").trim().slice(0, 300);
   const attr = (node, name) => (node && node.getAttribute ? node.getAttribute(name) || "" : "");
   const methodOf = (node, form) => {
@@ -924,11 +921,11 @@ export const READ_CONTROL = `
   const wholePage = (node) => node.tagName === "BODY" || node.tagName === "HTML";
   const small = (node) => {
     const place = node.getBoundingClientRect();
-    return String(node.innerText || "").replace(/\\s+/g, " ").trim().length <= 120 && place.width * place.height < (innerWidth * innerHeight) / 2;
+    return String(native(node, "innerText") || "").replace(/\\s+/g, " ").trim().length <= 120 && place.width * place.height < (innerWidth * innerHeight) / 2;
   };
   if (ownWords && !within && !["INPUT", "SELECT", "TEXTAREA", "OPTION"].includes(el.tagName)) {
     const everywhere = [document.documentElement, document.body].some((node) => node && getComputedStyle(node).cursor === "pointer");
-    if (!everywhere) for (let node = el; node && !wholePage(node) && getComputedStyle(node).cursor === "pointer" && small(node); node = node.parentElement) pressable = node;
+    if (!everywhere) for (let node = el; node && !wholePage(node) && getComputedStyle(node).cursor === "pointer" && small(node); node = native(node, "parentElement")) pressable = node;
     const written = el.closest("[onclick]");
     if (written && !wholePage(written) && small(written) && (!pressable || written.contains(pressable))) pressable = written;
   }
@@ -972,7 +969,8 @@ export const READ_CONTROL = `
   const fields = [];
   if (form) {
     const all = Array.from(form.querySelectorAll("input, select, textarea"));
-    if (form.id) all.push(...Array.from(document.querySelectorAll('[form="' + CSS.escape(form.id) + '"]')).filter((node) => node.matches("input, select, textarea")));
+    const id = attr(form, "id");
+    if (id) all.push(...Array.from(document.querySelectorAll('[form="' + CSS.escape(id) + '"]')).filter((node) => node.matches("input, select, textarea")));
     for (const field of all.slice(0, 200)) {
       const labels = field.labels ? Array.from(field.labels).map((label) => label.innerText).join(" ") : "";
       const value = typeof field.value === "string" ? field.value : "";
@@ -985,7 +983,6 @@ export const READ_CONTROL = `
   }
   // The button whose name and value go with the form: the one pressed, or the first of the form at Enter.
   const sender = !submits ? null : submitter(control) && !(pressed && textField) ? control : Array.from(form.querySelectorAll("button, input")).find(submitter);
-  const holder = (node) => node.assignedSlot || node.parentElement || (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null);
   const holds = (outer, inner) => {
     for (let at = inner; at; at = holder(at)) if (at === outer) return true;
     return false;
@@ -996,14 +993,16 @@ export const READ_CONTROL = `
     const add = (line, text) => { if (squash(text)) lines.set(line, (lines.get(line) || []).concat(String(text))); };
     const read = (node, line) => {
       if (left-- <= 0) return;
-      if (node.nodeType === 3) return add(line, node.nodeValue);
-      if (node.nodeType !== 1 || (node !== root && node.matches(controls) && !holds(node, el))) return;
+      const kind = native(node, "nodeType");
+      if (kind === 3) return add(line, node.nodeValue);
+      if (kind !== 1 || (node !== root && node.matches(controls) && !holds(node, el))) return;
       const style = getComputedStyle(node);
       if (style.display === "none") return;
       const own = /^(inline|contents)/.test(style.display) ? line : node;
       if (node !== root && attr(node, "alt")) add(own, " " + attr(node, "alt") + " ");
-      const shown = node.shadowRoot ? node.shadowRoot.childNodes : node.localName === "slot" && node.assignedNodes().length > 0 ? node.assignedNodes({ flatten: true }) : node.childNodes;
-      if (style.visibility === "hidden") { for (const one of shown) if (one.nodeType === 1) read(one, own); }
+      const inside = native(node, "shadowRoot");
+      const shown = inside ? inside.childNodes : node.localName === "slot" && node.assignedNodes().length > 0 ? node.assignedNodes({ flatten: true }) : native(node, "childNodes");
+      if (style.visibility === "hidden") { for (const one of shown) if (native(one, "nodeType") === 1) read(one, own); }
       else for (const one of shown) read(one, own);
     };
     read(root, root);
@@ -1013,32 +1012,32 @@ export const READ_CONTROL = `
   // visitor sees. Only by the first font of the list, as an ordinary list of fonts often ends in one that draws signs.
   const drawsSigns = (style) => /^["']?material[\\s_-]*(design[\\s_-]*)?(icons?|symbols?)/i.test(style.fontFamily);
   const signsAmong = (nodes) => nodes
-    .filter((one) => one.childElementCount === 0 && drawsSigns(getComputedStyle(one)))
-    .map((one) => squash(one.textContent))
+    .filter((one) => native(one, "childElementCount") === 0 && drawsSigns(getComputedStyle(one)))
+    .map((one) => squash(native(one, "textContent")))
     .filter((text) => /^[a-z0-9_]+$/.test(text));
   const signsIn = (node) => signsAmong([node, ...Array.from(node.querySelectorAll('i, span, mat-icon, md-icon, [class*="material" i]')).slice(0, 100)]);
-  const wordsOf = (node) => squash(signsIn(node).reduce((rest, sign) => rest.replace(sign, " "), String(node.innerText || "")));
+  const wordsOf = (node) => squash(signsIn(node).reduce((rest, sign) => rest.replace(sign, " "), String(native(node, "innerText") || "")));
   const name = squash(
     pressable
       ? attr(pressable, "aria-label") || wordsOf(pressable) || attr(pressable, "title") || attr(pressable, "alt")
       : ownWords && !within
-      ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
-      : attr(control, "aria-label") || wordsOf(control) || control.value || attr(control, "title") || attr(control, "alt")
+      ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(native(control, "childNodes")).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
+      : attr(control, "aria-label") || wordsOf(control) || native(control, "value") || attr(control, "title") || attr(control, "alt")
   );
   let pictured = [];
   const also = (() => {
     if (el.matches('textarea, select, option, input:not([type="button"], [type="submit"], [type="reset"], [type="image"])')) return [];
     let drawing = el;
-    while (drawing.ownerSVGElement) drawing = drawing.ownerSVGElement;
+    while (native(drawing, "ownerSVGElement")) drawing = native(drawing, "ownerSVGElement");
     const lead = pressable || within || drawing;
     const worded = (text) => /\\p{L}{2}/u.test(text);
     const byId = (node, name) => attr(node, name).split(/\\s+/).filter(Boolean).slice(0, 5).map((id) => { const one = node.getRootNode().getElementById?.(id); return one ? one.textContent : ""; }).join(" ");
     // Not \`children\`: a form with a field of that name answers with the field.
-    const parts = (node) => Array.from(node.childNodes).filter((one) => one.nodeType === 1);
+    const parts = (node) => Array.from(native(node, "childNodes")).filter((one) => native(one, "nodeType") === 1);
     const notes = (node) => [
       ...["aria-label", "title", "alt", "data-tooltip", "data-tooltip-content", "data-tip", "data-title", "data-original-title", "data-bs-original-title", "data-bs-title"].map((name) => attr(node, name)),
       byId(node, "aria-labelledby"),
-      ...(node.localName === "svg" || node.ownerSVGElement ? parts(node).filter((one) => one.localName === "title").map((one) => one.textContent) : []),
+      ...(node.localName === "svg" || native(node, "ownerSVGElement") ? parts(node).filter((one) => one.localName === "title").map((one) => one.textContent) : []),
     ];
     // From what is pressed up to the control, and what is drawn inside it, without other controls in there.
     const path = [];
@@ -1046,7 +1045,7 @@ export const READ_CONTROL = `
     const byItself = (one) => one.matches(controls) || (!hands && getComputedStyle(one).cursor === "pointer" && getComputedStyle(holder(one)).cursor !== "pointer");
     const inner = [];
     const walk = (node) => {
-      for (const one of [...(node.shadowRoot ? parts(node.shadowRoot) : []), ...parts(node)]) {
+      for (const one of [...(native(node, "shadowRoot") ? parts(native(node, "shadowRoot")) : []), ...parts(node)]) {
         if (inner.length >= 200) return;
         if ((byItself(one) && !holds(one, el)) || (one.checkVisibility && !one.checkVisibility())) continue;
         inner.push(one);
@@ -1057,16 +1056,16 @@ export const READ_CONTROL = `
     const alone = !within && !pressable && drawing !== el;
     walk(alone ? el : lead);
     const loose = ownWords && !within && !pressable;
-    const written = (node) => Array.from(node.childNodes).filter((one) => one.nodeType === 3).map((one) => one.nodeValue).join(" ");
+    const written = (node) => Array.from(native(node, "childNodes")).filter((one) => one.nodeType === 3).map((one) => one.nodeValue).join(" ");
     const textsIn = (node) => Array.from(node.querySelectorAll("text")).map((one) => one.textContent);
-    const texts = !alone || textsIn(lead).length === 1 ? textsIn(lead) : el.localName === "text" ? [el.textContent] : textsIn(el);
-    const shown = squash(lead.tagName === "INPUT" ? lead.value : lead.innerText === undefined ? texts.join(" ") : loose ? written(lead) : wordsOf(lead));
+    const texts = !alone || textsIn(lead).length === 1 ? textsIn(lead) : el.localName === "text" ? [native(el, "textContent")] : textsIn(el);
+    const shown = squash(lead.tagName === "INPUT" ? lead.value : native(lead, "innerText") === undefined ? texts.join(" ") : loose ? written(lead) : wordsOf(lead));
     // What shows no word is read by its pictures and notes; what no word names at all, by everything that is written of it.
     const silent = !worded(shown);
     // A link with an address of its own opens a page: what is in its picture says what that page is of, more often than not.
     const opens = !!within && within.matches("a[href], area[href]") && !/^\\s*(#|javascript:|$)/i.test(attr(within, "href"));
     // Its own notes, and those of the parts from what is pressed up to it. A picture in it is read as one, wherever in it is pressed.
-    const picture = (one) => !!one.ownerSVGElement || one.matches('svg, img, [role="img"]');
+    const picture = (one) => !!native(one, "ownerSVGElement") || one.matches('svg, img, [role="img"]');
     const own = path.filter((one) => one === lead || !(opens || ((within || pressable) && picture(one)))).flatMap(notes);
     const unnamed = silent && ![name, ...own].some(worded);
     // A question or an explanation is not what the control does: "How do I delete my account?", "Cancel any time".
@@ -1084,9 +1083,9 @@ export const READ_CONTROL = `
     // Around a control that nothing names, as long as nothing else is in there: a note is often put on what holds it.
     for (let node = holder(lead), left = 3; unnamed && node && !wholePage(node) && left > 0; node = holder(node), left--) {
       const notesUp = Array.from(node.querySelectorAll('[role="tooltip"], [class*="tooltip" i]')).filter((one) => !holds(one, lead) && !holds(lead, one));
-      const rest = notesUp.reduce((text, one) => text.replace(squash(one.innerText), " "), squash(node.innerText));
+      const rest = notesUp.reduce((text, one) => text.replace(squash(native(one, "innerText")), " "), squash(native(node, "innerText")));
       if (worded(rest) || node.querySelectorAll(controls).length > (within ? 1 : 0)) break;
-      names.push(...[...notes(node), ...notesUp.map((one) => one.textContent)].filter(brief));
+      names.push(...[...notes(node), ...notesUp.map((one) => native(one, "textContent"))].filter(brief));
     }
     // What the page's style writes and draws: words, a sign of an icon font, the file of a picture.
     const signs = [...(within || pressable ? signsIn(lead) : []), ...signsAmong([lead, ...inner])];
@@ -1124,11 +1123,11 @@ export const READ_CONTROL = `
   const said = { own: [], around: [] };
   if (ownWords) {
     const thing = within || pressable;
-    const labels = el.labels ? Array.from(el.labels) : [];
+    const labels = Array.from(native(el, "labels") || []);
     const given = ["aria-label", "title", "alt"].map((name) => squash(attr(thing || el, name)));
     if (thing) said.own = [...given, squash(thing.tagName === "INPUT" ? thing.value : ""), ...seenOn(thing)];
     else {
-      said.own = [...given, squash(Array.from(el.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")), ...labels.flatMap(seenOn)];
+      said.own = [...given, squash(Array.from(native(el, "childNodes")).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")), ...labels.flatMap(seenOn)];
       let part = null;
       for (let node = el; node && !wholePage(node) && small(node); node = holder(node)) part = node;
       if (part) said.around = seenOn(part);
@@ -1865,11 +1864,12 @@ export function writesToOne(text: string, host: string): boolean {
 /** How long a page is given to say what its heading is. */
 const HEADING_MS = 2_000;
 /** The heading of a page, as it is seen: its first level, or the first there is. Run in the page. */
-const PAGE_HEADING = `(() => {
-  const shown = (query) => Array.from(document.querySelectorAll(query)).filter((node) => node.getClientRects().length > 0);
+const PAGE_HEADING = `
+  ${NATIVE}
+  const shown = (query) => Array.from(document.querySelectorAll(query)).filter((node) => native(node, "getClientRects")().length > 0);
   const first = shown('h1, [role="heading"][aria-level="1"]');
-  return (first.length > 0 ? first.slice(0, 3) : shown('h2, h3, [role="heading"]').slice(0, 1)).map((node) => String(node.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200));
-})()`;
+  return (first.length > 0 ? first.slice(0, 3) : shown('h2, h3, [role="heading"]').slice(0, 1)).map((node) => String(native(node, "innerText") || "").replace(/\\s+/g, " ").trim().slice(0, 200));
+`;
 
 /** What closes a dialog says, by a word or a sign. */
 const CLOSES = /^\W*(cancel|close|dismiss|back|go\s+back|not\s+now|no,?\s+thanks|x)?\W*(\s+(this|the)?\s*(dialog|window|form|chat))?\W*$/i;
@@ -1879,23 +1879,23 @@ const CLOSES = /^\W*(cancel|close|dismiss|back|go\s+back|not\s+now|no,?\s+thanks
  * form as well, whatever sends it. Run in the page.
  */
 const HEADED = `
+  ${NATIVE}
   const attr = (node, name) => (node.getAttribute && node.getAttribute(name)) || "";
   const squash = (text) => String(text || "").replace(/\\s+/g, " ").trim().slice(0, 200);
   const heads = 'h1, h2, h3, h4, h5, h6, legend, [role="heading"]';
   const shown = (node) => node.getClientRects().length > 0;
-  const holder = (node) => node.assignedSlot || node.parentElement || (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null);
   const named = (node) => [attr(node, "aria-label"), attr(node, "title"), ...attr(node, "aria-labelledby").split(/\\s+/).filter(Boolean).slice(0, 5).map((id) => { const one = node.getRootNode().getElementById?.(id); return one ? one.textContent : ""; })];
   const control = el.closest('button, input, textarea, select, label, [role="button"]') || el;
   // To put something into a field sends nothing.
   if (!submits && control.matches('label, textarea, select, input:not([type="submit"], [type="button"], [type="image"], [type="reset"])')) return [];
   const form = (control.form instanceof HTMLFormElement ? control.form : null) || el.closest("form");
   const from = form || control;
-  const said = form ? [...named(form), ...Array.from(form.querySelectorAll(heads)).filter(shown).slice(0, 10).map((node) => node.innerText)] : [];
+  const said = form ? [...named(form), ...Array.from(form.querySelectorAll(heads)).filter(shown).slice(0, 10).map((node) => native(node, "innerText"))] : [];
   for (let node = holder(from), left = 40; node && left > 0; node = holder(node), left--) {
     const writes = !!form || Array.from(node.querySelectorAll('textarea, [contenteditable=""], [contenteditable="true"]')).some(shown);
     if (writes) said.push(...named(node));
     const before = Array.from(node.querySelectorAll(heads)).filter((one) => !from.contains(one) && (from.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_PRECEDING) && shown(one));
-    if (before.length > 0) { if (writes) said.push(before[before.length - 1].innerText); break; }
+    if (before.length > 0) { if (writes) said.push(native(before[before.length - 1], "innerText")); break; }
     if (node.matches('footer, header, nav, aside, dialog, [role="dialog"], [role="alertdialog"], [role="contentinfo"], [role="banner"], [role="complementary"]')) break;
   }
   return said.map(squash).filter(Boolean);
@@ -2692,7 +2692,7 @@ export class SessionGuard {
 
   /** The element a check looks at: one already found in the page (a handle), or one to find by its description. */
   private async find(element: Parameters<typeof locate>[1] | ElementHandle<Element>): Promise<Locator> {
-    // A handle answers `evaluate` and `evaluateHandle` as a locator does, which is all the checks ask of it.
+    // A handle is asked as a locator is (`apart.ts`), and the checks do nothing else with it.
     if (typeof (element as { evaluateHandle?: unknown }).evaluateHandle === "function") return element as unknown as Locator;
     return locate(this.session.page, element as Parameters<typeof locate>[1]);
   }
@@ -3381,7 +3381,7 @@ export class SessionGuard {
     const answering = this.inDialog;
     this.inDialog = undefined;
     if (answering === undefined) return;
-    const open = await answering.dialog.evaluate(new Function(`return (${STILL_SHOWN})(arguments[0]);`) as (dialog: Element) => boolean).catch(() => false);
+    const open = await ask(answering.dialog, new Function(`return (${STILL_SHOWN})(arguments[0]);`) as (dialog: Element) => boolean).catch(() => false);
     await answering.dialog.dispose().catch(() => undefined);
     if (answering.held === undefined) return;
     if (open) this.pending ??= answering.held;
@@ -3400,7 +3400,7 @@ export class SessionGuard {
     if (assertions.some((a) => PREFERENCE_WORDS.test(`${a.description} ${expected(a)}`))) return true;
     const texts = assertions.map((a) => expected(a).replace(/\s+/g, " ").trim().toLowerCase()).filter((t) => t.length >= 3);
     if (texts.length === 0) return false;
-    const said = await dialog.evaluate((el) => ((el as HTMLElement).innerText || "").replace(/\s+/g, " ").toLowerCase()).catch(() => undefined);
+    const said = await ask(dialog, (el) => ((el as HTMLElement).innerText || "").replace(/\s+/g, " ").toLowerCase()).catch(() => undefined);
     // Unread, it may be about the dialog: it is not taken as one only for preferences.
     return said === undefined || texts.some((t) => said.includes(t));
   }
@@ -3448,7 +3448,7 @@ export class SessionGuard {
       if (dialog !== undefined && (await this.aboutDialog(dialog))) await dialog.dispose().catch(() => undefined);
       else if (dialog !== undefined) {
         // Unread, it is taken as one whose answer changes what the page shows.
-        const choice = await dialog.evaluate(new Function(`return (${CHOICE_DIALOG})(arguments[0]);`) as (dialog: Element) => boolean).catch(() => true);
+        const choice = await ask(dialog, new Function(`return (${CHOICE_DIALOG})(arguments[0]);`) as (dialog: Element) => boolean).catch(() => true);
         this.inDialog = { dialog, choice };
       } else this.inDialog = undefined;
     }
@@ -3553,7 +3553,7 @@ export class SessionGuard {
   /** Reads whether the page in the window is there for writing to somebody, by its heading. One that does not answer in time is not known to be. */
   private async readHeading(): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const lines = await Promise.race([this.session.page.evaluate<string[]>(PAGE_HEADING).catch(() => []), new Promise<string[]>((resolve) => (timer = setTimeout(() => resolve([]), HEADING_MS)))]);
+    const lines = await Promise.race([askPage(this.session.page, new Function(PAGE_HEADING) as () => string[]).catch(() => []), new Promise<string[]>((resolve) => (timer = setTimeout(() => resolve([]), HEADING_MS)))]);
     clearTimeout(timer);
     const host = new URL(this.origin).hostname;
     this.headed = lines.some((line) => writesToOne(line, host));
@@ -3749,7 +3749,7 @@ export class SessionGuard {
     // A CAPTCHA's own field is never answered for the visitor. Other fields of a form that has one may be filled in;
     // sending the form is what is refused (`checkControl`).
     if ((await humanCheckAt(located)).own) this.raise(this.stopOf("human-check", "the step would answer a CAPTCHA", "form-human-check"));
-    const field = (await located.evaluate(new Function("el", INSPECT_FIELD) as (el: Element) => { type: string; text: string })) ?? { type: "", text: "" };
+    const field = await ask(located, new Function("el", INSPECT_FIELD) as (el: Element) => { type: string; text: string });
     const payment = PAYMENT_FIELD.test(words(field.text));
     const cards = cardNumbersIn(text);
     if (!payment && cards.length === 0) return;
@@ -3787,18 +3787,18 @@ export class SessionGuard {
       const located = await this.find(element);
       await this.checkControl(located, pressed);
       submits ||= this.submitting;
-      const other = (
-        await located
-          .evaluateHandle((el, entered) => {
-            if (!entered) return (el.closest("label") as HTMLLabelElement | null)?.control ?? null;
-            if (!(el instanceof HTMLInputElement) || !el.form || ["button", "submit", "reset", "image", "file", "color"].includes(el.type)) return null;
-            // The first in the page that sends this form, also where it only names the form it belongs to.
-            return Array.from((el.form.getRootNode() as Document | ShadowRoot).querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")).find((one) => one.form === el.form && ["submit", "image"].includes(one.type)) ?? null;
-          }, pressed)
-          .catch(() => undefined)
-      )?.asElement();
+      const other = await askElement(
+        located,
+        (el: Element, entered: boolean) => {
+          if (!entered) return (el.closest("label") as HTMLLabelElement | null)?.control;
+          if (!(el instanceof HTMLInputElement) || !el.form || ["button", "submit", "reset", "image", "file", "color"].includes(el.type)) return null;
+          // The first in the page that sends this form, also where it only names the form it belongs to.
+          return Array.from((el.getRootNode() as Document | ShadowRoot).querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")).find((one) => one.form === el.form && ["submit", "image"].includes(one.type));
+        },
+        pressed,
+      );
       if (!other) continue;
-      await this.checkControl(await this.find(other as ElementHandle<Element>), false);
+      await this.checkControl(await this.find(other), false);
       submits ||= this.submitting;
     }
     this.submitting = submits;
@@ -3807,7 +3807,7 @@ export class SessionGuard {
   private async checkControl(located: Locator, pressed: boolean): Promise<void> {
     // Only an agent session names an element outside every control by its own words: any other session reads it as before.
     const inspect = `const ownWords = ${this.options.continues === true}, hands = true;${INSPECT_CONTROL}`;
-    const facts = (await located.evaluate(new Function("el", "pressed", inspect) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
+    const facts = await ask(located, new Function("el", "pressed", inspect) as (el: Element, pressed: boolean) => ControlFacts, pressed);
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;
     // A CAPTCHA is never clicked, and a form that holds one, or asks to prove the visitor is human, is never sent: that
@@ -3876,7 +3876,7 @@ export class SessionGuard {
     const toBasket = facts.submits && facts.action !== null && this.basket?.fills(facts.action, "") === true;
     // To sign in, to open a page, to close what is open and to put a thing into the basket write to nobody.
     if (this.mayChange && !plainLink && !(toBasket && !message) && !signs && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
-      const headed = (await located.evaluate(new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits)) as string[];
+      const headed = await ask(located, new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits);
       if (headed.some((line) => writesToOne(line, host))) this.refuse("sends-to-others", `by its heading or its name this form is there for writing to somebody, and code cannot tell ${WHO}. This run writes to no person.`, TO_WHOM);
     }
     if (facts.submits) {

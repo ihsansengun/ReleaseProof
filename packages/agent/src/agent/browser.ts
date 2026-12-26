@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Request, Route } from "playwright";
 import { z } from "zod";
+import { ask, askElement, askPage, NATIVE } from "../execute/apart.ts";
 import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
@@ -35,6 +36,44 @@ const slotAt = (one: Element, [x, y]: readonly [number, number]): Element | null
   }
   return null;
 };
+
+/** Whether a press on an element presses a control, and is not made in a field. Run in the page. */
+const PRESSES = new Function(
+  "node",
+  `${NATIVE}
+  for (let at = node; at; at = holder(at)) {
+    if (at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && !["button", "submit", "image", "reset", "checkbox", "radio", "file", "color"].includes(at.type))) return false;
+    if (native(at, "matches")("button, input, select, summary, label, a[href], area[href], [onclick], [ondblclick], [role=button], [role=link], [role=menuitem], [role=option], [role=tab], [role=checkbox], [role=switch], [role=radio]")) return true;
+  }
+  return getComputedStyle(node).cursor === "pointer";`,
+) as (node: Element) => boolean;
+
+/** Where the link leads that an element lies in, if it lies in one. Run in the page. */
+const LEADS_TO = new Function(
+  "node",
+  `${NATIVE}
+  for (let at = node; at; at = holder(at)) {
+    const attr = native(at, "getAttribute");
+    if (!native(at, "matches")("a[href], area[href]") && !(at.localName === "a" && (attr("href") !== null || attr("xlink:href") !== null))) continue;
+    // The attribute, resolved: a link drawn in a picture gives no plain address of its own.
+    try {
+      return new URL(attr("href") ?? attr("xlink:href") ?? "", at.baseURI).href;
+    } catch {
+      return null;
+    }
+  }
+  return null;`,
+) as (node: Element) => string | null;
+
+/** Whether what was found at a place is an element, or lies in it or in its label. Run in the page. */
+const LIES_IN = new Function(
+  "one",
+  "_",
+  "found",
+  `${NATIVE}
+  for (let node = found; node; node = holder(node)) if (node === one || (node instanceof HTMLLabelElement && node.control === one)) return true;
+  return false;`,
+) as (one: Element, _: undefined, found?: Element) => boolean;
 
 /** Whether a finger drawn so far over an element scrolls something, as the page allows it (`touch-action`): the page, or a part of it that scrolls by itself and has room left that way. */
 const scrollsUnder = (one: Element, [across, down]: readonly [number, number]): boolean => {
@@ -506,7 +545,7 @@ export function showsLookup(form: FormFacts, sending: { method: string; action: 
  * Asked of an element in the page: the form it belongs to (or the form itself), as `looksUpOnly` reads one, and
  * whether this step sends it: a press of its sending button, or Enter in one of its fields (`enter`), which the browser
  * takes as sending it. Written as text and made into a function here, as `FIELD_FACTS` is, so that it is the same
- * where it runs: in the page for a step (`maySend`), and in a world of script of the run's own for a look over the
+ * where it runs: for a step (`maySend`, through `ask`), and in a world of script of the run's own for a look over the
  * site (`surveyed`).
  */
 const FORM_FACTS = new Function(
@@ -516,7 +555,8 @@ const FORM_FACTS = new Function(
   const mostFields = ${MOST_FORM_FIELDS};
   const mostButtons = ${MOST_FORM_BUTTONS};
   const mostWords = ${MOST_FORM_WORDS};
-  const mostValues = ${MOST_FORM_VALUES};` +
+  const mostValues = ${MOST_FORM_VALUES};
+  ${NATIVE}` +
     String.raw`
   let short = false;
   const cut = (text, most) => {
@@ -524,7 +564,6 @@ const FORM_FACTS = new Function(
     if (clean.length > most) short = true;
     return clean.slice(0, most);
   };
-  const up = (at) => at.assignedSlot || at.parentElement || (at.getRootNode && at.getRootNode().host) || null;
   const pressable = (one) => one && one.matches && one.matches("button, input");
   const sender = (one) => {
     const type = String(one.type || "").toLowerCase();
@@ -533,13 +572,13 @@ const FORM_FACTS = new Function(
   let sends = false;
   let pressed = null;
   let form = node instanceof HTMLFormElement ? node : null;
-  for (let at = node; at && !form; at = up(at)) {
+  for (let at = node; at && !form; at = holder(at)) {
     if (at instanceof HTMLFormElement) form = at;
     else if (at instanceof HTMLLabelElement && at.control) form = at.control.form;
     else if ("form" in at && at.form instanceof HTMLFormElement) form = at.form;
   }
   if (!(node instanceof HTMLFormElement)) {
-    seek: for (let at = node; at; at = up(at)) {
+    seek: for (let at = node; at; at = holder(at)) {
       // A label hands a click on to the control it is for: that control is asked first, then the element itself.
       for (const one of at instanceof HTMLLabelElement && at.control ? [at.control, at] : [at]) {
         if (!pressable(one)) continue;
@@ -602,7 +641,7 @@ const FORM_FACTS = new Function(
   // What a visitor reads for each of a list's options: any of them can be the one chosen.
   const optionsOf = (one) => (kindOf(one) === "select" ? cut(Array.from(one.options || []).map((option) => [option.getAttribute("label"), option.text].filter((part) => part).join(" ")).join(" "), mostValues) : "");
   let searchRole = false;
-  for (let at = form; at && !searchRole; at = up(at)) searchRole = at.tagName === "SEARCH" || String((at.getAttribute && at.getAttribute("role")) || "").toLowerCase().split(/\s+/).includes("search");
+  for (let at = form; at && !searchRole; at = holder(at)) searchRole = at.tagName === "SEARCH" || String((at.getAttribute && at.getAttribute("role")) || "").toLowerCase().split(/\s+/).includes("search");
   // A picture that sends the form adds where it was pressed: x and y, under its name where it has one.
   const names = owned
     .filter((one) => !(one.tagName === "INPUT" && String(one.type || "").toLowerCase() === "image"))
@@ -1076,7 +1115,7 @@ type FieldFacts = { secret: boolean; values: string[]; box: [number, number, num
  * and where it is drawn. A secret by purpose is a password, a card number or its security code, a one-time code, a
  * PIN, a token, a key or anything named a secret: by the field's kind, by what the browser is told to fill it with,
  * by how it is named and labelled, and by being drawn as dots. Written as text and made into a function here, so that
- * it is the same wherever it runs (the page's own world, or a world of the run's own) and no build step wraps
+ * it is the same wherever it runs (through `ask`, or in a world of the run's own) and no build step wraps
  * anything in it.
  */
 const FIELD_FACTS = new Function(
@@ -1120,7 +1159,8 @@ const FIELD_FACTS = new Function(
     const chosen = node.selectedOptions && node.selectedOptions[0];
     if (chosen) values.push(String(chosen.textContent || ""));
   } else if (tag === "INPUT" || tag === "TEXTAREA") values.push(String(node.value || ""));
-  else values.push(String(node.textContent || ""));
+  // By the browser's own property.
+  else values.push(String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || ""));
   const box = node.getBoundingClientRect();
   return { secret, values: values.map((value) => value.trim().slice(0, most)).filter((value) => value.length >= 3).slice(0, 4), box: [box.x, box.y, box.width, box.height] };
 `,
@@ -1398,6 +1438,14 @@ const HAND_OVER = `function (name) {
   if (node.nodeType !== 1) node = node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
   window[name] = node;
 }`;
+/**
+ * In the run's own world: listens on that same node for one signal, and says whether it came.
+ */
+const LISTEN = `function (signal) {
+  const node = Object.getOwnPropertyDescriptor(Node.prototype, "nodeType").get.call(this) === 1 ? this : this.parentElement || this.getRootNode().host;
+  if (node) node.addEventListener(signal, () => { window[signal] = true; }, { once: true });
+}`;
+const HEARD = `function (signal) { const came = window[signal] === true; delete window[signal]; return came; }`;
 
 const NOT_COVERED = "No picture is given of the window as it is now: it shows a field that holds a secret, or repeats what such a field holds, in a part of the page where this run could not cover it, and a picture is never given or kept with a secret showing. Read the page instead (read_page, get_page_text).";
 const NOT_READ = "No picture is given of this page: it has more fields than this run reads for what they hold, so one that holds a secret could show uncovered, and a picture is never given or kept with a secret showing. Asking again does not change that. Read the page instead (read_page, find, get_page_text).";
@@ -1958,8 +2006,7 @@ export class AgentBrowser {
     while (Date.now() < deadline) {
       await this.page.waitForTimeout(120);
       const open = this.session.openRequests?.() ?? 0;
-      const now = await this.page
-        .evaluate(() => `${location.href}|${document.readyState}|${document.querySelectorAll("*").length}|${document.body?.innerText.length ?? 0}|${Array.from(document.images).filter((image) => !image.complete && image.loading !== "lazy").length}|${Math.round(window.scrollY)}`)
+      const now = await askPage(this.page, () => `${location.href}|${document.readyState}|${document.querySelectorAll("*").length}|${document.body?.innerText.length ?? 0}|${Array.from(document.images).filter((image) => !image.complete && image.loading !== "lazy").length}|${Math.round(window.scrollY)}`)
         .catch(() => `moving ${Math.random()}`);
       // Requests still open hold it for a while, never for long: a page may keep one open for good.
       const quiet = open === 0 || Date.now() - began > 1_500;
@@ -2294,11 +2341,10 @@ export class AgentBrowser {
         // scroll moves what holds it, and outlining it would say the step was aimed at it.
         const under = (await this.at(target.x, target.y).catch(() => undefined))?.element;
         const places = async (): Promise<{ page: string; frames: string; part: string }> => ({
-          page: await this.page.evaluate(() => `${window.scrollX},${window.scrollY}`),
-          frames: (await Promise.all(this.page.frames().map((frame) => (frame === this.page.mainFrame() ? "" : frame.evaluate(() => `${window.scrollX},${window.scrollY}`).catch(() => ""))))).join("|"),
+          page: await askPage(this.page, () => `${window.scrollX},${window.scrollY}`),
+          frames: (await Promise.all(this.page.frames().map((frame) => (frame === this.page.mainFrame() ? "" : askPage(frame, () => `${window.scrollX},${window.scrollY}`).catch(() => ""))))).join("|"),
           part: under
-            ? await under
-                .evaluate((node) => {
+            ? await ask(under, (node) => {
                   let at: Element | null = node;
                   let all = "";
                   for (let up = 0; at && up < 200; up++) {
@@ -2376,7 +2422,7 @@ export class AgentBrowser {
         const field = this.locator(target.ref);
         const element = await field.elementHandle({ timeout: 4_000 });
         if (!element) throw new Failed(this.stale(target.ref), "not-found");
-        const kind = await element.evaluate((node) => (node instanceof HTMLSelectElement ? "select" : node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio") ? "tick" : "text"));
+        const kind = await ask(element, (node) => (node instanceof HTMLSelectElement ? "select" : node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio") ? "tick" : "text"));
         if (kind !== "text") this.setAs = kind === "select" ? "select" : "click";
         if (kind === "select") {
           const option = String(value);
@@ -2393,7 +2439,7 @@ export class AgentBrowser {
             .catch(async (error: unknown) => {
               // A choice is named to the model without the characters that are not seen (`plain`), and it asks for it
               // by that name: where no choice is written exactly so, the one that reads so is the one meant.
-              const labels = await element.evaluate((node) => Array.from((node as HTMLSelectElement).options, (one) => one.label));
+              const labels = await ask(element, (node) => Array.from((node as HTMLSelectElement).options, (one) => one.label));
               const asTold = (words: string) => plain(words).replace(/\s+/g, " ").trim();
               const index = labels.findIndex((label) => asTold(label) === asTold(option));
               if (index < 0) throw error;
@@ -2445,7 +2491,7 @@ export class AgentBrowser {
       case "get_page_text": {
         await guard?.before("observe", undefined);
         const { words: where } = await this.here();
-        const words = await this.page.evaluate(() => document.body?.innerText ?? "");
+        const words = await askPage(this.page, () => document.body?.innerText ?? "");
         const shown = this.held.scrub(covered(this.session.vault.scrub(words.replace(/\n{3,}/g, "\n\n").trim()), await this.secrets()));
         const head = `${where} The text the page shows:`;
         return { parts: [text(shown.length > MOST_TEXT ? `${fromPage(head, shown.slice(0, MOST_TEXT))}\n[The text was cut at ${MOST_TEXT} characters of ${shown.length}.]` : shown === "" ? `${head}\n[The page shows no text.]` : fromPage(head, shown))], error: false };
@@ -2515,7 +2561,7 @@ export class AgentBrowser {
     const element = focus.element;
     const { text: typed, password } = await this.entered(element, asked);
     const pieces = typed.split(/\r\n|\r|\n/);
-    if (this.limits.functional && pieces.length > 1 && (pieces.length > 2 || pieces[1] !== "") && (await element.evaluate((node) => node instanceof HTMLInputElement).catch(() => true))) {
+    if (this.limits.functional && pieces.length > 1 && (pieces.length > 2 || pieces[1] !== "") && (await ask(element, (node) => node instanceof HTMLInputElement).catch(() => true))) {
       throw new Failed("Not done: a line break in a field of one line sends its form, so at most one is typed, at the end. Nothing was typed.", "form");
     }
     if (password && pieces.slice(1).some((piece) => piece !== "")) throw new Failed("Not done: a password is typed by itself, with at most a line break after it. Nothing was typed.", "form");
@@ -2523,16 +2569,19 @@ export class AgentBrowser {
     const parted = await this.parted(element, pieces[0]!);
     // The safeguards read what the field would hold once this is typed, not this piece of it alone: an address or
     // a number is refused whole, however many pieces it was typed in.
-    const whole = await element
-      .evaluate((node, added) => {
+    const whole = await ask(
+      element,
+      (node, added) => {
         if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
           const from = node.selectionStart ?? node.value.length;
           const to = node.selectionEnd ?? from;
           return `${node.value.slice(0, from)}${added}${node.value.slice(to)}`;
         }
-        return `${node.textContent ?? ""}${added}`;
-      }, pieces.join(" "))
-      .catch(() => pieces.join(" "));
+        // The browser's own property.
+        return `${Object.getOwnPropertyDescriptor(Node.prototype, "textContent")!.get!.call(node) ?? ""}${added}`;
+      },
+      pieces.join(" "),
+    ).catch(() => pieces.join(" "));
     await guard?.before("fill", { element, text: parted?.takes ? pieces.join(" ") : whole.slice(0, 20_000) });
     this.hold(element);
     const before = await this.heldBy(element);
@@ -2568,24 +2617,24 @@ export class AgentBrowser {
 
   /** Of a field that the browser divides into parts (`PARTED`): what it takes, and whether it takes this as a whole. */
   private async parted(element: ElementHandle<Element>, text: string): Promise<(Parts & { takes: boolean }) | undefined> {
-    const seen = await element
-      .evaluate((node, given) => {
+    const seen = await ask(
+      element,
+      (node, given) => {
         if (!(node instanceof HTMLInputElement)) return undefined;
         const alike = document.createElement("input");
         alike.type = node.type;
         alike.value = given;
         return { type: node.type, takes: given !== "" && alike.value !== "" };
-      }, text)
-      .catch(() => undefined);
+      },
+      text,
+    ).catch(() => undefined);
     const kind = seen && PARTED.get(seen.type as "date");
     return kind && { what: kind[0], example: kind[1], takes: seen.takes };
   }
 
   /** What a field holds, whether it is read-only, and what it takes where the browser divides it into parts. Undefined where it is no such field, or is in the page no more. */
   private async heldBy(element: ElementHandle<Element>): Promise<{ value: string; fixed: boolean; parted?: Parts } | undefined> {
-    const seen = await element
-      .evaluate((node) => ((node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && node.isConnected ? { type: node.type, value: String(node.value), fixed: node.readOnly } : undefined))
-      .catch(() => undefined);
+    const seen = await ask(element, (node) => ((node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && node.isConnected ? { type: node.type, value: String(node.value), fixed: node.readOnly } : undefined)).catch(() => undefined);
     const kind = seen && PARTED.get(seen.type as "date");
     return seen && { value: seen.value, fixed: seen.fixed, ...(kind ? { parted: { what: kind[0], example: kind[1] } } : {}) };
   }
@@ -2602,7 +2651,7 @@ export class AgentBrowser {
   private async choice(element: ElementHandle<Element>, given: string): Promise<{ index: number; label: string }> {
     const { text: option, password, unknown } = filled(given, this.limits.functional!.accounts);
     if (unknown || password) throw new Failed(password ? NOT_A_PASSWORD_FIELD : noSuchValue(this.limits.functional!.accounts), "form");
-    const all = await element.evaluate((node) => Array.from((node as HTMLSelectElement).options, ({ label, value }) => ({ label, value })));
+    const all = await ask(element, (node) => Array.from((node as HTMLSelectElement).options, ({ label, value }) => ({ label, value })));
     const asTold = (words: string) => plain(words).replace(/\s+/g, " ").trim();
     for (const fits of [({ label }: { label: string }) => label === option, ({ value }: { value: string }) => value === option, ({ label }: { label: string }) => asTold(label) === asTold(option)]) {
       const index = all.findIndex(fits);
@@ -2704,48 +2753,24 @@ export class AgentBrowser {
    */
   private async onceOnly(element: ElementHandle<Element>): Promise<void> {
     if (!this.limits.functional) return;
-    const pressed = await element
-      .evaluate((node) => {
-        for (let at: Element | null = node; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
-          if (at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && !["button", "submit", "image", "reset", "checkbox", "radio", "file", "color"].includes(at.type))) return false;
-          if (at.matches("button, input, select, summary, label, a[href], area[href], [onclick], [ondblclick], [role=button], [role=link], [role=menuitem], [role=option], [role=tab], [role=checkbox], [role=switch], [role=radio]")) return true;
-        }
-        return getComputedStyle(node).cursor === "pointer";
-      })
-      .catch(() => true);
-    if (pressed) throw new Failed("Not done: that would press a control more than once, and what it sends would be sent more than once. Nothing was clicked. Use left_click.", "refused", DECLINED.twice);
+    if (await ask(element, PRESSES).catch(() => true)) throw new Failed("Not done: that would press a control more than once, and what it sends would be sent more than once. Nothing was clicked. Use left_click.", "refused", DECLINED.twice);
   }
 
   /** Refuses, before anything is done, a step on a link that leads off the site, or off the start page when the instructions say to stay on it. */
   private async mayLeave(element: ElementHandle<Element>): Promise<void> {
-    const link = await element
-      .evaluate((node) => {
-        // Up through the page as it is put together: out of a slot to where it is shown, out of a shadow tree to the element that holds it.
-        for (let at: Element | null = node; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
-          if (!at.matches("a[href], area[href]") && !(at.localName === "a" && (at.hasAttribute("href") || at.hasAttribute("xlink:href")))) continue;
-          // The attribute, resolved: a link drawn in a picture gives no plain address of its own.
-          const raw = at.getAttribute("href") ?? at.getAttribute("xlink:href") ?? "";
-          try {
-            return { href: new URL(raw, at.baseURI).href };
-          } catch {
-            return null;
-          }
-        }
-        return null;
-      })
-      .catch(() => null);
-    if (!link || !/^https?:/i.test(link.href)) return;
+    const link = await ask(element, LEADS_TO).catch(() => null);
+    if (!link || !/^https?:/i.test(link)) return;
     let to: URL;
     let here: URL;
     try {
-      to = new URL(link.href);
+      to = new URL(link);
       here = new URL(this.page.url());
     } catch {
       return;
     }
     if (to.origin !== this.origin) throw new Failed(`Not done: that link leads to another site (${this.told(to.origin, 120)}), and this test stays on the site under test. Nothing was clicked.`, "refused", DECLINED.otherSite);
     if (this.limits.stay && !samePage(to, here)) {
-      throw new Failed(`Not done: that link leads to another page (${this.told(this.shown(link.href))}), and the instructions for this test are to stay on this page. Nothing was clicked. That the link is there can still be reported.`, "refused", DECLINED.otherPage);
+      throw new Failed(`Not done: that link leads to another page (${this.told(this.shown(link))}), and the instructions for this test are to stay on this page. Nothing was clicked. That the link is there can still be reported.`, "refused", DECLINED.otherPage);
     }
   }
 
@@ -2763,7 +2788,8 @@ export class AgentBrowser {
    */
   private async maySend(element: ElementHandle<Element>, entered: boolean): Promise<void> {
     if (!this.limits.noSubmit && !this.limits.noLookups) return;
-    const read: unknown = await element.evaluate(FORM_FACTS, entered).catch(() => undefined);
+    const read = await ask(element, FORM_FACTS, entered).catch(() => undefined);
+    if (read === undefined) throw new Failed("Not done: whether that would send a form could not be checked. Nothing was sent.", "refused", this.limits.noSubmit ? DECLINED.form : DECLINED.untold);
     const form = FormOf.safeParse(read).data?.form ?? null;
     const sends = FormSends.safeParse(read).data?.sends ?? false;
     // The button that sends the form for this step can send it another way, or to another address, than the form says.
@@ -2958,7 +2984,7 @@ export class AgentBrowser {
     const passed = this.session.guard?.passed ?? [];
     const out = this.limits.functional?.ruledOut ?? [];
     if (out.length > 0) {
-      const headings = await this.page.evaluate(() => [document.title, ...Array.from(document.querySelectorAll("h1, h2"), (one) => (one as HTMLElement).innerText).slice(0, 3)].join(" ").slice(0, 500)).catch(() => "");
+      const headings = await askPage(this.page, () => [document.title, ...Array.from(document.querySelectorAll("h1, h2"), (one) => (one as HTMLElement).innerText).slice(0, 3)].join(" ").slice(0, 500)).catch(() => "");
       this.pressedOn = { passed, page: `${pathWords(this.page.url())} ${headings}` };
     }
     for (const { facts } of passed) {
@@ -3064,7 +3090,7 @@ export class AgentBrowser {
         changed = heard === "changed";
         touched ||= !changed;
       }
-      if (!taken && !changed && (await on.evaluate(scrollsUnder, [across, down] as const).catch(() => false))) {
+      if (!taken && !changed && (await ask(on, scrollsUnder, [across, down] as const).catch(() => false))) {
         await this.page.mouse.move(from.x, from.y);
         await this.page.mouse.wheel(-across, -down);
         taken = true;
@@ -3113,12 +3139,10 @@ export class AgentBrowser {
   private async spotOn(element: ElementHandle<Element>): Promise<{ x: number; y: number; there: Found; over: boolean } | undefined> {
     const box = await element.boundingBox().catch(() => null);
     if (!box) return undefined;
-    const lines = await element
-      .evaluate((one) => {
-        const own = one.getBoundingClientRect();
-        return Array.from(one.getClientRects()).slice(0, 8).map((part) => [part.left - own.left, part.top - own.top, part.width, part.height] as const);
-      })
-      .catch(() => []);
+    const lines = await ask(element, (one) => {
+      const own = one.getBoundingClientRect();
+      return Array.from(one.getClientRects()).slice(0, 8).map((part) => [part.left - own.left, part.top - own.top, part.width, part.height] as const);
+    }).catch(() => []);
     let first: { x: number; y: number; there: Found; over: boolean } | undefined;
     // What of it is not cut off by what holds it, as the browser itself works that out, once it has drawn the page.
     const seen = await element
@@ -3143,13 +3167,7 @@ export class AgentBrowser {
       const [x, y] = [Math.min(this.size.width - 1, Math.round((x0 + x1) / 2)), Math.min(this.size.height - 1, Math.round((y0 + y1) / 2))];
       const hit = await this.at(x, y);
       if (!hit) continue;
-      const own = await element
-        .evaluate((one, other) => {
-          // As the page is put together: out of a slot to where it is shown, out of a shadow tree to the element that holds it.
-          for (let node: Node | null = other; node; node = (node as Partial<Element>).assignedSlot ?? node.parentNode ?? (node as Partial<ShadowRoot>).host ?? null) if (node === one || (node as Partial<HTMLLabelElement>).control === one) return true;
-          return false;
-        }, hit.slot ?? hit.element)
-        .catch(() => false);
+      const own = await ask(element, LIES_IN, undefined, { beside: hit.slot ?? hit.element }).catch(() => false);
       const spot = { x, y, there: hit, over: !own };
       if (own) return spot;
       first ??= spot;
@@ -3219,7 +3237,7 @@ export class AgentBrowser {
       if (this.session.phone || count > 1) {
         // What is there is found first and checked, and the press is held to it: what is told of a finger, or a first click, may change it.
         // One that is only said to be off (aria-disabled) can be pressed, and may well answer.
-        if (await element.evaluate((one) => one.matches(":disabled")).catch(() => false)) throw new Failed(`Not clicked: ${target.ref} is switched off (disabled) on the page, and a click on it does nothing.`, "browser");
+        if (await ask(element, (one) => one.matches(":disabled")).catch(() => false)) throw new Failed(`Not clicked: ${target.ref} is switched off (disabled) on the page, and a click on it does nothing.`, "browser");
         const found = await this.spotOn(element);
         if (!found) throw new Failed(`Nothing of ${target.ref} lies in the window, so it cannot be clicked. Look at the page again.`, "browser");
         if (found.over) throw new Failed(this.covered(target.ref, await this.describe(found.there.element)), "browser");
@@ -3276,17 +3294,19 @@ export class AgentBrowser {
   }
 
   /**
-   * The element a click at a place in the window would land on, for the checks made before the click: found through
-   * open shadow trees and frames within frames by the page's own script, and held against the browser's own hit test,
-   * which also sees into a closed shadow tree. `closed`: it lies in one. Where the two cannot be brought together (a
-   * frame that cannot be read, a component that cannot be reached), the place is refused: nothing is clicked on a guess.
+   * The element a click at a place in the window would land on, for the checks made before the click: the one the
+   * browser's own hit test finds, which also sees into a closed shadow tree. `closed`: it lies in one. The frames on the
+   * way to it are found first: the hit test stops at one that runs in a process of its own, and goes on inside it. Where
+   * the element cannot be handed over (a frame that cannot be read, a component that cannot be reached), the place is
+   * refused: nothing is clicked on a guess.
    * `slot`: where the element is a component and what is there is words of its own, the slot it shows them in, which is
    * what a click lands on (`slotAt`).
    */
   private async at(x: number, y: number): Promise<Found | undefined> {
     const deepest = (scope: Page | Frame, px: number, py: number) =>
-      scope.evaluateHandle(
-        ([left, top]) => {
+      askElement(
+        scope,
+        (document: Document, [left, top]: number[]) => {
           let found = document.elementFromPoint(left!, top!);
           for (let depth = 0; depth < 8 && found?.shadowRoot; depth++) {
             const inner = found.shadowRoot.elementFromPoint(left!, top!);
@@ -3301,24 +3321,16 @@ export class AgentBrowser {
     let scope: Page | Frame = this.page;
     let px = x;
     let py = y;
-    let leaf: ElementHandle<Element> | undefined;
-    /** Whether the page's script followed the frames to their end. */
-    let followed = false;
     for (let depth = 0; depth < 8; depth++) {
-      const handle = (await deepest(scope, px, py).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined;
+      const handle: ElementHandle<Element> | undefined = await deepest(scope, px, py).catch(() => undefined);
       if (!handle) {
         if (depth === 0) return undefined;
         break;
       }
-      leaf = handle;
-      const frame = await handle.contentFrame().catch(() => null);
-      if (!frame) {
-        followed = true;
-        break;
-      }
+      const frame: Frame | null = await handle.contentFrame().catch(() => null);
+      if (!frame) break;
       // Where the frame's own page begins in the window it lies in: inside its border and its padding.
-      const inner = await handle
-        .evaluate((node) => {
+      const inner = await ask(handle, (node) => {
           const box = node.getBoundingClientRect();
           const style = getComputedStyle(node);
           return [box.left + node.clientLeft + (parseFloat(style.paddingLeft) || 0), box.top + node.clientTop + (parseFloat(style.paddingTop) || 0)];
@@ -3330,7 +3342,6 @@ export class AgentBrowser {
       frames.push({ frame, x: px, y: py });
       scope = frame;
     }
-    if (!leaf) return undefined;
     let hit: { closed: boolean; element?: ElementHandle<Element> };
     try {
       hit = await this.hit(x, y, frames, true);
@@ -3338,13 +3349,11 @@ export class AgentBrowser {
       if (process.env.RELEASEPROOF_DEBUG === "on") console.error(error);
       throw new Failed("What is at that place could not be checked just now (the page may be changing). Look again, then retry.", "browser");
     }
-    // The node the browser's own hit test found is what a click lands on, whatever the page's script answered: it
-    // follows a frame that is scaled or turned, and it cannot be told otherwise by the page.
+    // The node the browser's own hit test found is what a click lands on: it follows a frame that is scaled or turned.
     if (hit.element) {
-      const slot = hit.closed ? undefined : ((await hit.element.evaluateHandle(slotAt, [px, py] as const).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined);
+      const slot = hit.closed ? undefined : await askElement(hit.element, slotAt, [px, py] as const).catch(() => undefined);
       return { element: hit.element, closed: hit.closed, place: [px, py], ...(slot ? { slot } : {}) };
     }
-    if (!hit.closed && followed) return { element: leaf, closed: false, place: [px, py] };
     throw new Failed(HIDDEN_WORDS, "refused", DECLINED.hidden);
   }
 
@@ -3391,13 +3400,16 @@ export class AgentBrowser {
           continue;
         }
         if (!facts.closed && !wanted) return { closed: false };
-        // Handed to the page's own world, where the checks read elements, under a name made for this one use.
+        // Handed over through the page's own world, under a name made for this one use.
         const name = `__rp_${randomBytes(12).toString("hex")}`;
         const here = await control.send("DOM.resolveNode", { backendNodeId: found.backendNodeId });
         if (!here.object.objectId) return { closed: facts.closed };
         await control.send("Runtime.callFunctionOn", { objectId: here.object.objectId, functionDeclaration: HAND_OVER, arguments: [{ value: name }] });
+        // The element taken is matched to the node by a signal, in the run's own world.
+        const signal = `__rp_${randomBytes(12).toString("hex")}`;
+        await control.send("Runtime.callFunctionOn", { objectId: apart.object.objectId, functionDeclaration: LISTEN, arguments: [{ value: signal }] });
         let element: ElementHandle<Element> | undefined;
-        // Looked for in every frame of the page: the node is in the one the browser found it in, whichever the page's script was led to.
+        // Looked for in every frame of the page: the node is in the one the browser found it in.
         for (const scope of this.page.frames()) {
           const taken = await scope
             .evaluateHandle((held) => {
@@ -3410,6 +3422,9 @@ export class AgentBrowser {
           const one = taken?.asElement() as ElementHandle<Element> | null | undefined;
           if (one && !element) element = one;
         }
+        if (element) await ask(element, (node, signal) => void node.dispatchEvent(new Event(signal)), signal).catch(() => undefined);
+        const heard = (await control.send("Runtime.callFunctionOn", { objectId: apart.object.objectId, functionDeclaration: HEARD, arguments: [{ value: signal }], returnByValue: true })).result.value === true;
+        if (!heard) element = undefined;
         return { closed: facts.closed, ...(element ? { element } : {}) };
       }
       return { closed: true };
@@ -3428,32 +3443,26 @@ export class AgentBrowser {
     let scope: Page | Frame = this.page;
     let held: ElementHandle<Element> | undefined;
     for (let depth = 0; depth < 8; depth++) {
-      const handle = (
-        await scope
-          .evaluateHandle(() => {
-            let active = document.activeElement;
-            for (let down = 0; down < 8 && active?.shadowRoot?.activeElement; down++) active = active.shadowRoot.activeElement;
-            return !active || active === document.body || active === document.documentElement ? null : active;
-          })
-          .catch(() => undefined)
-      )?.asElement() as ElementHandle<Element> | null | undefined;
+      const handle: ElementHandle<Element> | undefined = await askElement(scope, (document: Document) => {
+        let active = document.activeElement;
+        for (let down = 0; down < 8 && active?.shadowRoot?.activeElement; down++) active = active.shadowRoot.activeElement;
+        return !active || active === document.body || active === document.documentElement ? null : active;
+      }).catch(() => undefined);
       if (!handle) break;
       held = handle;
-      const frame = await handle.contentFrame().catch(() => null);
+      const frame: Frame | null = await handle.contentFrame().catch(() => null);
       if (!frame) break;
       scope = frame;
     }
     if (!held) return { editable: false, hidden: false };
-    const facts = await held
-      .evaluate((node) => {
+    const facts = await ask(held, (node) => {
         const tag = node.tagName;
         const type = node instanceof HTMLInputElement ? node.type : "";
         const editable = tag === "TEXTAREA" || (tag === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"].includes(type)) || (node as HTMLElement).isContentEditable;
         const takesFocus = editable || node.matches("a[href], area[href], button, input, select, textarea, summary, iframe, frame, object, embed, [tabindex], audio[controls], video[controls]");
         const custom = tag.includes("-") && node.shadowRoot === null;
         return { editable, hidden: !takesFocus || custom };
-      })
-      .catch(() => ({ editable: false, hidden: true }));
+      }).catch(() => ({ editable: false, hidden: true }));
     return { element: held, ...facts };
   }
 
@@ -3461,14 +3470,14 @@ export class AgentBrowser {
    * What an element is, in a few words of the page's own: its role and its name, the name in quotes and through
    * `pageWords`. Never a value it holds, and never what was typed into it. Where the element is the page's body or
    * the document itself (a click on empty space), it is named as that, in the run's words and with none of the page's.
-   * The role stands outside quotes, and what cuts it to one plain word runs in the page, where a script of the page's
-   * own can stand in for it: so it is held to that here as well.
+   * The role stands outside quotes: it is one plain word.
    */
   private async describe(element: ElementHandle<Element>): Promise<string> {
-    const named = (await element.evaluateHandle((node) => node.closest("a, button, [role], input, select, textarea, label, summary") ?? node).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined;
+    const named = await askElement(element, (node: Element) => node.closest("a, button, [role], input, select, textarea, label, summary") ?? node).catch(() => undefined);
     if (!named) return "";
-    const words = await named
-      .evaluate((named, { node, most }) => {
+    const words = await ask(
+      named,
+      (named, most, node) => {
         const tag = named.tagName.toLowerCase();
         // The page's body, or the document itself: no part of the page, and all the page's text is not its name.
         if (tag === "body" || tag === "html") return { role: "", name: "" };
@@ -3481,18 +3490,19 @@ export class AgentBrowser {
         // A field's name is its label, never what it holds; what can be typed into has no name taken from its text.
         const name = named.getAttribute("aria-label") ?? (field ? (named.labels?.[0]?.textContent ?? named.getAttribute("placeholder") ?? (pressed ? named.getAttribute("value") : null) ?? named.getAttribute("name")) : (named as HTMLElement).isContentEditable || (node as HTMLElement).isContentEditable || named.querySelector('input, textarea, select, [contenteditable]:not([contenteditable="false"])') ? "" : named.textContent) ?? "";
         return { role, name: name.replace(/\s+/g, " ").trim().slice(0, most) };
-      }, { node: element, most: MOST_OF_A_NAME })
-      .catch(() => undefined);
+      },
+      MOST_OF_A_NAME,
+      { beside: element },
+    ).catch(() => undefined);
     if (!words) return "";
     if (words.role === "") return BACKGROUND;
-    const role = typeof words.role === "string" && /^[a-z]{1,30}$/.test(words.role) ? words.role : "element";
     // A field that holds a secret by its purpose has no name given: a page may name it by what it holds.
-    const facts = await named.evaluate(FIELD_FACTS, SECRET_FIELDS).catch(() => undefined);
-    if (facts === undefined || (facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))) return `${role} (a field that holds a secret)`;
+    const facts = await ask(named, FIELD_FACTS, SECRET_FIELDS).catch(() => undefined);
+    if (facts === undefined || (facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))) return `${words.role} (a field that holds a secret)`;
     // The page may have filled another field since the last step, and have named this element after it. Read now and not
     // only as the step's words leave: the action may take the page away, and its fields with it.
     await this.refresh();
-    return `${role} ${this.told(typeof words.name === "string" ? words.name : "", 80)}`;
+    return `${words.role} ${this.told(words.name, 80)}`;
   }
 
   private stale(ref: string): string {
@@ -3534,9 +3544,7 @@ export class AgentBrowser {
     for (const [index, line] of fields.entries()) {
       const secret =
         index >= MOST_FIELDS_ASKED ||
-        (await this.page
-          .locator(`aria-ref=${line.ref}`)
-          .evaluate(FIELD_FACTS, SECRET_FIELDS, { timeout: 1_500 })
+        (await ask(this.page.locator(`aria-ref=${line.ref}`), FIELD_FACTS, SECRET_FIELDS, { timeout: 1_500 })
           .then((facts) => facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))
           .catch(() => true));
       if (secret) {

@@ -891,9 +891,10 @@ test("drafting imports the engine's rules and nothing that opens a browser, sign
   }
   // The runner's file is reached, on purpose and for its two sets of rules alone (the test of the runner holds the
   // line). With it comes what that file brings in when it is loaded: the browser library, which is loaded and not
-  // started (nothing here has a browser, and the two rules ask for none), and the file that names the fields for
-  // secrets. No file of the engine's that opens a browser, signs or asks an address comes with them.
-  assert.deepEqual(reached.filter((file) => file.startsWith("execute")), [path.join("execute", "capture.ts"), path.join("execute", "kept.ts")]);
+  // started (nothing here has a browser, and the two rules ask for none), the file that names the fields for
+  // secrets, and the helper that file asks a page through, which tells the library how and starts nothing. No file of
+  // the engine's that opens a browser, signs or asks an address comes with them.
+  assert.deepEqual(reached.filter((file) => file.startsWith("execute")), [path.join("execute", "apart.ts"), path.join("execute", "capture.ts"), path.join("execute", "kept.ts")]);
   assert.ok(reached.includes(path.join("remote", "binding-v2.ts")) && reached.length < 24, reached.join(", "));
   assert.deepEqual([...outside].sort(), ["node:crypto", "node:fs", "node:fs/promises", "node:path", "playwright", "zod"]);
   // Named in three lines, two names in each: the import; the rules asked of each draft (`screened`); and, since the
