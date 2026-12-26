@@ -2595,6 +2595,7 @@ test("of a form that may go to the company itself or to a person the report says
     : hit.path === "/to" ? `<h1>Write to us</h1><form method="post" action="/b"><label>To <input name="to_id" value="7"></label>${text}<button>Send it</button></form>`
     : hit.path === "/script" ? `<h1>Write to us</h1><button onclick="fetch('/c', { method: 'POST', body: JSON.stringify({ recipient: 'anna', message: 'Hello there' }) })">Send it</button>`
     : hit.path === "/mail" ? `<h1>Write to us</h1><form method="post" action="/d"><input type="hidden" name="_to" value="boss@mugs.example">${text}<button>Send it</button></form>`
+    : hit.path === "/service" ? `<h1>Help</h1><button>Contact member services</button> <a href="#place">Contact member services</a><p id="place">Here</p>`
     : hit.path === "/friend" ? `<h1>Mugs</h1><form method="post" action="/f"><label>Email of your friend <input name="friend_email"></label><button>Send it</button></form>`
     : `<h1>Mugs</h1><form method="post" action="/e"><button>Invite a friend</button></form><button>Ask Anna</button><a href="#place">Write to Anna</a> <a href="#place">Tell a friend</a><p id="place">Here</p>`));
   const refusedAt = async (path: string, name: string, role = "button") => {
@@ -2614,6 +2615,8 @@ test("of a form that may go to the company itself or to a person the report says
     const PERSON = "A safeguard stopped one of the run's actions (it refused an action that sends something to another person).";
     assert.deepEqual((await refusedAt("/", "Invite a friend")).declined, [PERSON]);
     assert.deepEqual((await refusedAt("/friend", "Send it")).declined, [PERSON]);
+    // The website's own service for its members is nobody's person, by a button as by a link.
+    for (const [name, role] of [["Contact member services", "button"], ["Contact member services", "link"]] as const) assert.deepEqual((await refusedAt("/service", name, role)).declined, [], role);
     // The same for a button by itself, and for a link that only leads to a place on its page.
     assert.deepEqual((await refusedAt("/", "Ask Anna")).declined, [EITHER]);
     assert.deepEqual((await refusedAt("/", "Write to Anna", "link")).declined, [EITHER]);

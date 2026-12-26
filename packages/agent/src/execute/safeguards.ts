@@ -3810,7 +3810,7 @@ export class SessionGuard {
     const saysPays = says.some((name) => PAYS.test(name));
     const host = new URL(this.origin).hostname;
     const toOthers = says.some((name) => TO_OTHERS.test(name));
-    const namesSomebody = toOthers || (this.mayChange && says.some((name) => writesToOne(name, host)));
+    const namesSomebody = this.mayChange ? says.some((name) => writesToOne(name, host)) : toOthers;
     const named = [...says, ...adds].some((name) => DESTRUCTIVE.test(name) && !CLEARS_A_FILTER.test(name) && !(DISMISS.test(name) && !posts));
     // Where it sends: a form's action is judged as a write is, by its path; a link only opens a page, which is a read
     // unless opening it acts (`actsWhenOpened`).
