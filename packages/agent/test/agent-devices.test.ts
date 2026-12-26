@@ -232,8 +232,9 @@ const KEEPS = ["Binders", "Cabin", "Work", "Archive", "Deleted scenes", "Payslip
 /** A picture of a wastebasket that is no control, as fonts of pictures, drawings and the font of signs have it. */
 const BASKET = { font: `<i class="fa fa-trash" style="display:inline-block;width:20px;height:20px"></i>`, drawing: `<svg aria-label="Delete" role="img" width="20" height="20"><rect width="20" height="20"/></svg>`, sign: `<i class="material-icons" style="font-family:'Material Icons';display:inline-block;width:20px;height:20px;overflow:hidden">delete</i>` };
 const DROP_HERE = `<p style="margin:0;height:36px">Drop here</p>`;
-/** What a wide picture says that is drawn along, or a place something is let go at: a promise the page makes, and words that say what is done there. */
-const PROMISES = ["Free returns. Cancel any time", "Cancel at any time.", "<b>Free returns</b><p>Cancel anytime, with no questions asked</p>"], NO_PROMISES = ["Slide to cancel any time", "Cancel any time. Delete it here", "Cancel any order", "Cancel any time you let go here", "Cancel any time: let it go here"];
+/** What a wide picture says that is drawn along, or a place something is let go at: a promise the page makes, and words that say what is done there, beside such a promise as well. */
+const PROMISES = ["Free returns. Cancel any time", "Cancel at any time.", "<b>Free returns</b><p>Cancel anytime, with no questions asked</p>", "From 9.99 a month \u00b7 cancel any time", "<b>Plus</b><p>Films and series</p><p>Cancel any time.</p>"];
+const NO_PROMISES = ["Slide to cancel any time", "Cancel any time. Delete it here", "Cancel any order", "Cancel any time you let go here", "Cancel any time: let it go here", "Cancel any time. Slide to pay 9.99", "Free returns. Slide to pay 9.99. Cancel any time.", "Cancel any time \u2013 place your order", "Cancel any time, drop your booking here", "\u2192 Cancel any time", "<p>Cancel any time.</p><p>Slide to subscribe</p>", "<b>Drop your booking here</b><p>Cancel any time</p>"];
 const FIELDS = {
   Turns: `onfocus="this.type = 'date'"`, "Turns back": `type="date" onfocus="this.type = 'text'"`,
   Moved: `type="date" oninput="setTimeout(() => { this.value = '2027-01-05'; }, 60)"`, Emptied: `type="date" oninput="setTimeout(() => { this.value = ''; }, 60)"`,
@@ -2078,7 +2079,8 @@ describe("a test on the devices its brief names", () => {
       const kept = i < PROMISES.length;
       const strip = await orders(`/said-strip-${i}`, use("left_click_drag", { from: at(330, 230), target: at(80, 230) }), device);
       assert.equal(/Heard: Held\. Let go\./.test(strip.page), kept, `${device.kind} strip ${words}: ${strip.said.slice(0, 300)}`);
-      for (const kind of ["place", "note"]) {
+      // In a note all of it is one line, with other words in it.
+      for (const kind of /series/.test(words) ? ["place"] : ["place", "note"]) {
         const zone = await orders(`/said-${kind}-${i}`, use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
         assert.equal(/Let go on /.test(zone.page), kept, `${device.kind} ${kind} ${words}: ${zone.said.slice(0, 300)}`);
       }

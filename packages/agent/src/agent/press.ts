@@ -24,6 +24,12 @@ export const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|
 const BINS = new RegExp(String.raw`^[^\p{L}]*((drag|drop|pull|push|move|put|slide|swipe|throw|release|let\s+go)\b.*\b(in|into|on|onto|over|to)\s+)?((the|your|my)\s+)?(((recycl(e|ing)|waste|rubbish|trash|garbage|litter|dust|refuse)[\s-]*)?bins?|(rubbish|trash|garbage|litter)([\s-]*(can|basket)s?)?|waste[\s-]*(paper[\s-]*)?baskets?|${DELETED_THINGS}|throw\s+(it\s+|them\s+)?away)[^\p{L}]*$|\u{1F5D1}`, "iu");
 
 /**
+ * A line that holds no more than what a page promises of a plan: "Cancel any time", by itself or beside a price and other promises of
+ * that kind ("No contract. 9.99 a month, cancel any time"). Any other word in it, or an arrow, and it is no such line.
+ */
+const PROMISE = new RegExp(String.raw`^SEP*((cancel\s+(at\s+)?any\s?time|(with\s+)?no\s+(long[\s-]?term\s+)?(contracts?|commitments?|obligations?|(hidden\s+)?(fees|costs)|strings\s+attached|questions\s+asked)|free\s+(returns?|delivery|trial|for\s+\d+\s+(days?|weeks?|months?))|\d+\s+(days?|weeks?|months?)\s+free|((only|just|from|then)\s+)?(\p{Sc}\s?)?\d+([.,]\d+)*(?![.,]?\d)(\s?\p{Sc})?(\s?(a|per|\/)\s?(day|week|month|year))?)(SEP+|$))+$`.replaceAll("SEP", String.raw`[\s.,;!*()|\u00b7\u2022\u2713\u2714\u2605\u2606\u2013\u2014-]`), "iu");
+
+/**
  * The gate. Runs in the engine's own world of every document, before any script of the page. It listens at the window, on
  * the way down, where nothing of the page can come before it. `channel` names the events the run speaks to it by
  * (`VOICE`), and `bell` those the page's own world tells it by (`doorbell`).
@@ -73,7 +79,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     }
     return false;
   };
-  const look = (el, pressed) => { const { facts, ...where } = read(el, pressed); return { el, ...where, ...summed(facts) }; };
+  const look = (el, pressed) => { const { facts, ...where } = read(el, pressed); return { el, ...where, ...summed(facts), said: facts.said }; };
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
   // nothing of themselves: an event names only the component.
@@ -95,9 +101,16 @@ const gate = (channel: string, bell: string): string => `(() => {
     const label = now.el.closest("label");
     return now.holds(now.part, was.part) || now.holds(was.part, now.part) || (label !== null && label.control === was.el);
   });
-  /** Which of these lines say that something is done where they stand. "Cancel any time", as a sentence of its own, is a promise the page makes, and is taken out of them first. */
-  const deeds = (lines) => alarms({ said: { own: lines.map((line) => line.replace(/(^|[^\\p{L}\\s]\\s*)cancel\\s+(at\\s+)?any\\s?time(?=\\s*($|[^\\p{L}\\s:]))/giu, "$1 ")), around: [] } }).own;
-  const quiet = (now) => deeds([...now.alarms.own, ...now.alarms.around]).length + now.alarms.form.length === 0;
+  /**
+   * Which of these lines say that something is done where they stand. A promise of the page (\`PROMISE\`) says no such thing, unless
+   * a line there asks for something to be slid or dropped (\`beside\`: all that is written there): then it may be what that does.
+   */
+  const deeds = (lines, beside = lines) => {
+    const asked = beside.some((line) => /\\b(slid(e|ing)|swip(e|ing)|drag|pull|push|drop|release|let\\s+go)\\b/i.test(line));
+    return alarms({ said: { own: lines.filter((line) => asked || !${PROMISE}.test(line)), around: [] } }).own;
+  };
+  const written = (now) => [...now.said.own, ...now.said.around];
+  const quiet = (now) => deeds(written(now)).length + now.alarms.form.length === 0;
 
   const takesText = (el) => el instanceof Element && (el.isContentEditable || el.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));
   /** The innermost element an event is about to land on, also inside a component that shows nothing of itself. */
@@ -128,7 +141,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const kindred = (drawn) => {
     const { small, holder } = read(drawn, false);
     let row = drawn, says = [];
-    while (row && small(row) && (says = deeds(look(row, false).alarms.own)).length === 0) row = holder(row);
+    while (row && small(row) && (says = deeds(look(row, false).said.own)).length === 0) row = holder(row);
     if (says.length === 0) return new Map();
     // Which of two colours a row has, or which state it is in, makes it no other thing.
     const kindOf = (one) => (one.getAttribute("class") || "").split(/\\s+/).filter((word) => word && !/(^|[-_])(odd|even|alt|alternate|active|selected|current|checked|done|completed|focus(ed)?|hover(ed)?)$/i.test(word)).join(" ");
@@ -145,7 +158,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const pictured = (now) => {
     let row = false;
     for (let node = now.holder(now.el), left = 3; node && now.small(node) && left > 0; node = now.holder(node), left--) {
-      const says = row ? ofItself(node) : deeds(look(node, false).alarms.own);
+      const says = row ? ofItself(node) : deeds(look(node, false).said.own);
       if (says.length === 0) continue;
       if (ofItself(node).length > 0 || !among(says, step?.kindred?.get(node) || [])) return true;
       row = true;
@@ -350,7 +363,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     rests: (asked, on) => {
       const now = look(on, false);
       if (step?.to) step.kindred ??= kindred(step.allowed[0].el);
-      return { rests: !!fits(now) || (deeds(now.alarms.own).length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
+      return { rests: !!fits(now) || (deeds(now.said.own, written(now)).length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
