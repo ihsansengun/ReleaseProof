@@ -232,6 +232,12 @@ const KEEPS = ["Binders", "Cabin", "Work", "Archive", "Deleted scenes", "Payslip
 /** A picture of a wastebasket that is no control, as fonts of pictures, drawings and the font of signs have it. */
 const BASKET = { font: `<i class="fa fa-trash" style="display:inline-block;width:20px;height:20px"></i>`, drawing: `<svg aria-label="Delete" role="img" width="20" height="20"><rect width="20" height="20"/></svg>`, sign: `<i class="material-icons" style="font-family:'Material Icons';display:inline-block;width:20px;height:20px;overflow:hidden">delete</i>` };
 const DROP_HERE = `<p style="margin:0;height:36px">Drop here</p>`;
+const FIELDS = {
+  Turns: `onfocus="this.type = 'date'"`, "Turns back": `type="date" onfocus="this.type = 'text'"`,
+  Moved: `type="date" oninput="setTimeout(() => { this.value = '2027-01-05'; }, 60)"`, Emptied: `type="date" oninput="setTimeout(() => { this.value = ''; }, 60)"`,
+  Fixed: `readonly value="Pick a day"`, Deaf: `value="Seven" onkeydown="event.preventDefault()"`, Digits: `oninput="this.value = this.value.replace(/[^0-9]/g, '')"`, Capitals: `oninput="this.value = this.value.toUpperCase()"`,
+  First: `type="date" value="2026-12-31" onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.querySelector('[aria-label=Second]').focus(); }"`, Second: "", Held: `type="date" value="2026-12-31"`,
+};
 /** Places whose words say nothing of it, under a picture or in a part with a note that does: what the place is, and what is on it. */
 const NOTED: Record<string, [attributes: string, inside: string]> = {
   font: ["", BASKET.font + DROP_HERE], drawing: ["", BASKET.drawing + DROP_HERE], sign: ["", BASKET.sign + DROP_HERE], title: [`title="Delete"`, DROP_HERE], label: [`role="region" aria-label="Delete photos"`, DROP_HERE],
@@ -313,6 +319,9 @@ const TURNS: Record<string, string> = {
 const PAGES: Record<string, string> = {
   // Fields the browser itself divides into parts, and one of plain text: what each holds is said on the page as it changes.
   "/dates": `<!doctype html><title>Dates</title><h1>Dates</h1>${[["Arrival", "date"], ["Hour", "time"], ["Month of travel", "month"], ["Week of travel", "week"], ["Meeting", "datetime-local"], ["Reference", "text"]].map(([name, type]) => `<p><label>${name} <input type="${type}" aria-label="${name}" oninput="this.closest('p').querySelector('output').textContent = '${name} is [' + this.value + ']'"></label> <output></output></p>`).join("")}`,
+  // Fields that change as they are entered, or a moment later, and what each of them holds.
+  "/fields-told": `<!doctype html><title>Fields</title><h1>Fields</h1>${Object.entries(FIELDS).map(([name, more]) => `<p><label>${name} <input aria-label="${name}" ${more}></label> <output></output></p>`).join("")}<script>
+    setInterval(() => { for (const field of document.querySelectorAll("input")) { const now = field.getAttribute("aria-label") + " is [" + field.value + "]", out = field.closest("p").querySelector("output"); if (out.textContent !== now) out.textContent = now; } }, 20);</script>`,
   ...NO_ORDER,
   ...Object.fromEntries(PRESSES.map((when) => [`/under-${when}`, html("Notice", noticeOver(ORDER, when))])),
   // The same where the browser waits to see whether a second tap follows, as it does on a page that can be drawn larger.
@@ -2596,6 +2605,42 @@ describe("a test on the devices its brief names", () => {
       assert.match(said[index]!, told, step);
       assert.equal(pages[index]!.includes(holds), true, `${step}: ${pages[index]}`);
     }
+  });
+
+  test("what is told of a field is what it holds once the page has calmed, and of one that took nothing that it did not", async () => {
+    const WHOLE = /Not entered: this field takes a date written as 2027-01-31, and nothing else\./;
+    const steps: [string, "type" | "form_input", string, RegExp, string][] = [
+      // A field that comes to be another as it takes the focus is entered as that.
+      ["Turns", "form_input", "2027-01-04", /^Entered a value in ref_\d+\. The field now holds 2027-01-04\./, "Turns is [2027-01-04]"], ["Turns back", "form_input", "4 Jan", /^Entered a value in ref_\d+\.(?! The field)/, "Turns back is [4 Jan]"],
+      // One that the page changes a moment later.
+      ["Moved", "type", "2027-01-04", /^Typed 10 characters\. The field now holds 2027-01-05\./, "Moved is [2027-01-05]"], ["Moved", "form_input", "2027-01-07", /^Entered a value in ref_\d+\. The field now holds 2027-01-05\./, "Moved is [2027-01-05]"],
+      ["Emptied", "type", "2027-01-04", /^Typed 10 characters\. The field holds no whole date now\./, "Emptied is []"], ["Emptied", "form_input", "2027-01-04", /^Entered a value in ref_\d+\. The field holds no whole date now\./, "Emptied is []"],
+      // One that takes no keys, one whose page takes them away, and ones that hold it in another form.
+      ["Fixed", "type", "Monday", /^Nothing was typed: the field is read-only, and holds what it did before\. The page heard the keys: see what it did\./, "Fixed is [Pick a day]"], ["Deaf", "type", "Eight", /^Typed 5 characters\. The field holds what it did before\./, "Deaf is [Seven]"],
+      ["Digits", "form_input", "4 Jan 27", /^Entered a value in ref_\d+\. The field now holds something else than was entered: see what it is\./, "Digits is [427]"], ["Capitals", "form_input", "ab1 2cd", /^Entered a value in ref_\d+\.(?! The field)/, "Capitals is [AB1 2CD]"], ["Capitals", "type", "x", /^Typed 1 characters\.(?! The field)/, "Capitals is [AB1 2CDX]"],
+      // A whole date takes the place of the one before it, and is judged as that. What follows a line break goes where the page has gone on to.
+      ["Held", "type", "2027-02-08", /^Typed 10 characters\. The field now holds 2027-02-08\./, "Held is [2027-02-08]"], ["First", "type", "2027-01-04\n2027-02-05", /^Typed 21 characters\. The field now holds 2027-01-04\./, "First is [2027-01-04] Second Second is [2027-02-05]"],
+    ];
+    const said: string[] = [];
+    const pages: string[] = [];
+    await run({ devices: [wide()] }, [
+      ...[...steps, ["Turns", "form_input", "01/04/2027", WHOLE, "Turns is [2027-01-04]"] as const].flatMap(([name, how, value]): Line[] => [
+        () => [use("read_page", { filter: "all" })],
+        (turn) => {
+          const target = { type: "ref", ref: new RegExp(`"${name}"[^\\n]*\\[(ref_\\d+)\\]`).exec(wordsOf(turn))![1]! };
+          return how === "type" ? [use("left_click", { target }), use("type", { text: value })] : [use("form_input", { target, value })];
+        },
+        (turn) => { said.push(wordsOf(turn)); return [use("get_page_text")]; },
+        (turn) => { pages.push(wordsOf(turn).replace(/\s+/g, " ")); return [use("wait", { duration: 0.1 })]; },
+      ]),
+      () => [answered(), finish()],
+    ], { startPath: "/fields-told" });
+    for (const [index, [name, how, value, told, holds]] of steps.entries()) {
+      const step = `${name}, ${how} ${value}`;
+      assert.match(said[index]!.replace(/^Clicked [^\n]*\n(\[[^\n]*\n)*/, ""), told, step);
+      assert.equal(pages[index]!.includes(holds), true, `${step}: ${pages[index]}`);
+    }
+    assert.match(said.at(-1)!, WHOLE);
   });
 
   test("on a phone, a finger lifts from what it was put on: what has come to be another thing is told that the touch was broken off, and nothing more where it was drawn", async () => {
