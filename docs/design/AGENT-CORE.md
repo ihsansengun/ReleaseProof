@@ -1067,32 +1067,46 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   placeholders (`{{secret:account1.email}}`) and never a value. The value is put in before the safeguards read what a
   field would hold. A password goes only into a password field of the website itself, in one step with nothing of the
   page running in between; the page hears that a key was pressed, and not which. A password that stands in the
-  instructions is not entered, for it may be a real person's, unless its own sentence says that it is to be refused.
+  instructions is not entered, for it may be a real person's, unless its own sentence has it tried and refused ("check
+  that abc is refused"). That one is refused is not enough: people report that of their own.
 - *Limits.* 3 accounts and 20 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
   the agent is told in one sentence, and the test goes on. The bound on what a page sends by itself (200) still ends
   the run. An account is one the website was given, by a made-up address or by a user name with a password, and counts
-  once something was sent. A GraphQL query sent with POST is a read and counts for nothing; one that is sent by a
-  number counts for nothing either, and is told of as not known. A form the website sends on to a second address is one
+  once something was sent. A GraphQL query sent with POST is a read and counts for nothing. What one that is sent by a
+  number asks for cannot be read: it counts once for each number where an action set it off, and not where the page asks
+  it by itself, and it is told of as not known. A form the website sends on to a second address is one
   form, and both addresses are in the record.
 - *What is refused.* Deleting, removing, cancelling, sending to other people, a payment outside a provider's test
   mode, a card number no provider publishes and a foreign e-mail address, by the code that always refused them. In
-  this kind of test that code reads more. A deletion is read where a request says what it does: the button that sends a
-  form, a field for a deed (`action=delete`), a field at the top whose name begins with one, a part of the address
-  (`asksToDelete`, `deletesWhenOpened`); not in a text, a title or a setting. Another person's e-mail address stops a
-  write where the test typed it or the field says to whom something goes (`writesToStranger`). A form counts as a
-  message to somebody by a name alone where it is a message and nothing else (`goesToSomebody`), and a delivery is none.
-  A page that a link such as "Contact seller" opened may be looked at, and nothing typed there is sent. The website's own
-  general mailboxes, its support, its sales and a guest's own address pass. A link that only runs a script is the button
-  it is, and one to a place on its own page only scrolls.
+  this kind of test that code reads more, and where it cannot tell, it refuses and the test goes on.
+  - *A deletion* is read where a request says what it does: the button that sends a form, a field for a deed
+    (`action=delete`), a field at the top whose name begins with one, a part of the address, a list or a basket that is
+    cleared, a line that is set to nought (`asksToDelete`); not in a text or a title. An address is not opened where it
+    has a word for deleting and says of which thing, by a number or a key (`deletesWhenOpened`). A page whose title is
+    about removing something and whose address has a number reads the same, and is not opened either.
+  - *A control* is read by the words on it and by what every picture in it is called: a bin beside a word says that it
+    deletes. A payment logo is no deed.
+  - *A message to somebody.* A control, a form or the heading it stands under that speaks of writing to one of the
+    people a website has ("Ask the seller"), or to somebody by name, sends to somebody else (`writesToOne`). So does a
+    write that holds a message and says to whom, by a user name or a number (`writesToSomebody`), and one that carries
+    another person's e-mail address where the test typed it, where its field says to whom something goes, or where words
+    that the test typed go along (`writesToStranger`). A page for that is known by the link that led to it, by its own
+    heading, or as the next step that its script drew. It may be looked at, and nothing is sent from it that an action
+    sets off, but to sign in and to fill the basket. A delivery is no message, and the website's own service, its support,
+    its general mailboxes and a guest's own address pass.
+  - *A link.* One that only runs a script is the button it is. One to a place on its own page is not pressed where its
+    words speak of any of this or of what the instructions rule out: the agent is told to scroll there.
 - *Nothing is sent twice by the run.* One browser, whatever `--browsers` says. No second look from a clean browser,
   so `recheck_finding` is not offered. One press for each step, on anything that may send. A page that answered a form is
   not opened again in a way that sends the form again. The agent is told what each step sent and how it was answered, and to
   look at the website before it sends anything again.
 - *The instructions tighten it.* With "submit no form" nothing at all is sent that changes the site. What else they
   rule out (filling a basket, an account, signing in, the checkout, an order, a message, a newsletter) is read by
-  the model with the rest of the brief, as entries of a fixed list, each with the words of the instructions it rests on;
-  one whose words do not stand there is not held, and the report says so. Code reads the plain forms as well
-  (`agent/ruled-out.ts`). What either read is held at the control, by its words, and at the request, by its address
+  the model with the rest of the brief, as entries of a fixed list, each with the words of the instructions it rests on.
+  One whose words do not stand there is held all the same, and the agent and the report are told so. Code reads the plain
+  forms as well (`agent/ruled-out.ts`). Where it sees a ban and cannot tell whether a case or the whole test is meant,
+  it holds one on ordering and paying, unless the same is asked for elsewhere; any other is not held, and the agent and
+  the report are told of it. What either read is held at the control, by its words, and at the request, by its address
   and the operation it names. The report says what was held, and on which words. With the order alone ruled
   out ("go through the checkout, do not place the order") the way there is open and its last step is held.
 - *Live connections.* Where the run sees a page open a WebSocket it closes it, since what goes over one is in no
