@@ -242,6 +242,50 @@ test("queries sent with POST use up none of what a test may send, and are no cha
   }
 });
 
+test("a request sent by its number goes out on no more than 20 presses, a form of it counts each time, and the record says how many went", async () => {
+  const body = (number: string) => `JSON.stringify({ doc_id: '${number}', variables: { at: Math.random() } })`;
+  const shop = await site((_, response) => page(response, `<h1>Shop</h1><form onsubmit="event.preventDefault(); fetch('/graphql', { method: 'POST', body: ${body("f")} })"><label>Name <input name="n"></label><button>Send it</button></form>
+    <button onclick="fetch('/graphql', { method: 'POST', body: ${body("n")} })">Next</button><button onclick="for (let n = 0; n < 2; n++) fetch('/graphql', { method: 'POST', body: ${body("n")} })">Next two</button><button onclick="fetch('/graphql', { method: 'POST', body: ${body("o")} })">Other</button>`));
+  const most = WRITE_LIMITS.submissions;
+  try {
+    // A form: what it holds may be another each time, so each is counted.
+    const forms = quick();
+    const first = await browserOn(shop.baseUrl, { safeguards: forms, limits: functional() });
+    try {
+      for (let n = 0; n < most; n++) assert.equal((await first.click("Send it")).error, false, `form ${n}`);
+      assert.match(wordsOf(await first.click("Send it")), /^Not sent: this test has already sent the 20 forms and other changes it may send\./m);
+      assert.equal(shop.writes().length, most);
+      assert.equal(forms.record.created.submissions.length, most);
+    } finally {
+      await first.close();
+    }
+    // What another press asks for by a number uses up one of the 20, and is sent for 20 presses, in one browser after another.
+    const others = quick();
+    const pressed = async (names: string[]) => {
+      const at = await browserOn(shop.baseUrl, { safeguards: others, limits: functional() });
+      try {
+        const said: string[] = [];
+        for (const name of names) said.push(wordsOf(await at.click(name)));
+        return said;
+      } finally {
+        await at.close();
+      }
+    };
+    await pressed(Array<string>(most - 5).fill("Next"));
+    assert.deepEqual([shop.writes().length, others.submissionsLeft], [2 * most - 5, most - 1]);
+    const said = await pressed([...Array<string>(4).fill("Next"), "Next two", "Next", "Next two", "Other"]);
+    for (const at of [5, 6]) assert.match(said[at]!, /^Not sent: this test has already sent the same request, which goes by a number and cannot be read, on 20 presses\. The website was not sent this one, and the test goes on without it\.$/m);
+    assert.doesNotMatch(said[7]!, /Not sent/, "another number is another request");
+    assert.equal(shop.writes().length, 2 * most + 2, "19 presses that sent one, one that sent two, and the other");
+    assert.equal(others.submissionsLeft, most - 2);
+    assert.deepEqual(others.record.created.writes.map(({ times }) => times), [most + 1, undefined]);
+    const changed = changedOf(others.record.created, new Set());
+    assert.deepEqual(changed.others.map(({ times }) => times), [most + 1, undefined]);
+  } finally {
+    await shop.close();
+  }
+});
+
 test("an account is counted by a user name as by an address, each once, and none of which nothing was sent", async () => {
   const join = (action: string, inside: string, button: string) => `<form method="post" action="${action}">${inside}<label>Password <input name="p" type="password"></label><button>${button}</button></form>`;
   const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : hit.path === "/both" ? join("/join", `<label>Username <input name="user[login]"></label><label>Email <input name="email"></label>`, "Sign up") : join("/enter", `<label>Username <input name="username"></label>`, "Go in")));
@@ -2411,6 +2455,21 @@ test("where no account was to be made, an address may go to the checkout as a gu
     // Where nobody ruled it out, nothing is said of that.
     const allowed = await play(shop.baseUrl, "Go through the checkout as a guest.", [look, (turn) => [...enter(turn, /textbox "Email"/, "{{secret:account1.email}}"), use("left_click", at(refIn(turn, /button "Continue as a guest"/)))], () => end()]);
     assert.doesNotMatch(allowed.text, /say to make no account|look here for one/);
+  } finally {
+    await shop.close();
+  }
+});
+
+test("the report gives the number of requests that really went out, where one of them stands for several", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Shop</h1><button onclick="fetch('/graphql', { method: 'POST', body: JSON.stringify({ doc_id: 'n' }) })">Next</button>`));
+  try {
+    const { report, text } = await play(shop.baseUrl, "Look at the shop.", [look, press("Next"), look, press("Next"), look, press("Next"), () => end()]);
+    assert.equal(shop.writes().length, 3);
+    assert.deepEqual(report.safeguards!.created.writes.map(({ sentBy, times }) => [sentBy, times]), [[undefined, 3]]);
+    assert.match(text, /^Other changes the agent's actions sent, such as a basket that a script fills: 3\.$/m);
+    assert.match(text, /^- Step \d+: POST `\/graphql`, sent 3 times, the last answered with 200\.$/m);
+    const once = await play(shop.baseUrl, "Look at the shop.", [look, press("Next"), () => end()]);
+    assert.match(once.text, /^- Step \d+: POST `\/graphql`, answered with 200\.$/m);
   } finally {
     await shop.close();
   }

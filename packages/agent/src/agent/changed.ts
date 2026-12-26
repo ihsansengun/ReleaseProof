@@ -7,7 +7,8 @@ import { DOINGS, namesDoing, TO_DO_FIELD, WRITE_LIMITS, type ActionWrite, type C
 
 /** How the website took something: it answered, it answered with an error, or no answer was seen, and it may have arrived all the same. */
 export type Taken = "answered" | "error" | "tried";
-export type SentRequest = { method: string; path?: string; status?: number };
+/** `times`: how often, where it stands for several of the same, and `status` is then the last answer. */
+export type SentRequest = { method: string; path?: string; status?: number; times?: number };
 
 export type Changed = {
   /** The made-up accounts the website was given, each by the placeholder of its address, or as one it knows by a user name alone, at the step that sent it first. */
@@ -45,7 +46,7 @@ export function doesSomething(address: string, opened: boolean): boolean {
 const byAction = ({ sentBy }: ActionWrite): boolean => sentBy === undefined;
 const takenOf = (requests: readonly { status?: number }[]): Taken =>
   requests.length === 0 || requests.some(({ status }) => status === undefined) ? "tried" : requests.some(({ status }) => status! >= 400) ? "error" : "answered";
-const requestOf = ({ method, path, status }: SentRequest): SentRequest => ({ method, ...(path === undefined ? {} : { path }), ...(status === undefined ? {} : { status }) });
+const requestOf = ({ method, path, status, times }: SentRequest): SentRequest => ({ method, ...(path === undefined ? {} : { path }), ...(status === undefined ? {} : { status }), ...(times === undefined ? {} : { times }) });
 
 /** What a test changed, out of what its safeguards recorded. */
 export function changedOf(created: Created, notKnown: ReadonlySet<NotKnown>): Changed {

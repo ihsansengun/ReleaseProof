@@ -221,7 +221,7 @@ export type Submission = {
   page?: string;
   /** Where the form was sent: the path of its first write. */
   form?: string;
-  requests: { method: string; path?: string; status?: number }[];
+  requests: { method: string; path?: string; status?: number; times?: number }[];
 };
 
 /**
@@ -240,6 +240,8 @@ export type ActionWrite = {
   status?: number;
   /** Set for a write that no action of the run is known to have set off. */
   sentBy?: "the page itself";
+  /** How often it was sent, where one entry stands for a request that went out again by the same number (`Safeguards.sentAgain`): `status` is then the last answer. */
+  times?: number;
 };
 
 /** What a run, or one scenario, wrote to the website. */
@@ -2119,6 +2121,8 @@ const LIMIT_REACHED: Readonly<Partial<Record<StopKind, string>>> = {
   "account-limit": `this test has already used the ${WRITE_LIMITS.accounts} made-up accounts it may use`,
   "submission-limit": `this test has already sent the ${WRITE_LIMITS.submissions} forms and other changes it may send`,
 };
+/** Of a request that cannot be read and was sent before: past this it is not sent again (`Safeguards.askedTooOften`). */
+const SAME_TOO_OFTEN = `the same request, which goes by a number and cannot be read, on ${WRITE_LIMITS.submissions} presses`;
 /** How many refused requests such a session keeps in full, for its report. */
 export const REFUSED_KEPT = 200;
 /** How much of such a request's address is kept. Far more than is told of it: the agent core cuts it to that once it has taken out what it knows for a secret. */
@@ -2281,16 +2285,40 @@ export class Safeguards {
     return holdsPassword(url, body, (value) => this.passwords.has(value));
   }
 
-  /** The numbers by which an action of an agent's test has asked for something, and which were counted. */
-  private readonly numbers = new Set<string>();
+  /** The numbers by which an action of an agent's test has asked for something: the entry of the record each was counted in, on how many presses it went out, and the last of them. */
+  private readonly numbers = new Map<string, { entry: { times?: number; status?: number }; presses: number; last: object }>();
   /** Whether everything a body asks for by its number was asked for before, so that it is counted once. */
   wasAsked(body: string): boolean {
     return numbersIn(body).every((one) => one !== undefined && this.numbers.has(one));
   }
 
-  /** Notes the numbers that a request of an action's asks by, once it is counted. */
-  countedOnce(body: string): void {
-    if (askedByNumber(body)) for (const one of numbersIn(body)) if (one !== undefined) this.numbers.add(one);
+  /** Notes the numbers that a request of an action's asks by, once it is counted, and the entry it is counted in. `press`: the action that set it off. */
+  countedOnce(body: string, entry: { times?: number }, press: object): void {
+    if (!askedByNumber(body)) return;
+    for (const one of new Set(numbersIn(body))) {
+      if (one === undefined) continue;
+      const known = this.numbers.get(one);
+      this.numbers.set(one, { entry, presses: (known?.presses ?? 0) + (known?.last === press ? 0 : 1), last: press });
+    }
+  }
+
+  /** Whether what was asked for before by its number has gone out on as many presses as a run may send writes. What it asks for cannot be read, so it may change something each time. */
+  askedTooOften(body: string, press: object): boolean {
+    return numbersIn(body).some((one) => {
+      const known = this.numbers.get(one!);
+      return known !== undefined && known.last !== press && known.presses >= WRITE_LIMITS.submissions;
+    });
+  }
+
+  /** Notes that it is sent once more, in the entry that stands for it, and gives that back. */
+  sentAgain(body: string, press: object): { times?: number; status?: number } {
+    const known = [...new Set(numbersIn(body))].map((one) => this.numbers.get(one!)!);
+    for (const one of known) if (one.last !== press) Object.assign(one, { presses: one.presses + 1, last: press });
+    const { entry } = known[0]!;
+    entry.times = (entry.times ?? 1) + 1;
+    // Until this one is answered.
+    delete entry.status;
+    return entry;
   }
 
   /** Notes the user name of a request that is sent on: from then on it is known. */
@@ -2420,6 +2448,8 @@ export class SessionGuard {
   stop?: SafeguardStop;
   private readonly origin: string;
   private action = 0;
+  /** The same as a thing of its own, by which the run tells the actions of all its browsers apart. */
+  private press: object = {};
   /** The action being taken, from `before` on. */
   private tool?: string;
   /** When the current action began (`before`). */
@@ -3063,17 +3093,27 @@ export class SessionGuard {
       return route.abort("blockedbyclient");
     }
     // Sent by its number, a question uses up nothing where the page asks it by itself, or where the same was counted
-    // before. That it was one is not known, and is said as that (`agent/changed.ts`).
-    if (this.mayChange && !loads && askedByNumber(body) && (!acted || this.run.wasAsked(body))) return this.read(route, request, url, body, sent);
+    // before, up to as many presses as there are writes. That it was one is not known, and is said as that
+    // (`agent/changed.ts`). A form that goes out so is counted each time, as every form is.
+    const formSent = (acted && this.submitting && !UNREAD.has(type)) || loads;
+    if (this.mayChange && !loads && askedByNumber(body)) {
+      if (!acted) return this.read(route, request, url, body, sent);
+      if (!formSent && this.run.wasAsked(body)) {
+        if (!this.run.askedTooOften(body, this.press)) return this.read(route, request, url, body, sent, true);
+        this.noteRefused(url, method, type, "a limit on writes was reached");
+        this.interfere("write-limit", sent, type, this.stopOf("submission-limit", SAME_TOO_OFTEN));
+        return route.abort("blockedbyclient");
+      }
+    }
     const uncounted = this.run.uncountedIn(body);
     const given = this.mayChange ? this.run.accountsIn(url, body) : uncounted === undefined ? [] : [{ by: "address", value: uncounted } as const];
     if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, method, type, sent);
     // An agent's run counts an account once something is sent: a limit met after this has the website given none.
-    const counts = (): void => {
+    const counts = (entry?: { times?: number }): void => {
       this.went ||= acted || loads;
       for (const one of given) this.admitAccount(one);
       if (this.mayChange) this.run.knows(url, body);
-      if (this.mayChange) this.run.countedOnce(body);
+      if (entry !== undefined) this.run.countedOnce(body, entry, this.press);
     };
     if (!this.mayChange) counts();
     // A submission: a write of a form the run's action submitted (by its control, or by Enter in one of its fields),
@@ -3081,7 +3121,7 @@ export class SessionGuard {
     // write an action of the run sets off (a page's own call as a link is followed, say, or a link's ping) counts once
     // on its own. One the page sends by itself, as it loads, as it settles or later, is recorded as the page's
     // (`sentBy`) and does not count: it is bounded by `PAGE_WRITE_LIMIT`, past which the run stops.
-    if ((acted && this.submitting && !UNREAD.has(type)) || loads) {
+    if (formSent) {
       if (this.current?.action !== this.action) {
         const submission: Submission = { ...this.where(), tool: this.session.acting ?? "the page", page: this.pathOf(this.session.page.url()), form: sent.path, requests: [] };
         if (!this.admitSubmission(submission)) {
@@ -3091,8 +3131,8 @@ export class SessionGuard {
         }
         this.current = { action: this.action, submission };
       }
-      if (this.mayChange) counts();
-      const entry = { ...sent };
+      const entry: Submission["requests"][number] = { ...sent };
+      if (this.mayChange) counts(entry);
       this.current.submission.requests.push(entry);
       this.answered.set(request, entry);
       return route.fallback();
@@ -3104,7 +3144,7 @@ export class SessionGuard {
       this.interfere("write-limit", sent, type, stop);
       return route.abort("blockedbyclient");
     }
-    if (this.mayChange) counts();
+    if (this.mayChange) counts(write);
     this.writes.push(write);
     this.answered.set(request, write);
     return route.fallback();
@@ -3150,12 +3190,16 @@ export class SessionGuard {
   }
 
   /** A request that only asks, on its way to the website in an agent's functional test: a made-up account in it is given to the website all the same, and is counted. */
-  private read(route: Route, request: Request, url: URL, body: string, sent: { method: string; path?: string }): Promise<void> {
+  private read(route: Route, request: Request, url: URL, body: string, sent: { method: string; path?: string }, again = false): Promise<void> {
     const given = this.run.accountsIn(url, body);
     if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, sent.method, request.resourceType(), sent);
     const read = {};
     for (const one of given) this.admitAccount(one, read);
     this.run.knows(url, body);
+    if (again) {
+      this.went = true;
+      this.answered.set(request, this.run.sentAgain(body, this.press));
+    }
     if (given.length > 0) this.answered.set(request, read);
     return route.fallback();
   }
@@ -3295,6 +3339,7 @@ export class SessionGuard {
     const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; landsOn?: Parameters<typeof locate>[1]; text?: unknown; key?: unknown; option?: unknown };
     this.tool = tool;
     this.action += 1;
+    this.press = {};
     this.actionAt = Date.now();
     this.loading = false;
     this.committed = false;
@@ -3360,7 +3405,7 @@ export class SessionGuard {
     this.pending = undefined;
     if (pending) this.raise(pending);
     if (this.keptBack) {
-      const limit = LIMIT_REACHED[this.keptBack.kind];
+      const limit = this.keptBack.detail === SAME_TOO_OFTEN ? `this test has already sent ${SAME_TOO_OFTEN}` : LIMIT_REACHED[this.keptBack.kind];
       throw new ActionRefused(this.went ? `Not all sent: ${limit}. A part of what this action sends went to the website before that, and the rest did not. The test goes on.` : `Not sent: ${limit}. The website was not sent this one, and the test goes on without it.`);
     }
     if (PAGE_ACTIONS.has(tool)) {
