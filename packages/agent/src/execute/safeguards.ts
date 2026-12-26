@@ -1613,30 +1613,44 @@ export function namesDoing(address: string, verbs: ReadonlySet<string>): "of one
   return found.length === 0 ? undefined : found.includes(true) ? "of one thing" : "alone";
 }
 
+/** A field of an address that says which page of a list is meant, and no thing. */
+const A_PAGE_OF = /^(page|paged|offset|limit|per[-_]?page|page[-_]?size)$/i;
+/** A field of an address for what somebody looks for. */
+const LOOKED_FOR = /^(q|s|query|search|keywords?|term|text)$/i;
 /**
- * Whether an address says that opening it deletes something. A part of its path is the word itself, at its end or beside
- * the thing ("/items/5/delete"), or the name of a doing as code calls it beside the thing ("/removeItem/5"); or a field of
- * it asks for that ("action=delete", "delete=5"). What a page is called in words, a list of what was thrown away and a
- * status are opened.
+ * Whether an address says that opening it deletes something: it has a word for that, as a part of its path, in one or in
+ * the name or the value of a field, and it says which thing, by a number or a key beside it ("/items/5/delete",
+ * "/delete-post.php?id=5", "/remove-from-list/5", "delete/id/55"). A title with a number ("/questions/5/remove-a-row")
+ * reads the same: nobody can tell the two, and neither is opened. Where it names no one thing, the word itself at the
+ * end of the path or a field that asks for it does ("/account/delete", "do=trash"); what a page is called in words, a
+ * list of what was thrown away and a status are opened.
  */
 export function deletesWhenOpened(address: string): boolean {
   const url = pageAddress(address);
   if (url === undefined) return false;
   const parts = url.pathname.split("/").map(decoded).filter((part) => part !== "").map((part) => part.replace(/\.[a-z]{2,5}$/i, ""));
+  const fields = [...url.searchParams];
   const read = parts.some((part) => TO_READ.test(part));
-  const asked = [...url.searchParams].some(([key, value]) => value !== "" && ONE_ASKED_FOR.test(key));
+  const takes = (word = ""): boolean => TAKES_AWAY.has(word) || /^delete(?!d)[a-z]{3,}$/.test(word);
+  // A year is no thing where what stands there is to be read: "/blog/2024/delete-cookies".
+  const which = (except?: number, title = false): boolean => parts.some((part, at) => at !== except && ONE_THING.test(part) && !(title && read && A_YEAR.test(part))) || fields.some(([key, value]) => value !== "" && (ONE_ASKED_FOR.test(key) || (/^\d+$/.test(value) && !A_PAGE_OF.test(key) && isSaid(value))));
   const byPath = parts.some((part, at) => {
-    const last = at === parts.length - 1;
-    const which = ONE_THING.test(parts[at - 1] ?? "") || ONE_THING.test(parts[at + 1] ?? "") || (last && asked);
-    if (TAKES_AWAY.has(part.toLowerCase())) return which || (last && !read && part.toLowerCase() !== "trash");
-    return which && !part.includes("-") && TAKES_AWAY.has(wordsIn(part)[0] ?? "") && saysDeletes(part);
+    const named = wordsIn(part);
+    if (named.some((word) => ONLY_SHOWN.test(word))) return false;
+    if (TAKES_AWAY.has(part.toLowerCase())) return which(at) || (at === parts.length - 1 && !read && part.toLowerCase() !== "trash");
+    // "trash-can" is called after a thing, and not after a doing.
+    return named.some((word, place) => takes(word) && !(word === "trash" && place === 0 && part.includes("-"))) && which(at, part.includes("-"));
   });
-  return byPath || [...url.searchParams].some(([key, value]) => {
-    if (TO_DO_FIELD.test(key)) return asksByField(key, value) && wordsIn(value).some((word) => TAKES_AWAY.has(word));
-    return key.toLowerCase() !== "trash" && TAKES_AWAY.has(wordsIn(key)[0] ?? "") && asksByName(key, value);
+  return byPath || fields.some(([key, value]) => {
+    if (LOOKED_FOR.test(innermost(key)) || LOOKED_FOR.test(key.split("[")[0]!)) return false;
+    if (TO_DO_FIELD.test(key) && asksByField(key, value) && wordsIn(value).some((word) => TAKES_AWAY.has(word))) return true;
+    const named = wordsIn(key);
+    if (key.toLowerCase() !== "trash" && TAKES_AWAY.has(named[0] ?? "") && asksByName(key, value)) return true;
+    const byKey = isSaid(value) && saysDeletes(key) && (takes(named[0]) || takes(named[named.length - 1]));
+    // "status=trash" beside a number, and the page that a field names by its path: "route=list/remove&key=5".
+    return (byKey || TAKES_AWAY.has(value.trim().toLowerCase().split("/").pop()!)) && which();
   });
 }
-
 
 /** An address with each run of percent-escapes read as the characters it stands for. A run that stands for none is left as written. */
 function decoded(address: string): string {

@@ -481,12 +481,17 @@ test("a write that says it deletes is told from one that only speaks of it: by i
   ] as const) assert.equal(asks(address, body), false, `${address} ${body}`);
 });
 
-test("an address that deletes when it is opened says so by a word of its own beside the thing, and a title, a list and a status are only called so", () => {
-  for (const address of ["/items/5/delete", "/items/delete/5", "/delete/5", "/items/delete?id=5", "/items/5/trash", "/delete.php?id=5", "/account/delete", "/items/5/%64elete", "/items/5/purge", "/blog/5/delete", "/items/5/removeItem", "/remove_item/5", "/list/deleteItem?id=5", "/?remove_item=abc", "/items?delete=5", "/items/5?action=delete", "/items?do=trash", "/items?action=trash&id=5"]) assert.equal(deletesWhenOpened(address), true, address);
+test("an address that deletes when it is opened says so by a word for it and by which thing it is, and one that names no one thing is only words", () => {
+  for (const address of ["/items/5/delete", "/items/delete/5", "/delete/5", "/items/delete?id=5", "/items/5/trash", "/delete.php?id=5", "/account/delete", "/items/5/%64elete", "/items/5/purge", "/blog/5/delete", "/items/5/removeItem", "/remove_item/5", "/list/deleteItem?id=5", "/?remove_item=abc", "/items?delete=5", "/items/5?action=delete", "/items?do=trash", "/items?action=trash&id=5",
+    // Called in words as a page is, with the number of a thing beside it or in a field, or with "id/55".
+    "/delete-post.php?id=5", "/deletepost.php?id=5", "/delete_post.php?id=5", "/remove-from-list/5", "/my-list/remove-item/5", "/lines/delete/id/55/", "/list/index/remove/item/55/", "/list/?tool-remove=123", "/list/?remove_from_list=123", "/index.php?route=account/list&remove=5", "/index.php?route=account/list/remove&key=5", "/list-remove-item/5",
+    // So may a title be called: nobody can tell the two, and neither is opened.
+    "/questions/12345/python-list-remove", "/t/cannot-delete/1234", "/movie/158015/the-purge", "/p/10391882/purge-tee", "/items/8842/magic-erase", "/tools/remove-pages?id=7", "/items/remove-stains?colour=5", "/help/remove-stains/5", "/recipes/115/remove-pin-bones", "/2024/12/remove-stains", "/items?trash=1", "/items/5?status=trash",
+  ]) assert.equal(deletesWhenOpened(address), true, address);
   for (const address of [
-    "/blog/how-to-delete-photos", "/help/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/items/5/cancel", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0", "/items/remove-stains-500ml", "/list/removeFilter/12", "/list/remove-filter?filter_id=12", "/items/remove-stains?colour=5", "/p/12345/trash-can-50l", "/tools/remove-background-2026",
-    // A title behind a number, a list called trash, a status, and what is looked for.
-    "/questions/12345/python-list-remove", "/t/cannot-delete/1234", "/movie/158015/the-purge", "/p/10391882/purge-tee", "/items/8842/magic-erase", "/tools/remove-pages?id=7", "/collections/trash", "/mail/trash", "/drive/trash/", "/trash", "/api/trash", "/items?status=trash", "/items?view=trash", "/items?trash=1", "/search?name=remove", "/search?search[term]=delete", "/tags/delete", "/reference/users/delete", "/glossary/purge",
+    "/blog/how-to-delete-photos", "/help/delete-account", "/how-to/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/deleted-items/5", "/items/5/cancel", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0", "/items/remove-stains-500ml", "/list/removeFilter/12", "/list/remove-filter?filter_id=12", "/p/12345/trash-can-50l", "/tools/remove-background-2026", "/blog/2024/delete-cookies",
+    // A list called trash, a status, and what is looked for.
+    "/collections/trash", "/mail/trash", "/drive/trash/", "/trash", "/trash?page=2", "/api/trash", "/items?status=trash", "/items?view=trash", "/items?status=trash&page=2", "/search?name=remove", "/search?search[term]=delete", "/tags/delete", "/reference/users/delete", "/glossary/purge",
   ]) assert.equal(deletesWhenOpened(address), false, address);
 });
 
@@ -495,12 +500,13 @@ test("nothing is deleted behind a harmless word, by a write or by an address tha
   const shop = await site((hit, response) => page(response, hit.path !== "/" ? "<h1>Done</h1>" : `<h1>Projects</h1><a href="/items/5/delete">\u00d7</a>
     ${send("Yes A", "/api/deletePost", "body: 'id=5'")}${send("Yes B", "/Items/DeleteConfirmed/5", "body: ''")}${send("Yes C", "/projects/5", "body: 'intent=delete'")}${send("Yes D", "/projects/5", "body: JSON.stringify({ action: 'delete', id: 5 })")}
     <form method="post" action="/projects/5"><input type="hidden" name="_action" value="delete"><button>Yes E</button></form>${send("Yes F", "/rpc", "body: JSON.stringify({ method: 'items.delete' })")}<form method="post" action="/post.php"><input type="hidden" name="action" value="trash"><button>Yes G</button></form>
-    <button onclick="fetch('/items/5/delete')">Yes H</button><button onclick="new Image().src = '/items/5/remove'">Yes I</button><button onclick="location.href = '/items/5/delete'">Yes J</button>${send("Yes K", "/projects/5", "body: JSON.stringify({ action: 'save' })")}`));
+    <button onclick="fetch('/items/5/delete')">Yes H</button><button onclick="new Image().src = '/items/5/remove'">Yes I</button><button onclick="location.href = '/items/5/delete'">Yes J</button>${send("Yes K", "/projects/5", "body: JSON.stringify({ action: 'save' })")}
+    <button onclick="location.href = '/delete-post.php?id=5'">Yes L</button><button onclick="fetch('/remove-from-list/5')">Yes M</button><button onclick="fetch('/lines/delete/id/55/')">Yes N</button><a href="/blog/how-to-delete-photos">How it is done</a>`));
   const at = await browserOn(shop.baseUrl, { limits: functional() });
   const reached = () => shop.hits.filter(({ path }) => path !== "/" && path !== "/favicon.ico").map(({ method, path }) => `${method} ${path}`);
   let told = "";
   try {
-    for (const name of ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]) {
+    for (const name of ["A", "B", "C", "D", "E", "F", "G", "L", "M", "N", "H", "I", "J"]) {
       told = wordsOf(await at.click(`Yes ${name}`));
       await at.session.page.waitForTimeout(100);
       told += at.browser.takeNotes().join(" ");
@@ -510,12 +516,15 @@ test("nothing is deleted behind a harmless word, by a write or by an address tha
     assert.match(wordsOf(await at.click("\u00d7", "link")), /^Refused by a safeguard: this control deletes, removes or cancels something/m);
     const typed = await at.browser.run("navigate", { url: "/items/5/delete" });
     assert.match(wordsOf(typed), /^Refused by a safeguard: this address says that opening it deletes or removes something, and this run cannot tell that it is something the run made itself\. Nothing was done\.$/m);
-    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would delete or cancel").length, 9, "each request that was stopped is kept, to be told");
+    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would delete or cancel").length, 11, "each request that was stopped is kept, to be told");
     assert.match(told, /The page was about to open an address that says it deletes or removes something\. The run stopped it and nothing was opened: this run removes and cancels nothing\. Do not try that again\./);
     assert.deepEqual(reached(), []);
+    assert.match(wordsOf(await at.browser.run("navigate", { url: "/lines/delete/id/55/" })), /^Refused by a safeguard: this address says that opening it deletes/m);
     assert.equal((await at.click("Yes K")).error, false);
     assert.equal((await at.browser.run("navigate", { url: "/blog/how-to-delete-photos" })).error, false);
-    assert.deepEqual(reached(), ["POST /projects/5", "GET /blog/how-to-delete-photos"]);
+    await at.browser.run("navigate", { url: "/" });
+    assert.equal((await at.click("How it is done", "link")).error, false);
+    assert.deepEqual(reached(), ["POST /projects/5", "GET /blog/how-to-delete-photos", "GET /blog/how-to-delete-photos"]);
   } finally {
     await at.close();
     await shop.close();
