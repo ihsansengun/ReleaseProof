@@ -306,8 +306,38 @@ const ON_A_SITE: Readonly<Record<RuledOut, { control: RegExp; sent: RegExp; word
   newsletter: { control: /\bsubscribe\b|\bnewsletter\b|\bmailing list\b/i, sent: /\b(?:subscri\w+|newsletters?|mailing)\b/i, words: "subscribe to nothing" },
 };
 
-/** Where a request comes from: the page's address, title and heading as words, what was pressed there, and whether a page is opened by it. */
-export type From = { readonly page: string; readonly pressed: readonly string[]; readonly opens: boolean };
+/**
+ * Where a request comes from: the page's address, title and heading as words, what was pressed there, and whether a page is
+ * opened by it. `gives` and `says`: what the safeguards read in it, one of the test's own people (`Safeguards.gives`) or a
+ * message (`holdsMessage`).
+ */
+export type From = { readonly page: string; readonly pressed: readonly string[]; readonly opens: boolean; readonly gives?: "password" | "address" | undefined; readonly says?: "message" | "text" | undefined };
+
+/**
+ * What else an ordinary button says that does it. Read at the press alone, beside `control`, by which what the instructions
+ * ask for is read as well. None for an account: "Join now" may only open the form, and what makes one is held as it is
+ * sent (`givesAccount`).
+ */
+const ALSO_SAID: Partial<Record<RuledOut, RegExp>> = {
+  basket: /\bpre-?order\b/i,
+  purchase: /\bpre-?order\b|\b(?:book|order) (?:this|the|an?|my|your|it|online|today|appointments?|rooms?|tables?|tickets?|seats?|stays?|visits?|tours?|class(?:es)?|lessons?|slots?|sessions?|flights?|demos?|calls?)\b|\b(?:request|make|schedule|create) (?:an? |your |my )?(?:new )?(?:booking|reservation|appointment|viewing)\b|\bdonate\b|\bget it now\b/i,
+  message: /\bget in touch\b|\brequest (?:an? )?call(?: ?back)?\b|\bcall me back\b|\bask (?:us |me )?(?:an? |your )?question\b|\bask us\b/i,
+  newsletter: /\bjoin (?:our |the |my )?(?:(?:e-?mail|mailing|vip) )?list\b|\bkeep me (?:posted|updated|informed|in the loop)\b|\bnotify me\b|\bstay in touch\b|\b(?:get|send me|receive) (?:(?:our|the|your|my|latest|new|exclusive|weekly|free|e-?mail) )*(?:updates|news|offers|deals|e-?mails|tips)\b|\bget \d+ ?% off\b/i,
+};
+/** What else an address, or the name of a change, says that does it. */
+const ALSO_SENT: Partial<Record<RuledOut, RegExp>> = {
+  message: /\bcall ?backs?\b/i,
+  newsletter: /\b(?:marketing|wait ?lists?|opt ?ins?)\b/i,
+};
+/**
+ * And the name of a change alone. "orderCreate" makes an order, whatever button sent it: there the name is all there is
+ * to go by, while under the address of its orders many a shop keeps the one it is still writing.
+ */
+const CHANGE_CALLED: Partial<Record<RuledOut, RegExp>> = {
+  account: /^(?:create|new|add|register) (?:customers?|memberships?|logins?|profiles?)$|^(?:customers?|memberships?|logins?|profiles?) (?:create\w*|new|add|register)$/i,
+  purchase: /^(?!.*\bdraft)(?:(?:create|make|new|submit|place|request)(?: \w+){0,2} (?:orders?|bookings?|reservations?|appointments?|purchases?|payments?)|(?:\w+ )?(?:orders?|bookings?|reservations?|appointments?|purchases?|payments?) (?:create|make|new|submit|place|request)\w*)$/i,
+  message: /^(?!.*\b(?:check ?out|order)\b).*(?:\b(?:submit|send) (?:e ?mails?|forms?)\b|\bforms? (?:submit\w*|submissions?|send)\b|\bleads?\b)/i,
+};
 
 /** The words of a page on which something is ordered, and those of the control there that does it, where it says no more than that. */
 const ORDERING = /\b(?:check ?outs?|order|payment|pay|billing|booking|reservation)\b/i;
@@ -315,7 +345,7 @@ const LAST_PRESS = /^\W*(?:order|complete|confirm|finish|pay|buy|book|reserve)\b
 
 /** Which of what the instructions rule out a control does, by any of the ways it says what it is. `page`: the words of the page it is on. */
 export const doneBy = (says: readonly string[], out: readonly RuledOut[], page = ""): RuledOut | undefined =>
-  out.find((one) => says.some((words) => ON_A_SITE[one].control.test(words) || (one === "purchase" && LAST_PRESS.test(words) && ORDERING.test(page))));
+  out.find((one) => says.some((words) => ON_A_SITE[one].control.test(words) || ALSO_SAID[one]?.test(words) || (one === "purchase" && LAST_PRESS.test(words) && ORDERING.test(page))));
 
 /** An address, or the name of an operation, as words: "/addToBasket" as "add To Basket". */
 const spaced = (text: string): string => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-./[\]=?&+:]+/g, " ").trim();
@@ -353,6 +383,38 @@ function orders(says: string, reads: boolean, from: From | undefined): boolean {
   return !reads && /\bcheck ?outs?(?: \S*\d\S*)?$/i.test(says) && !goesOn && ORDERING.test(from.page);
 }
 
+/** What says that somebody signs up, and what says that somebody signs in. */
+const SIGNS_UP = /\bsign(?:ed)? ?ups?\b|\bregist\w+|\bjoin\b|\benrol\w*|\bonboarding\b|\bget started\b|\btrial\b|\bmember(?:s|ships?)?\b|\b(?:create|open|new|make|add)\b.{0,20}\b(?:accounts?|profiles?|logins?|users?|customers?)\b|\b(?:accounts?|users?|customers?) (?:create\w*|new|add)\b/i;
+const SIGNS_IN = /\b(?:sign|log)(?:ing)? ?(?:in|on)\b|\blogins?\b|\bsessions?\b/i;
+/** What a visitor who makes no account gives an address for as well: an order as a guest, a booking, a message, a newsletter, or to have it looked up. */
+const FOR_ELSE = /\b(?:check ?outs?|orders?|baskets?|carts?|bookings?|reservations?|guests?|contact|messages?|enquir\w+|inquir\w+|feedback|reviews?|comments?|support|newsletters?|mailing|subscribe|notify|check|exists?|available|availability|taken|unique|lookup|search|validat\w+)\b/i;
+const AT_THE_CHECKOUT = /\b(?:check ?outs?|guests?|bookings?|reservations?)\b/i;
+/** What a request is for by its query, where a website has every address do several things. Not where it leads afterwards. */
+const ASKED_BY_QUERY = /[?&](?:[\w-]*ajax|_?action|op|do|route|controller|task)=([^&#]{1,80})/gi;
+/** What takes no message to anybody though its field is called so: a word along with an order, or a note of what went wrong on the page. */
+const NO_LETTER = /\b(?:check ?outs?|orders?|baskets?|carts?|bookings?|reservations?|logs?|logger|errors?|events?|analytics|telemetry|metrics)\b/i;
+const A_LETTER = /\b(?:contact|messages?|enquir\w+|inquir\w+|feedback|support|get in touch|write to)\b/i;
+
+/**
+ * Whether a request makes an account, by what it gives the website and not by what the button or the address is called:
+ * one of the test's own people with a password, unless it says that it signs in, or by an address alone, unless it says
+ * what else that is for. Where anything of it speaks of signing up it is one.
+ */
+function givesAccount({ gives, says: takes, page }: From, says: readonly string[]): boolean {
+  if (gives === undefined) return false;
+  const speaks = (of: RegExp): boolean => says.some((words) => of.test(words));
+  if (speaks(SIGNS_UP)) return true;
+  if (gives === "password") return !speaks(SIGNS_IN);
+  return !speaks(FOR_ELSE) && takes !== "message" && !(AT_THE_CHECKOUT.test(page) && !SIGNS_UP.test(page));
+}
+
+/** Whether a request takes a message to somebody, by what it holds. */
+function givesMessage({ gives, says: takes, page }: From, says: readonly string[]): boolean {
+  if (takes === undefined || gives === "password") return false;
+  if (says.some((words) => NO_LETTER.test(words)) && !says.some((words) => A_LETTER.test(words))) return false;
+  return takes === "message" || says.some((words) => /\bforms?\b/i.test(words)) || A_LETTER.test(page);
+}
+
 /**
  * Which of what the instructions rule out a request does, by where it is sent and what it asks for. A read does one only
  * where its address says that it acts ("/?add-to-basket=12", "/buy-now"): a page that shows a basket is no more than that.
@@ -369,9 +431,16 @@ export function sentFor(method: string, address: string, body: string, out: read
   const reads = ["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
   // A page of the checkout that is opened: that is going there.
   if (reads && from?.opens && out.includes("checkout") && ON_A_SITE.checkout.sent.test(where[0]!)) return "checkout";
-  if (reads && !/\b(?:add|buy|order now|place|book now|subscribe|submit|confirm|send)\b/i.test(where.join(" "))) return undefined;
   const asked = reads ? [] : [...[...body.matchAll(OPERATION)].map((found) => found.slice(1).find((one) => one !== undefined)!), ...mutationsIn(body)].map(spaced);
-  return out.find((one) => [...where, ...asked].some((says) => (one === "purchase" ? orders(says, reads, from) : ON_A_SITE[one].sent.test(says))));
+  const held = (): RuledOut | undefined => {
+    if (from === undefined) return undefined;
+    const says = [where[0]!, ...[...address.matchAll(ASKED_BY_QUERY)].map((found) => spaced(found[1]!)), ...asked, ...from.pressed.map(spaced)];
+    return out.find((one) => (one === "account" && givesAccount(from, says)) || (one === "message" && givesMessage(from, says)) || (one === "newsletter" && from.gives === "address" && says.some((words) => /\b(?:lists?|leads?|campaigns?|audiences?)\b/i.test(words))));
+  };
+  if (reads && !/\b(?:add|buy|order now|place|book now|subscribe|submit|confirm|send)\b/i.test(where.join(" "))) return held();
+  return (
+    out.find((one) => [...where, ...asked].some((says) => (one === "purchase" ? orders(says, reads, from) : ON_A_SITE[one].sent.test(says)) || ALSO_SENT[one]?.test(says)) || asked.some((says) => CHANGE_CALLED[one]?.test(says))) ?? held()
+  );
 }
 
 /** Whether a write goes to the basket, by the path it is sent to or by the operation it names. */

@@ -379,15 +379,18 @@ const TAKEN: Record<Taken, string> = { answered: "the website answered", error: 
 const requestWords = ({ method, path, status }: SentRequest): string => `${method}${path === undefined ? "" : ` ${inCode(path)}`}${status === undefined ? ` (${TAKEN.tried})` : status >= 400 ? `, answered with an error (${status})` : `, answered with ${status}`}`;
 const more = (count: number, most: number): string[] => (count > most ? [`- and ${count - most} more`] : []);
 
+const ACCOUNT_ALL_THE_SAME = "The instructions say to make no account. Code let the above through, since its words speak of signing in or of something else that an address is given for, such as an order as a guest. Whether the website made an account of it is not known.";
 /** What a functional test changed on the website: each account, form and other change with its step and how it was taken. Never a value that was entered. */
-function changedLines(changed: Changed | undefined): string[] {
+function changedLines(changed: Changed | undefined, ruledOut: readonly string[]): string[] {
   if (changed === undefined) return ["Nothing: no page of the website was opened in a browser.", ""];
   if (changedNothing(changed)) return ["Nothing was recorded: the record of what was sent to the website holds no account, no form and no other change.", ""];
   const { accounts, forms, others, byPage, notKnown = [] } = changed;
   const lines: string[] = [];
   if (accounts.length + forms.length + others.length > 0) lines.push("What was sent stays on the website: this test takes back nothing that it sent. That the website answered says that it was reached, not that it did what was asked.", "");
   else lines.push("The record of what the agent sent the website holds no account, no form and no other change.", "");
-  if (accounts.length > 0) lines.push(`Made-up accounts the website was given: ${accounts.length} of the ${WRITE_LIMITS.accounts} a test may use.`, "", ...accounts.map(({ address, step, taken }) => `- ${inCode(address)}, first at step ${step}: ${TAKEN[taken]}.`), "");
+  // What was held and what was done are never left to stand side by side without a word.
+  if (accounts.length + forms.length + others.length > 0 && ruledOut.length > 0) lines.push(`The instructions rule this out: ${ruledOut.map(ruledOutWords).join("; ")}. Code holds the usual buttons and requests for it and cannot know every one, so look here for one that did it all the same.`, "");
+  if (accounts.length > 0) lines.push(`Made-up accounts the website was given: ${accounts.length} of the ${WRITE_LIMITS.accounts} a test may use.`, "", ...accounts.map(({ address, step, taken }) => `- ${inCode(address)}, first at step ${step}: ${TAKEN[taken]}.`), "", ...(ruledOut.includes("account") ? [ACCOUNT_ALL_THE_SAME, ""] : []));
   if (forms.length > 0) lines.push(`Forms sent: ${forms.length}.`, "", ...forms.map(({ step, page, requests }) => `- Step ${step}${page === undefined ? "" : `, on ${inCode(page)}`}: ${requests.slice(0, 5).map(requestWords).join("; ")}${requests.length > 5 ? `; and ${requests.length - 5} more` : ""}.`), "");
   if (others.length > 0) lines.push(`Other changes the agent's actions sent, such as a basket that a script fills: ${others.length}.`, "", ...others.map((one) => `- Step ${one.step}: ${requestWords(one)}.`), "");
   if (byPage.length > 0) lines.push("Sent by the website's own pages, by themselves:", "", ...byPage.slice(0, 10).map(({ method, path, times }) => `- ${method}${path === undefined ? "" : ` ${inCode(path)}`}, ${many(times, "time")}`), ...more(byPage.length, 10), "");
@@ -429,8 +432,10 @@ export function renderAgentReport(report: AgentRunReport): string {
   const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? "submit no form" : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
   if (limits.length > 0) lines.push(`Limits read from the instructions: ${limits.join("; ")}.`, "");
   // What stopped something the writer may have wanted, or let through what they did not, is said with the words it rests on.
-  if (agent.brief.ruledOut) lines.push(`Held by code, as the instructions were read: ${agent.brief.ruledOut.map(({ what, words }) => `${ruledOutWords(what)}${words === undefined ? "" : ` ("${line(words, 300)}")`}`).join("; ")}.`, "");
-  if (agent.brief.ruledOutUnfound) lines.push(`The words named for this were not found in the instructions, and code held it all the same: ${agent.brief.ruledOutUnfound.map(ruledOutWords).join("; ")}.`, "");
+  // No code knows every button and every address, and it is not said that it does.
+  const { ruledOut = [] } = agent.brief;
+  if (ruledOut.length > 0) lines.push(`Ruled out, as the instructions were read: ${ruledOut.map(({ what, words }) => `${ruledOutWords(what)}${words === undefined ? "" : ` ("${line(words, 300)}")`}`).join("; ")}. Code holds the usual buttons and requests for this, and cannot know every one.`, "");
+  if (agent.brief.ruledOutUnfound) lines.push(`The words named for this were not found in the instructions, and it was taken as ruled out all the same: ${agent.brief.ruledOutUnfound.map(ruledOutWords).join("; ")}.`, "");
   if (agent.brief.ruledOutPerhaps) lines.push(`The instructions may also rule this out, in a case or in part. Code did not hold it, and the agent was told so: ${agent.brief.ruledOutPerhaps.map(ruledOutWords).join("; ")}.`, "");
   // The ban was read and kept whether or not forms are ruled out: said as held back only where one was.
   if (agent.brief.noLookups) {
@@ -486,7 +491,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   }
 
   const functional = report.safeguards?.scope === "functional";
-  if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed));
+  if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed, ruledOut.map(({ what }) => what)));
 
   lines.push("## Limits this run met", "");
   if (agent.refused.length === 0 && agent.declined.length === 0 && saidNo === 0 && (agent.dialogs ?? 0) === 0 && (agent.removedFeatureErrors ?? 0) === 0) lines.push("None: the run refused no request and declined no action.", "");

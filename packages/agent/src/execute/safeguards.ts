@@ -1982,6 +1982,23 @@ export function writesToSomebody(url: URL, body: string, ours: (value: string) =
   return [...fields, ...inside].some(({ name, value }) => (TO_ANYTHING.test(name) || TO_MEMBER.test(name)) && !/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}/.test(value) && !ours(value));
 }
 
+/**
+ * Whether a request takes a message along: "message" where a field says so by its name, or by what the form that was
+ * pressed calls it (`fields`); "text" where its name is one that many a field has. Only words are one.
+ */
+export function holdsMessage(url: URL, body: string, fields: ControlFacts["fields"]): "message" | "text" | undefined {
+  const sent = [...url.searchParams, ...fieldsIn(body)].map(([key, value]) => ({ name: words(innermost(key)).trim(), value }));
+  const shown = fields.filter(({ type, value }) => !["hidden", "select", "checkbox", "radio", "submit", "button"].includes(type) && value !== "" && carriesTyped(url, body, [value])).map(({ text, value }) => ({ name: words(text), value }));
+  const called = [...sent, ...shown].filter(({ name, value }) => typeof value === "string" && IN_WORDS.test(value) && !ABOUT_A_MESSAGE.test(name)).map(({ name }) => name);
+  return called.some((name) => A_MESSAGE.test(name)) ? "message" : called.some((name) => SAID_IN.test(name)) ? "text" : undefined;
+}
+/** A field that holds a message and nothing else, by its name. */
+const A_MESSAGE = /\b(messages?|msg|enquir(y|ies)|inquir(y|ies)|questions?|comments?|feedback)\b/i;
+/** What a field says of a message, and not in it: its kind, its number. */
+const ABOUT_A_MESSAGE = /\b(ids?|types?|kind|status|counts?|format|key|token)$/i;
+/** Words, and no number or key of a few signs. A body is read byte by byte, so letters beyond the plain ones stand in it as other signs. */
+const IN_WORDS = /\p{L}{2}|[^\x00-\x7f]{2}/u;
+
 /** The names of mailboxes that nobody in particular reads. */
 const GENERAL_MAILBOX = /^(info|contact|support|sales|hello|hi|help|office|shops?|stores?|services?|enquir(y|ies)|inquir(y|ies)|no-?reply|do-?not-?reply|mail|team|care|feedback|bookings?|reservations?|newsletter|billing|accounts|returns|reception|customerservice)$/;
 /** What a website's name may have before it where the same website is meant, in its own test environment too. */
@@ -2247,6 +2264,16 @@ export class Safeguards {
     const name = userNameIn(url, body, (value) => this.passwords.has(value));
     if (this.madeUpIn(carried).length === 0) return name === undefined || this.userNames.has(name) || this.counted.has(name) ? [] : [{ by: "name", value: name }];
     return this.madeUpIn(carried).filter((address) => !this.counted.has(address)).map((value) => ({ by: "address", value }));
+  }
+
+  /**
+   * Whether a request gives the website one of the people a run made up, counted before or not: with a password, as signing
+   * up or in does, or by an address alone. By a user name only with a password, and never one that the manifest supplies.
+   */
+  gives(url: URL, body: string): "password" | "address" | undefined {
+    if (this.madeUpIn(`${url.href}\n${body}`).length > 0) return this.holdsPassword(url, body) ? "password" : "address";
+    const name = userNameIn(url, body, (value) => this.passwords.has(value));
+    return name === undefined || this.owns(name) ? undefined : "password";
   }
 
   /** Whether a request holds a password, by the name of a field or by what a run entered as one: it signs in or up. */

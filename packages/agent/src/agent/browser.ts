@@ -15,7 +15,7 @@ import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
 import { doesSomething, type NotKnown } from "./changed.ts";
 import { actsAsOpened, doneBy, emptiesBasket, fillsBasket, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
-import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, askedByNumber, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
+import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, askedByNumber, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, holdsMessage, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
@@ -1997,9 +1997,18 @@ export class AgentBrowser {
   private ruledOut(request: Request): boolean {
     const out = this.limits.functional?.ruledOut ?? [];
     if (out.length === 0 || !this.onSite(request.url()) || !["document", "fetch", "xhr", "ping", "beacon", "other"].includes(request.resourceType())) return false;
-    const passed = this.session.guard?.passed ?? [];
-    const from = { page: this.pressedOn?.passed === passed ? this.pressedOn.page : pathWords(this.page.url()), pressed: passed.flatMap(({ facts }) => [facts.name, ...facts.also]).filter((words) => words !== ""), opens: request.resourceType() === "document" };
-    const what = sentFor(request.method(), request.url(), request.postDataBuffer()?.toString("latin1") ?? "", out, from);
+    const guard = this.session.guard;
+    const passed = guard?.passed ?? [];
+    const [url, body, opens] = [new URL(request.url()), request.postDataBuffer()?.toString("latin1") ?? "", request.resourceType() === "document"];
+    const from = {
+      page: this.pressedOn?.passed === passed ? this.pressedOn.page : pathWords(this.page.url()),
+      pressed: passed.flatMap(({ facts }) => [facts.name, ...facts.also]).filter((words) => words !== ""),
+      opens,
+      // What it gives the website, whatever it is called. A message is one that a step of the test sent, and in an address only one that stood in a form.
+      gives: guard?.run.gives(url, body),
+      says: passed.length > 0 && (request.method() !== "GET" || (opens && passed.some(({ facts }) => facts.submits))) ? holdsMessage(url, body, passed.flatMap(({ facts }) => facts.fields)) : undefined,
+    };
+    const what = sentFor(request.method(), request.url(), body, out, from);
     if (what === undefined) return false;
     this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what)}. It was not sent. Do not try that again.`, DECLINED.ruledOut);
     return true;

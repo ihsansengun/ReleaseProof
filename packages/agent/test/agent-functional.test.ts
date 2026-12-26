@@ -17,12 +17,12 @@ import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/bro
 import { changedNothing, changedOf, doesSomething, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { emptiesBasket, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
+import { doneBy, emptiesBasket, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToOne, writesToSomebody, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, holdsMessage, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToOne, writesToSomebody, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -1738,31 +1738,32 @@ test("a ban in words that code does not read is held on the model's reading, als
   try {
     const { outcome, report, text, after } = await play(shop.baseUrl, words, script(), { brief: { ruledOut: [{ what: "purchase", words: "Ordering is not allowed." }, { what: "message", words: "Do not write to us" }, { what: "purchase", words: "not allowed" }] } });
     assert.equal(outcome.stopped, undefined);
-    assert.match(after(0), /^- Held by code, as the instructions ask for it: order and pay for nothing\.$/m);
-    assert.match(after(0), /^- Held by code, though the words named for it were not found in the instructions: write to nobody\.$/m);
+    assert.match(after(0), /^- Ruled out by the instructions: order and pay for nothing\. Code holds the usual buttons and requests for this and cannot know every one, so keep to it yourself as well\.$/m);
+    assert.match(after(0), /^- Taken as ruled out as well, though the words named for it were not found in the instructions: write to nobody\. Code holds the usual buttons and requests for this\.$/m);
     assert.match(after(2), /the instructions for this test are to order and pay for nothing/);
     assert.deepEqual(shop.writes(), []);
     assert.deepEqual(report.agent.brief.ruledOut, [{ what: "purchase", words: "Ordering is not allowed." }, { what: "message" }]);
     assert.deepEqual(report.agent.brief.ruledOutUnfound, ["message"]);
-    assert.match(text, /^Held by code, as the instructions were read: order and pay for nothing \("Ordering is not allowed\."\); write to nobody\.$/m);
-    assert.match(text, /^The words named for this were not found in the instructions, and code held it all the same: write to nobody\.$/m);
+    assert.match(text, /^Ruled out, as the instructions were read: order and pay for nothing \("Ordering is not allowed\."\); write to nobody\. Code holds the usual buttons and requests for this, and cannot know every one\.$/m);
+    assert.match(text, /^The words named for this were not found in the instructions, and it was taken as ruled out all the same: write to nobody\.$/m);
+    assert.doesNotMatch(`${text}\n${after(0)}`, /Held by code/, "it is never said that every one is held");
     assert.doesNotMatch(text, /did not hold/);
     // What code reads by itself has no words of a model's.
     const plain = await play(shop.baseUrl, "- Do not place orders\n- Look around", [() => end()]);
-    assert.match(plain.text, /^Held by code, as the instructions were read: order and pay for nothing\.$/m);
+    assert.match(plain.text, /^Ruled out, as the instructions were read: order and pay for nothing\. Code holds the usual buttons and requests for this, and cannot know every one\.$/m);
     // Forms as a whole, on words nobody wrote.
     const forms = await play(shop.baseUrl, "Look around.", [() => end()], { brief: { ruledOut: [{ what: "forms", words: "send nothing" }] } });
     assert.equal(forms.report.agent.brief.noFormSubmission, true);
     assert.match(forms.after(0), /^- Held by code, though the words named for it were not found in the instructions: submit no form\.$/m);
-    assert.match(forms.text, /^The words named for this were not found in the instructions, and code held it all the same: submit no form\.$/m);
+    assert.match(forms.text, /^The words named for this were not found in the instructions, and it was taken as ruled out all the same: submit no form\.$/m);
     // What may be meant for the whole test, or for a case of it, is told of and not held.
     const perhaps = await play(shop.baseUrl, "Buy the cheapest item. If the page asks for real money, do not pay.", [() => end()]);
     assert.match(perhaps.after(0), /^- Perhaps ruled out as well, in a case or in part, and not held by code: order and pay for nothing\. Keep to what the instructions say of it\.$/m);
     assert.match(perhaps.text, /^The instructions may also rule this out, in a case or in part\. Code did not hold it, and the agent was told so: order and pay for nothing\.$/m);
     assert.deepEqual(perhaps.report.agent.brief.ruledOutPerhaps, ["purchase"]);
-    assert.doesNotMatch(perhaps.text, /^Held by code/m);
+    assert.doesNotMatch(perhaps.text, /^(Held by code|Ruled out)/m);
     const none = await play(shop.baseUrl, "Look around.", [() => end()]);
-    assert.doesNotMatch(none.text, /Held by code|may also rule/);
+    assert.doesNotMatch(none.text, /Held by code|Ruled out|may also rule/);
     assert.equal("ruledOut" in none.report.agent.brief, false);
   } finally {
     await shop.close();
@@ -2008,6 +2009,112 @@ test("an address says what is done there, and a step on the way or a list of wha
   assert.equal(paying("/buy-now?id=12", { ...there, opens: true, pressed: [] }, "GET"), true);
 });
 
+test("what is ruled out is not done by the ordinary buttons for it that say it in other words", () => {
+  const held: Record<string, string[]> = {
+    purchase: ["Book this room", "Book a table", "Book the 9:30 slot", "Book appointment", "Book online", "Order this", "Order online", "Pre-order", "Pre-order now", "Request booking", "Request a booking", "Make a reservation", "Schedule an appointment", "Donate", "Donate now", "Get it now"],
+    basket: ["Pre-order", "Preorder now"],
+    newsletter: ["Join our list", "Join the list", "Join our email list", "Keep me posted", "Keep me updated", "Notify me", "Stay in touch", "Get 10% off", "Get our latest news", "Get updates by e-mail", "Send me offers"],
+    message: ["Get in touch", "Request a call", "Request a callback", "Call me back", "Ask a question"],
+  };
+  for (const [what, names] of Object.entries(held)) for (const name of names) assert.equal(doneBy([name], [what as RuledOut]), what, `${what}: ${name}`);
+  // What only looks like one of them.
+  const free: Record<string, string[]> = {
+    purchase: ["Order by price", "Order history", "Your orders", "Book reviews", "Books", "Bookmark", "Our donors", "Guest book", "Get it on your phone"],
+    basket: ["Order history", "Order by price"],
+    newsletter: ["Price list", "Add to wish list", "Get directions", "Get a quote", "20% off", "Notifications"],
+    message: ["Touch to zoom", "Questions and answers", "Phone numbers"],
+    // Under this one the request that would make an account is held, whatever is pressed for it: the button may only open the form.
+    account: ["Join now", "Get started"],
+  };
+  for (const [what, names] of Object.entries(free)) for (const name of names) assert.equal(doneBy([name], [what as RuledOut]), undefined, `${what}: ${name}`);
+  // What is asked for in the instructions is read by the words it was always read by.
+  assert.deepEqual(ruledOutIn("Do not book anything. Press Book this room."), ["purchase"]);
+});
+
+test("the name of a change says what it does behind a button that goes on", () => {
+  const goesOn = { page: "basket Your basket", opens: false, pressed: ["Continue"] };
+  const by = (what: RuledOut, name: string, pressed = goesOn.pressed) => [JSON.stringify({ query: `mutation { ${name}(id: 1) { id } }` }), JSON.stringify({ operationName: name, extensions: { persistedQuery: { sha256Hash: "a" } } })].map((body) => sentFor("POST", "http://x/graphql", body, [what], { ...goesOn, pressed }));
+  for (const [what, names] of Object.entries({
+    purchase: ["orderCreate", "createOrder", "submitOrder", "placeOrder", "newOrder", "bookingCreate", "createReservation", "makeBooking", "createAppointment"],
+    account: ["customerCreate", "createCustomer", "registerUser", "accountCreate", "membershipCreate"],
+    message: ["leadCreate", "submitForm", "formSubmit", "sendEmail", "requestCallback", "contactFormSubmit"],
+    newsletter: ["marketingOptIn", "subscribeEmail", "waitlistJoin"],
+  })) for (const name of names) assert.deepEqual(by(what as RuledOut, name), [what, what], `${what}: ${name}`);
+  // A step on the way, and what is about an order and makes none.
+  for (const name of ["orderAddressUpdate", "createPaymentIntent", "draftOrderCreate", "createPaymentSession", "orderNoteUpdate", "customerAddressUpdate"]) assert.deepEqual(by("purchase", name), [undefined, undefined], name);
+});
+
+test("no request gives the website one of the test's people where the instructions say to make no account", () => {
+  const to = (address: string, gives: "password" | "address" | undefined, pressed: string[] = ["Submit"], body = "", more: Partial<Parameters<typeof sentFor>[4] & object> = {}, method = "POST") => sentFor(method, `http://x${address}`, body, ["account"], { page: "", opens: false, pressed, gives, ...more });
+  // Whatever the button and the address are called.
+  for (const address of ["/join", "/onboarding", "/start", "/members", "/", "/api/v1/x", "/people/5", "/checkout", "/customer"]) assert.equal(to(address, "password"), "account", address);
+  for (const address of ["/join", "/onboarding", "/start", "/magic-link", "/login", "/auth/email", "/"]) assert.equal(to(address, "address"), "account", address);
+  assert.equal(to("/start?email=a", "address", ["Go"], "", {}, "GET"), "account", "also as an address that is asked for");
+  // To sign in is no account made, where the request or the button says so, and nothing says the other.
+  for (const address of ["/login", "/sign-in", "/api/session", "/auth/signin/credentials"]) assert.equal(to(address, "password"), undefined, address);
+  assert.equal(to("/me", "password", ["Log in"]), undefined);
+  assert.equal(to("/me", "password", ["Create account"]), "account");
+  assert.equal(to("/login-or-register", "password", ["Sign in"]), "account");
+  assert.equal(to("/graphql", "password", ["Go"], JSON.stringify({ operationName: "SignIn", query: "mutation SignIn { ok }" })), undefined);
+  // An address alone is what a guest, a message or a newsletter gives as well.
+  for (const address of ["/checkout/guest", "/api/orders", "/cart/email", "/bookings", "/contact", "/newsletter", "/api/check-email", "/email-available"]) assert.equal(to(address, "address"), undefined, address);
+  assert.equal(to("/", "address", ["Place order"]), undefined);
+  assert.equal(to("/api/forms/5", "address", ["Submit"], "", { says: "message" }), undefined, "it holds a message");
+  assert.equal(to("/checkout", "address", ["Create account and pay"]), "account");
+  assert.equal(to("/start", "address", ["Next"], "", { says: "message" }), undefined);
+  assert.equal(to("/join", "address", ["Next"], "", { says: "message" }), "account");
+  assert.equal(to("/start?next=/checkout", "address"), "account", "where it leads afterwards says nothing of it");
+  // A request that holds none of them is judged by its words, as it was.
+  assert.equal(to("/start", undefined), undefined);
+  assert.equal(to("/register", undefined), "account");
+  assert.equal(sentFor("POST", "http://x/join", "", ["basket"], { page: "", opens: false, pressed: [], gives: "password" }), undefined);
+});
+
+test("no request takes a message along where the instructions say to write to nobody", () => {
+  const to = (address: string, says: "message" | "text" | undefined, more: Partial<Parameters<typeof sentFor>[4] & object> = {}) => sentFor("POST", `http://x${address}`, "", ["message"], { page: "", opens: false, pressed: ["Submit"], says, ...more });
+  for (const address of ["/api/forms/5", "/f/abc", "/", "/submit"]) assert.equal(to(address, "message"), "message", address);
+  // A name that many a field has says it where the address or the page speaks of a form or of writing.
+  assert.equal(to("/api/forms/5", "text"), "message");
+  assert.equal(to("/x", "text", { page: "support Write to us" }), "message");
+  assert.equal(to("/x", "text", { page: "Contact us" }), "message");
+  assert.equal(to("/todos", "text"), undefined);
+  // What goes with an order, a booking or a sign-up is no message to somebody.
+  for (const address of ["/checkout", "/api/orders/5/note", "/cart", "/bookings"]) assert.equal(to(address, "message"), undefined, address);
+  assert.equal(to("/api/x", "message", { pressed: ["Place order"] }), undefined);
+  assert.equal(to("/api/x", "message", { gives: "password" }), undefined);
+  assert.equal(to("/api/forms/5", undefined), undefined);
+});
+
+test("what a request gives the website is told by what it holds", () => {
+  const run = new Safeguards("functional");
+  run.issue("ann-1@example.com");
+  run.enters("Rp-secret-1");
+  const gives = (body: string, address = "http://x/a") => run.gives(new URL(address), body);
+  assert.equal(gives("email=ann-1%40example.com&password=Rp-secret-1"), "password");
+  assert.equal(gives(JSON.stringify({ user: { email: "ann-1@example.com" }, z: "Rp-secret-1" })), "password", "by what was entered, whatever the field is called");
+  assert.equal(gives("email=ann-1%40example.com"), "address");
+  assert.equal(gives("", "http://x/a?email=ann-1%40example.com"), "address");
+  assert.equal(gives("username=ann&password=Rp-secret-1"), "password", "a website that asks for no address");
+  assert.equal(gives("password=Rp-secret-1"), undefined);
+  assert.equal(gives("name=ann&city=x"), undefined);
+  // It stays one of the test's people once it is counted.
+  run.admitAccount("ann-1@example.com", { address: "x", scenario: "s", attempt: "first" as never, step: 1 });
+  assert.equal(gives("email=ann-1%40example.com&password=Rp-secret-1"), "password");
+  // Whom the website's own people are, the manifest says: signing in as one makes nobody.
+  run.declare("tester@example.org");
+  assert.equal(gives("username=tester@example.org&password=Rp-secret-1"), undefined);
+
+  const says = (body: string, fields: { type: string; text: string; value: string }[] = []) => holdsMessage(new URL("http://x/f"), body, fields);
+  for (const body of ["name=A&message=Hello+there", "enquiry=Hello", JSON.stringify({ data: { question: "Do you open on Sunday?" } }), "comments=Nice"]) assert.equal(says(body), "message", body);
+  for (const body of ["text=Hello+there", JSON.stringify({ note: { body: "Hello" } }), "content=Hello"]) assert.equal(says(body), "text", body);
+  for (const body of ["name=Ann", "message=", "message=5", "question=q1", ""]) assert.equal(says(body), undefined, body);
+  // A form service calls its fields by numbers: what the field is called on the page tells.
+  const field = { type: "textarea", text: "field_3 Your message", value: "Hello there" };
+  assert.equal(says("field_3=Hello+there", [field]), "message");
+  assert.equal(says("field_3=Hello+there", [{ ...field, text: "field_3 Your address" }]), undefined);
+  assert.equal(says("field_1=5", [field]), undefined, "it is not sent along");
+});
+
 // ---- a whole test, with a scripted model --------------------------------------------------------------------------
 
 type Turn = Parameters<NonNullable<Driver["converse"]>>[0];
@@ -2250,11 +2357,60 @@ test("what else the instructions rule out is held by code in the whole test, and
   const shop = await site((_, response) => page(response, `<h1>Shop</h1><button onclick="fetch('/basket', { method: 'POST' })">Add to basket</button><form method="post" action="/contact"><label>Message <input name="m"></label><button>Send</button></form>`));
   try {
     const { report, text, after } = await play(shop.baseUrl, "Send the contact form. Do not add anything to the basket.", [look, press("Add to basket"), look, (turn) => enter(turn, /textbox "Message"/, "Hello\n"), () => end()], { brief: { otherLimits: ["Do not add anything to the basket."] } });
-    assert.match(after(0), /^- Held by code, as the instructions ask for it: add nothing to the basket\.$/m);
+    assert.match(after(0), /^- Ruled out by the instructions: add nothing to the basket\. Code holds/m);
     assert.match(after(2), /the instructions for this test are to add nothing to the basket/);
     assert.deepEqual(shop.writes().map(({ path }) => path), ["/contact"]);
     assert.equal(report.agent.changed!.forms.length, 1);
     assert.match(text, /^- Step \d+: Something was not done or sent: the instructions for this test rule it out\.$/m);
+  } finally {
+    await shop.close();
+  }
+});
+
+test("what the instructions rule out is held behind a button and an address of any name, and the report says no more than that", async () => {
+  const fields = `<label>Email <input name="email"></label><label>Password <input name="p" type="password"></label>`;
+  const shop = await site((hit, response) => {
+    if (hit.path === "/join-us") return page(response, `<h1>Become a member</h1><form method="post" action="/onboarding">${fields}<button>Get started</button></form>`);
+    if (hit.path === "/account-by-script") return page(response, `<h1>Members</h1>${fields}<button onclick="fetch('/api/v1/people', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ e: document.querySelector('[name=email]').value, s: document.querySelector('[name=p]').value }) })">Continue</button>`);
+    if (hit.path === "/write") return page(response, `<h1>Contact us</h1><form method="post" action="/api/forms/5"><label>Name <input name="f1"></label><label>Your message <textarea name="f2"></textarea></label><button>Submit</button></form>`);
+    return page(response, `<h1>Shop</h1><form method="post" action="/lists/5"><label>Email <input name="email"></label><button>Go</button></form><form method="post" action="/rooms/5"><button>Book this room</button></form>
+      <button onclick="fetch('/graphql', { method: 'POST', body: JSON.stringify({ query: 'mutation { orderCreate { id } }' }) })">Continue</button><form method="post" action="/preferences"><button>Save</button></form>`);
+  });
+  try {
+    const told = async (instructions: string, script: Line[]) => play(shop.baseUrl, instructions, [...script, () => end()]);
+    const stopped = /that the run stopped: the instructions for this test are to /;
+    const joins = await told("Look at the page. Do not create an account.", [go("/join-us"), withAccount("Get started")]);
+    assert.match(joins.after(2), new RegExp(`${stopped.source}make no account\\.`));
+    const byScript = await told("Look at the page. Do not create an account.", [go("/account-by-script"), withAccount("Continue")]);
+    assert.match(byScript.after(2), new RegExp(`${stopped.source}make no account\\.`));
+    const writes = await told("Look at the page. Do not send any messages.", [go("/write"), (turn) => [...enter(turn, /textbox "Name"/, "Ann"), ...enter(turn, /textbox "Your message"/, "Hello there"), use("left_click", at(refIn(turn, /button "Submit"/)))]]);
+    assert.match(writes.after(2), new RegExp(`${stopped.source}write to nobody\\.`));
+    const subscribes = await told("Look at the shop. Do not subscribe to the newsletter.", [look, (turn) => enter(turn, /textbox "Email"/, "{{secret:account1.email}}\n")]);
+    assert.match(subscribes.after(2), new RegExp(`${stopped.source}subscribe to nothing\\.`));
+    const books = await told("Look at the shop. Do not book anything.", [look, press("Book this room")]);
+    assert.match(books.after(2), /^Not clicked: the instructions for this test are to order and pay for nothing\. Nothing was pressed\.$/m);
+    const orders = await told("Look at the shop. Don't place an order.", [look, press("Continue"), look, press("Save")]);
+    assert.match(orders.after(2), new RegExp(`${stopped.source}order and pay for nothing\\.`));
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/preferences"], "and what nobody ruled out goes on");
+    for (const { report } of [joins, byScript, writes, subscribes, books]) assert.deepEqual([report.agent.changed!.accounts, report.agent.changed!.forms, report.agent.changed!.others], [[], [], []]);
+    assert.match(joins.text, /^Ruled out, as the instructions were read: make no account\. Code holds the usual buttons and requests for this, and cannot know every one\.$/m);
+    assert.match(orders.text, /^The instructions rule this out: order and pay for nothing\. Code holds the usual buttons and requests for it and cannot know every one, so look here for one that did it all the same\.$/m);
+    assert.doesNotMatch(joins.text, /look here for one/, "nothing was sent");
+  } finally {
+    await shop.close();
+  }
+});
+
+test("where no account was to be made, an address may go to the checkout as a guest's, and the report says so beside it", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Checkout</h1><form method="post" action="/checkout/guest"><label>Email <input name="email"></label><button>Continue as a guest</button></form>`));
+  try {
+    const { report, text } = await play(shop.baseUrl, "Go through the checkout as a guest. Do not create an account.", [look, (turn) => [...enter(turn, /textbox "Email"/, "{{secret:account1.email}}"), use("left_click", at(refIn(turn, /button "Continue as a guest"/)))], () => end()]);
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/checkout/guest"]);
+    assert.equal(report.agent.changed!.accounts.length, 1);
+    assert.match(text, /^The instructions say to make no account\. Code let the above through, since its words speak of signing in or of something else that an address is given for, such as an order as a guest\. Whether the website made an account of it is not known\.$/m);
+    // Where nobody ruled it out, nothing is said of that.
+    const allowed = await play(shop.baseUrl, "Go through the checkout as a guest.", [look, (turn) => [...enter(turn, /textbox "Email"/, "{{secret:account1.email}}"), use("left_click", at(refIn(turn, /button "Continue as a guest"/)))], () => end()]);
+    assert.doesNotMatch(allowed.text, /say to make no account|look here for one/);
   } finally {
     await shop.close();
   }
