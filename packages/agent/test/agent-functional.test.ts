@@ -1241,7 +1241,7 @@ test("a page for writing to somebody is known by its heading as well, and the ne
   const shop = await site((hit, response) => {
     if (hit.method === "POST") return page(response, "<h1>Done</h1>");
     if (hit.path === "/ask/5") return page(response, `<h1>Write to Anna</h1>${send("/api/threads", "Go")}${send("/basket/lines", "Take one")}<form method="post" action="/basket"><button>Take two</button></form><form method="post" action="/session"><label>Password <input name="password" type="password"></label><button>Sign in</button></form><a href="/">Home</a>`);
-    if (hit.path === "/steps") return page(response, `<h1>Anna Kay</h1><div id="m"><button onclick="history.pushState({}, '', '/steps/check'); m.innerHTML = more.innerHTML">Next</button><button onclick="history.pushState({}, '', '/'); m.innerHTML = more.innerHTML">Close</button></div><template id="more">${send("/api/threads", "Looks good")}</template>`);
+    if (hit.path === "/steps") return page(response, `<h1>Anna Kay</h1><div id="m"><button onclick="history.pushState({}, '', '/steps/address'); m.innerHTML = more.innerHTML">Next</button><button onclick="history.pushState({}, '', '/'); m.innerHTML = more.innerHTML">Close</button></div><template id="more">${send("/api/threads", "Looks good")}</template>`);
     if (hit.path === "/help") return page(response, `<h1>Contact support</h1>${send("/api/help", "Go")}`);
     return page(response, `<h1>Mug</h1><a href="/steps">Contact seller</a>${send("/api/saved", "Save")}`);
   });
@@ -1274,7 +1274,7 @@ test("a page for writing to somebody is known by its heading as well, and the ne
     // The next step has an address of its own, and no heading.
     await click("Contact seller", "link");
     await click("Next");
-    assert.equal(new URL(at.session.page.url()).pathname, "/steps/check");
+    assert.equal(new URL(at.session.page.url()).pathname, "/steps/address");
     await click("Looks good");
     assert.equal(sent().length, 5);
     // What only closes it leads back to a page like any other.
