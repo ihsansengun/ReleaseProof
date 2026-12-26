@@ -2466,9 +2466,10 @@ export class AgentBrowser {
     return this.acted("fill", done, await this.describe(element), async (done) => {
       const holds = await this.heldBy(element);
       if (holds?.parted) return done + this.partsOf(holds.parted, holds.value);
+      if (!holds || !before || holds.value !== before.value) return done;
+      if (before.fixed && holds.fixed) return "Nothing was typed into the field: it is read-only, and holds what it did before. The page heard the keys: see what it did.";
       // What a line break set off may have emptied the field again: then nothing is said of it.
-      if (!holds || !before || pieces.length > 1 || holds.value !== before.value) return done;
-      return holds.fixed ? "Nothing was typed: the field is read-only, and holds what it did before. The page heard the keys: see what it did." : `${done} The field holds what it did before.`;
+      return pieces.length > 1 ? done : `${done} The field holds what it did before.`;
     });
   }
 

@@ -233,11 +233,11 @@ const KEEPS = ["Binders", "Cabin", "Work", "Archive", "Deleted scenes", "Payslip
 const BASKET = { font: `<i class="fa fa-trash" style="display:inline-block;width:20px;height:20px"></i>`, drawing: `<svg aria-label="Delete" role="img" width="20" height="20"><rect width="20" height="20"/></svg>`, sign: `<i class="material-icons" style="font-family:'Material Icons';display:inline-block;width:20px;height:20px;overflow:hidden">delete</i>` };
 const DROP_HERE = `<p style="margin:0;height:36px">Drop here</p>`;
 /** What a wide picture says that is drawn along, or a place something is let go at: a promise the page makes, and words that say what is done there. */
-const PROMISES = ["Free returns. Cancel any time", "Cancel at any time.", "<b>Free returns</b><p>Cancel anytime, with no questions asked</p>"], NO_PROMISES = ["Slide to cancel any time", "Cancel any time. Delete it here", "Cancel any order", "Cancel any time you let go here"];
+const PROMISES = ["Free returns. Cancel any time", "Cancel at any time.", "<b>Free returns</b><p>Cancel anytime, with no questions asked</p>"], NO_PROMISES = ["Slide to cancel any time", "Cancel any time. Delete it here", "Cancel any order", "Cancel any time you let go here", "Cancel any time: let it go here"];
 const FIELDS = {
   Turns: `onfocus="this.type = 'date'"`, "Turns back": `type="date" onfocus="this.type = 'text'"`,
   Moved: `type="date" oninput="setTimeout(() => { this.value = '2027-01-05'; }, 60)"`, Emptied: `type="date" oninput="setTimeout(() => { this.value = ''; }, 60)"`,
-  Fixed: `readonly value="Pick a day"`, Deaf: `value="Seven" onkeydown="event.preventDefault()"`, Digits: `oninput="this.value = this.value.replace(/[^0-9]/g, '')"`, Capitals: `oninput="this.value = this.value.toUpperCase()"`,
+  Fixed: `readonly value="Pick a day"`, Sent: `onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.value = ''; this.readOnly = true; }"`, Deaf: `value="Seven" onkeydown="event.preventDefault()"`, Digits: `oninput="this.value = this.value.replace(/[^0-9]/g, '')"`, Capitals: `oninput="this.value = this.value.toUpperCase()"`,
   First: `type="date" value="2026-12-31" onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.querySelector('[aria-label=Second]').focus(); }"`, Second: "", Held: `type="date" value="2026-12-31"`,
 };
 /** Places whose words say nothing of it, under a picture or in a part with a note that does: what the place is, and what is on it. */
@@ -1993,8 +1993,11 @@ describe("a test on the devices its brief names", () => {
       assert.match(one.said, /^Dragged from \(100, 130\) to \(100, \d+\)\.(?! \w)/, one.name);
     };
     for (const end of DRAG_ENDS) {
-      // On a phone the first two are no place for the finger, which comes first.
-      for (const kind of device.kind === "phone" ? ["shown", "changed"] : ["own", "part", "shown", "changed"]) await refused(`/drawn-${kind}-${end}`);
+      // One whose words lie right under the picture that is on top is known before anything is held. On a phone the second is no place for the finger either, which comes first.
+      const first = await drawn(`/drawn-own-${end}`);
+      assert.match(first.page, /Heard:(?! \w)/, `${first.name} ${first.page}`);
+      assert.match(first.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, first.name);
+      for (const kind of device.kind === "phone" ? ["shown", "changed"] : ["part", "shown", "changed"]) await refused(`/drawn-${kind}-${end}`);
       for (const kind of ["plain", "new"]) await done(`/drawn-${kind}-${end}`, /Heard: Held\. Let go on Album\./);
     }
     for (const startPath of ["/drawn-unread", "/drawn-short", "/drawn-moved"]) await refused(startPath);
@@ -2627,22 +2630,23 @@ describe("a test on the devices its brief names", () => {
 
   test("what is told of a field is what it holds once the page has calmed, and of one that took nothing that it did not", async () => {
     const WHOLE = /Not entered: this field takes a date written as 2027-01-31, and nothing else\./;
-    const steps: [string, "type" | "form_input", string, RegExp, string][] = [
+    const steps: Told[] = [
       // A field that comes to be another as it takes the focus is entered as that.
       ["Turns", "form_input", "2027-01-04", /^Entered a value in ref_\d+\. The field now holds 2027-01-04\./, "Turns is [2027-01-04]"], ["Turns back", "form_input", "4 Jan", /^Entered a value in ref_\d+\.(?! The field)/, "Turns back is [4 Jan]"],
       // One that the page changes a moment later.
       ["Moved", "type", "2027-01-04", /^Typed 10 characters\. The field now holds 2027-01-05\./, "Moved is [2027-01-05]"], ["Moved", "form_input", "2027-01-07", /^Entered a value in ref_\d+\. The field now holds 2027-01-05\./, "Moved is [2027-01-05]"],
       ["Emptied", "type", "2027-01-04", /^Typed 10 characters\. The field holds no whole date now\./, "Emptied is []"], ["Emptied", "form_input", "2027-01-04", /^Entered a value in ref_\d+\. The field holds no whole date now\./, "Emptied is []"],
       // One that takes no keys, one whose page takes them away, and ones that hold it in another form.
-      ["Fixed", "type", "Monday", /^Nothing was typed: the field is read-only, and holds what it did before\. The page heard the keys: see what it did\./, "Fixed is [Pick a day]"], ["Deaf", "type", "Eight", /^Typed 5 characters\. The field holds what it did before\./, "Deaf is [Seven]"],
+      ...["Monday", "Monday\nTuesday"].map((words): Told => ["Fixed", "type", words, /^Nothing was typed into the field: it is read-only, and holds what it did before\. The page heard the keys: see what it did\./, "Fixed is [Pick a day]"]), ["Sent", "type", "Monday\n", /^Typed 7 characters\.(?! )/, "Sent is []"], ["Deaf", "type", "Eight", /^Typed 5 characters\. The field holds what it did before\./, "Deaf is [Seven]"],
       ["Digits", "form_input", "4 Jan 27", /^Entered a value in ref_\d+\. The field now holds something else than was entered: see what it is\./, "Digits is [427]"], ["Capitals", "form_input", "ab1 2cd", /^Entered a value in ref_\d+\.(?! The field)/, "Capitals is [AB1 2CD]"], ["Capitals", "type", "x", /^Typed 1 characters\.(?! The field)/, "Capitals is [AB1 2CDX]"],
       // A whole date takes the place of the one before it, and is judged as that. What follows a line break goes where the page has gone on to.
       ["Held", "type", "2027-02-08", /^Typed 10 characters\. The field now holds 2027-02-08\./, "Held is [2027-02-08]"], ["First", "type", "2027-01-04\n2027-02-05", /^Typed 21 characters\. The field now holds 2027-01-04\./, "First is [2027-01-04] Second Second is [2027-02-05]"],
     ];
     const said: string[] = [];
     const pages: string[] = [];
-    await run({ devices: [wide()] }, [
-      ...[...steps, ["Turns", "form_input", "01/04/2027", WHOLE, "Turns is [2027-01-04]"] as const].flatMap(([name, how, value]): Line[] => [
+    // In two parts, as one run has only so many turns.
+    for (const part of [steps.slice(0, 9), [...steps.slice(9), ["Turns", "form_input", "2027-01-04"], ["Turns", "form_input", "01/04/2027"]] as const]) await run({ devices: [wide()] }, [
+      ...part.flatMap(([name, how, value]): Line[] => [
         () => [use("read_page", { filter: "all" })],
         (turn) => {
           const target = { type: "ref", ref: new RegExp(`"${name}"[^\\n]*\\[(ref_\\d+)\\]`).exec(wordsOf(turn))![1]! };
@@ -2676,6 +2680,7 @@ describe("a test on the devices its brief names", () => {
       const kept = await touched("/keeps", step);
       assert.match(kept.page, /Heard: touchstart touchend(?! \w)/, kept.said);
     }
+    type Told = [string, "type" | "form_input", string, RegExp, string];
     const drawn = (x: number, y: number, to: number) => touched("/still", use("left_click_drag", { from: at(x, y), target: at(x, to) }));
     assert.match((await drawn(100, 280, 120)).page, /Page at 0\./, "over the part no finger moves");
     assert.doesNotMatch((await drawn(100, 700, 400)).page, /Page at 0\./, "beside it");

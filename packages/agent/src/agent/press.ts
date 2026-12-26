@@ -96,7 +96,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     return now.holds(now.part, was.part) || now.holds(was.part, now.part) || (label !== null && label.control === was.el);
   });
   /** Which of these lines say that something is done where they stand. "Cancel any time", as a sentence of its own, is a promise the page makes, and is taken out of them first. */
-  const deeds = (lines) => alarms({ said: { own: lines.map((line) => line.replace(/(^|[^\\p{L}\\s]\\s*)cancel\\s+(at\\s+)?any\\s?time(?=\\s*($|[^\\p{L}\\s]))/giu, "$1 ")), around: [] } }).own;
+  const deeds = (lines) => alarms({ said: { own: lines.map((line) => line.replace(/(^|[^\\p{L}\\s]\\s*)cancel\\s+(at\\s+)?any\\s?time(?=\\s*($|[^\\p{L}\\s:]))/giu, "$1 ")), around: [] } }).own;
   const quiet = (now) => deeds([...now.alarms.own, ...now.alarms.around]).length + now.alarms.form.length === 0;
 
   const takesText = (el) => el instanceof Element && (el.isContentEditable || el.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));

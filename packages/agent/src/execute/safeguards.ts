@@ -1064,8 +1064,9 @@ export const READ_CONTROL = `
     const plain = [...new Set(names.map(squash))].filter((text) => text && !tells(text) && !(/^pay\\b/i.test(text) && lead.matches('[aria-pressed], [aria-checked], [role="radio"], [role="tab"], [role="option"]')));
     // What the page itself calls the control and what is drawn on it, in words: "List_deleteButton__3x" is "list delete button 3x".
     const apart = (text) => " " + text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase() + " ";
-    // Of a control that shows words, only what is named as its picture or as what it does: anything else that is noted of it ("data-handle") may be the thing it is about.
-    const kept = (node) => node.getAttributeNames().filter((one) => one.startsWith("data-") && (silent || node !== lead || /icon|glyph|symbol|sprite|action|command|method|operation|event|test|role|-(act|do|on|op|cmd|cy|qa)(-|$)/.test(one)));
+    // Of a control that shows words, what is named as its picture or as what it does, and what is one word, or ends in one
+    // as an address does. A longer name that is noted of it ("data-handle") may be that of the thing it is about.
+    const kept = (node) => node.getAttributeNames().filter((one) => one.startsWith("data-") && (silent || node !== lead || /icon|glyph|symbol|sprite|action|command|method|operation|event|handler|intent|function|click|toggle|confirm|endpoint|test|role|-(act|do|on|op|cmd|cy|qa)(-|$)/.test(one) || !/[a-z] .*[a-z]/.test(apart(attr(node, one).split(/[\\/#?]/).pop()))));
     const calls = (node) => [...attr(node, "class").split(/\\s+/), ...["id", "name", "icon", ...kept(node)].map((one) => attr(node, one)).filter((text) => text.length <= 80), ...(node.localName === "use" ? [attr(node, "href"), attr(node, "xlink:href")].map((address) => address.split(/[/#]/).pop()) : [])].filter(Boolean).map(apart);
     const other = / (chip|tag|token|filter|search|close|dismiss|dialog|modal|key|keypad|restore|undo|slash|off|arrow|auto) /;
     const bin = (words) => !other.test(words) && (/ (trash|garbage|dustbin|wastebasket|wastebin)\\d* | recycle bin | icon bin | bin icon /.test(words) || (/ delete /.test(words) && / (icon|anticon|mdi|outlined?|forever|sweep) /.test(words)));

@@ -1206,6 +1206,9 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "taken-off": `<button data-testid="taken-off" aria-label="Album 3" title="Remove from the list">${DRAWN}</button>`,
     "picture-by-its-name": `<button data-testid="picture-by-its-name" data-icon="trash">Album 3</button>`,
     "deed-by-its-name": `<button data-testid="deed-by-its-name" data-action="move-to-trash">Album 3</button>`,
+    "one-word-of-it": `<button data-testid="one-word-of-it" data-kind="trash-3">Album 3</button>`,
+    "where-it-goes": `<button data-testid="where-it-goes" data-url="/albums/3/trash">Album 3</button>`,
+    "what-hears-it": `<button data-testid="what-hears-it" data-handler="moveToTrash">Album 3</button>`,
     "no-words-but-that": `<button data-testid="no-words-but-that" data-kind="trash" aria-label="Album 3">${DRAWN}</button>`,
     "bin-of-a-refinement": `<button data-testid="bin-of-a-refinement"><i class="refinement-trash" ${small}></i></button>`,
     "more-than-a-folder": `<button data-testid="more-than-a-folder"><i class="fa fa-trash" ${small}></i> Deleted scenes of album 3</button>`,
@@ -1279,6 +1282,7 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "names-a-thing": `<button data-testid="names-a-thing" data-handle="steel-trash-can-30l">Quick view</button>`,
     "names-a-kind": `<button data-testid="names-a-kind" data-group="garbage-bags" aria-label="Show 12 kinds of bags">Show 12</button>`,
     "folder": `<button data-testid="folder"><i class="fa fa-trash" ${small}></i> Deleted items</button>`,
+    "names-a-page": `<button data-testid="names-a-page" data-url="/things/steel-trash-can">Quick view</button>`,
     "folder-counted": `<button data-testid="folder-counted" aria-label="Recently deleted (3)"><i class="fa fa-trash" ${small}></i></button>`,
     "other-state": `<button data-testid="other-state" title="Edit"><svg style="display:none"><title>Delete</title></svg>${DRAWN}</button>`,
   };
