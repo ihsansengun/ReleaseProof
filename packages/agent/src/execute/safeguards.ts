@@ -1080,8 +1080,12 @@ export const READ_CONTROL = `
     const called = [...path, ...inner].flatMap(calls);
     // Bulma draws its closing cross by the class "delete" and nothing else. A refinement is a filter that is set.
     const cross = (words) => / refinements? /.test(words) || words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
-    // The folder of what was deleted has a bin for its picture, and is only opened.
-    const settled = [name, ...plain].some((text) => /^${DELETED_THINGS}[^\\p{L}]*$/iu.test(text) || /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
+    // The folder of what was deleted has a bin for its picture, and is only opened: where it is called so by the words it shows or by its
+    // own label, and nothing else that is written of it, on it or by its page says another thing.
+    const folder = (text) => /^${DELETED_THINGS}( \\(?\\d+\\)?)?$/i.test(text) && !/^deleted[^a-z]*$/i.test(text);
+    const opened = [shown, squash(attr(lead, "aria-label"))].some(folder) && [shown, ...own, byId(lead, "aria-describedby"), attr(lead, "aria-description")].map(squash).filter(worded).every(folder)
+      && !signs.some((text) => /forever|sweep/.test(text)) && !called.some((words) => / (empty|clear|clean|delete|remove|purge|erase|destroy|forever|sweep) /.test(words));
+    const settled = opened || [name, ...plain].some((text) => /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
     // A file named as an icon is, not a photograph: trash.svg, icon-delete-white.png.
     const icon = (address) => !/^data:/i.test(address) && /^ (icons? )?(trash|bin|delete|garbage)( (icon|can|bin|outlined?|alt|solid|black|white|red|grey|gray|\\d+))* $/.test(apart(address.split(/[?#]/)[0].split("/").pop().replace(/\\.(svg|png|gif)$/i, "")));
     const drawn = /[\\u{1F5D1}\\u{1F6AE}]/u.test(shown) || signs.some((text) => /(^|_)delete(_|$)/.test(text) && !other.test(apart(text))) || called.some(bin) || files.some(icon);

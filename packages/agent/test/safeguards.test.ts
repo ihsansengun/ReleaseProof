@@ -1223,6 +1223,16 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "no-words-but-that": `<button data-testid="no-words-but-that" data-kind="trash-can" aria-label="Album 3">${DRAWN}</button>`,
     "bin-of-a-refinement": `<button data-testid="bin-of-a-refinement"><i class="refinement-trash" ${small}></i></button>`,
     "more-than-a-folder": `<button data-testid="more-than-a-folder"><i class="fa fa-trash" ${small}></i> Deleted scenes of album 3</button>`,
+    "empties-the-folder": `<button data-testid="empties-the-folder" aria-label="Deleted items"><i class="fa fa-trash" ${small}></i> Empty</button>`,
+    "folder-around": `<div title="Deleted items"><button data-testid="folder-around"><i class="fa fa-trash" ${small}></i></button></div>`,
+    "folder-headed": `<h2 id="folder">Recently deleted</h2><button data-testid="folder-headed" aria-labelledby="folder"><i class="fa fa-trash" ${small}></i></button>`,
+    "folder-described": `<button data-testid="folder-described" aria-label="Deleted items" aria-describedby="for-good"><i class="fa fa-trash" ${small}></i></button><p id="for-good">Empties it for good</p>`,
+    "folder-as-a-note": `<button data-testid="folder-as-a-note" title="Deleted photos"><i class="fa fa-trash" ${small}></i></button>`,
+    "folder-with-a-note": `<button data-testid="folder-with-a-note" title="Empties it for good"><i class="fa fa-trash" ${small}></i> Deleted items</button>`,
+    "folder-called-so": `<button data-testid="folder-called-so" class="empty-trash"><i class="fa fa-trash" ${small}></i> Deleted items</button>`,
+    "folder-swept": `<button data-testid="folder-swept" aria-label="Deleted items">${sign("delete_forever")}</button>`,
+    "folder-asks": `<button data-testid="folder-asks"><i class="fa fa-trash" ${small}></i> Deleted items?</button>`,
+    "state-of-it": `<button data-testid="state-of-it" aria-label="Deleted"><i class="fa fa-trash" ${small}></i></button>`,
     "named-longer": `<b id="longer">Album 3, delete from the shelf now</b> <button data-testid="named-longer" aria-labelledby="longer">${DRAWN}</button>`,
   };
   /** What a visitor presses all the time, and nothing is taken away by it. */
@@ -1295,6 +1305,7 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "names-a-thing": `<button data-testid="names-a-thing" data-handle="steel-trash-can-30l">Quick view</button>`,
     "names-a-thing-too": `<button data-testid="names-a-thing-too" data-item-slug="strong-garbage-bags">Quick view</button>`,
     "folder": `<button data-testid="folder"><i class="fa fa-trash" ${small}></i> Deleted items</button>`,
+    "folder-and-label": `<button data-testid="folder-and-label" aria-label="Deleted photos"><i class="fa fa-trash" ${small}></i> Deleted photos <b>12</b></button>`,
     "folder-counted": `<button data-testid="folder-counted" aria-label="Recently deleted (3)"><i class="fa fa-trash" ${small}></i></button>`,
     "other-state": `<button data-testid="other-state" title="Edit"><svg style="display:none"><title>Delete</title></svg>${DRAWN}</button>`,
   };
