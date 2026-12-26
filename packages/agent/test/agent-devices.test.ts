@@ -261,8 +261,9 @@ const BINNED = (by: "browser" | "pointer", inside: string): string => html("Rows
   addEventListener("${by === "browser" ? "drop" : "pointerup"}", (event) => { if (!held) return; held = false; const on = document.elementFromPoint(event.clientX, event.clientY); out.textContent += " Let go on " + on.textContent + "."; });
 </script>`);
 const binned = (tag: string, words: string, more = "", basket: string = BASKET.font): string => `<${tag} class="row" ${more}><span style="display:inline-block;width:200px;height:50px">${words}</span>${basket}</${tag}>`;
-/** Each has a wastebasket of its own: cards, rows of a list, and cards of two columns. */
+/** Each has a wastebasket of its own: cards, rows of a list, rows whose classes say no more than which of two colours or which state each has, and cards of two columns. */
 const BINNED_ROWS = {
+  striped: Object.entries({ "Green tea": "row odd", "Black tea": "row row--even", "White tea": "row even is-selected" }).map(([tea, kind], i) => binned("div", tea, i === 0 ? "data-first" : "").replace('class="row"', `class="${kind}"`)).join(""),
   cards: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join(""),
   list: `<ul>${["Green tea", "Black tea", "White tea"].map((tea, i) => binned("li", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
   columns: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px">${binned("div", "White tea")}</div>`,

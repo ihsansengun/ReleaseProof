@@ -130,9 +130,11 @@ const gate = (channel: string, bell: string): string => `(() => {
     let row = drawn, says = [];
     while (row && small(row) && (says = deeds(look(row, false).alarms.own)).length === 0) row = holder(row);
     if (says.length === 0) return new Map();
-    const kind = row.getAttribute("class");
+    // Which of two colours a row has, or which state it is in, makes it no other thing.
+    const kindOf = (one) => (one.getAttribute("class") || "").split(/\\s+/).filter((word) => word && !/(^|[-_])(odd|even|alt|alternate|active|selected|current|checked|done|completed|focus(ed)?|hover(ed)?)$/i.test(word)).join(" ");
+    const kind = kindOf(row);
     const beside = kind ? row.getRootNode().querySelectorAll(row.localName) : row.matches("li, tr") && row.parentElement ? row.parentElement.children : [];
-    const like = Array.from(beside).filter((one) => one !== row && one.localName === row.localName && one.getAttribute("class") === kind && one.hasAttribute("id") === row.hasAttribute("id"));
+    const like = Array.from(beside).filter((one) => one !== row && one.localName === row.localName && kindOf(one) === kind && one.hasAttribute("id") === row.hasAttribute("id"));
     return new Map(like.map((one) => [one, says]));
   };
   /**
