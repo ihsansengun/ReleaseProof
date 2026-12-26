@@ -6,7 +6,7 @@ checkout and see their orders on the account overview.
 ## Behaviour
 
 - Prices are in dollars. A cart's subtotal is the sum of price × quantity.
-- Payment is simulated, and the checkout page says so: card number
+- Payment is simulated, and the payment form says so: card number
   4242 4242 4242 4242 (spaces optional) is accepted and any other number is
   declined. No card is charged. An order is `paid` once its payment succeeds;
   a declined payment leaves the order `payment_failed` and the cart unchanged.
