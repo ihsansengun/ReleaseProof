@@ -243,12 +243,13 @@ const FIELDS = {
 /** Places whose words say nothing of it, under a picture or in a part with a note that does: what the place is, and what is on it. */
 const NOTED: Record<string, [attributes: string, inside: string]> = {
   font: ["", BASKET.font + DROP_HERE], drawing: ["", BASKET.drawing + DROP_HERE], sign: ["", BASKET.sign + DROP_HERE], title: [`title="Delete"`, DROP_HERE], label: [`role="region" aria-label="Delete photos"`, DROP_HERE],
-  farther: ["", `<div>${BASKET.font}</div><div>${DROP_HERE}</div>`], "in-two": [`title="Delete"`, `<div><div>${DROP_HERE}</div></div>`],
+  farther: ["", `<div>${BASKET.font}</div><div>${DROP_HERE}</div>`], "in-two": [`title="Delete"`, `<div><div>${DROP_HERE}</div></div>`], linked: [`title="Delete"`, `<a href="#here" style="display:block;height:40px">Drop here</a>`],
 };
 /** Places that are alike, and no such thing: a picture of something else, a harmless note, and a control of its own for that. */
 const NOTED_ELSE: Record<string, [attributes: string, inside: string]> = {
   upload: ["", `<i class="fa fa-cloud-upload" style="display:inline-block;width:20px;height:20px"></i>${DROP_HERE}`], order: [`title="Drag to put in order"`, DROP_HERE],
   button: ["", `<button type="button" title="Delete" style="float:right">\u00d7</button>${DROP_HERE}`], "button-sign": ["", `<button type="button" style="float:right">${BASKET.sign}</button>${DROP_HERE}`],
+  folder: ["", `<button type="button" title="Delete" style="float:right">\u00d7</button><a href="#work" style="display:block;width:200px;height:40px">Work</a>`],
 };
 /**
  * Things of one kind, the first of which is drawn. `by`: the browser's own dragging, or a pointer the page follows.

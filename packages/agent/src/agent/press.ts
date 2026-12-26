@@ -141,7 +141,6 @@ const gate = (channel: string, bell: string): string => `(() => {
    * names of those parts themselves count, not what the other rows have on them.
    */
   const pictured = (now) => {
-    if (now.within) return false;
     let row = false;
     for (let node = now.holder(now.el), left = 3; node && now.small(node) && left > 0; node = now.holder(node), left--) {
       const says = row ? ofItself(node) : deeds(look(node, false).alarms.own);
