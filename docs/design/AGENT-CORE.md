@@ -1092,7 +1092,7 @@ holds for it, and a read-only test is told and does exactly what it did before. 
     another person's e-mail address where the test typed it, where its field says to whom something goes, or where words
     that the test typed go along (`writesToStranger`). A page for that is known by the link that led to it, by its own
     heading, or as the next step that its script drew. It may be looked at, and nothing is sent from it that an action
-    sets off, but to sign in and to fill the basket. A delivery is no message, and the website's own service, its support,
+    sets off, but to sign in or up, where no message goes along, and to fill the basket. A delivery is no message, and the website's own service, its support,
     its general mailboxes and a guest's own address pass.
   - *A link.* One that only runs a script is the button it is. One to a place on its own page is not pressed where its
     words speak of any of this or of what the instructions rule out: the agent is told to scroll there.

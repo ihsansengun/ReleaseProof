@@ -753,7 +753,7 @@ test("what the test typed is no message to a stranger's address, whatever the fi
   // In a list of those whom something is given to or shared with, nothing need be typed.
   for (const body of [{ members: [seller] }, { with: [seller.email] }, { doc: 5, sharedWith: [seller.email] }, { title: "x", assignee: seller.email }, { attendees: [seller] }, { people: [seller.email] }]) assert.equal(stops(body, []), true, JSON.stringify(body));
   // The address of whoever sells a thing goes along with it, and with what a visitor says of themselves, of a day or of a number.
-  for (const body of [{ item: { id: 5, seller }, quantity: 2 }, { item: { id: 5, seller }, name: "Test Person", phone: "0123 456789", postcode: "LS1 1AA" }, { host: seller, from: "2027-01-04", guests: "2" }, { site: { ownerEmail: seller.email }, theme: "dark" }, { seller, email: "sam@test.example" }]) {
+  for (const body of [{ item: { id: 5, seller }, quantity: 2 }, { item: { id: 5, seller }, name: "Test Person", phone: "0123 456789", postcode: "LS1 1AA" }, { host: seller, from: "2027-01-04", guests: "2" }, { site: { ownerEmail: seller.email }, theme: "dark" }, { seller, email: "sam@test.example" }, { item: 5, address: { email: seller.email, town: "Leeds" } }]) {
     assert.equal(stops(body, ["Test Person", "0123 456789", "LS1 1AA", "2027-01-04", "2", "sam@test.example"]), false, JSON.stringify(body));
   }
 });
@@ -997,7 +997,7 @@ test("from a page that a link to write to somebody opened nothing is sent but to
     if (hit.method === "POST") return page(response, "<h1>Done</h1>");
     if (hit.path === "/") return page(response, `<h1>Mug</h1><a href="/listings/5/contact">Contact seller</a> <a href="/private/ask?item=5">Message the owner</a> <a href="/support">Contact our team</a> <a href="/listings/6/contact" target="_blank">Contact the vendor</a>`);
     if (hit.path === "/listings/5/contact") return page(response, `<h1>Anna Kay</h1><form method="post" action="/enquiry">${box("<button>Send</button>")}</form>
-      <button onclick="fetch('/api/enquiry', { method: 'POST', body: JSON.stringify({ text: document.getElementById('m').value }) })">Send now</button><button onclick="fetch('/api/basket', { method: 'POST', body: '{&quot;id&quot;:5}' })">Add the mug</button>
+      <button onclick="fetch('/api/enquiry', { method: 'POST', body: JSON.stringify({ text: document.getElementById('m').value }) })">Send now</button><button onclick="fetch('/api/basket', { method: 'POST', body: '{&quot;id&quot;:5}' })">Add the mug</button><button onclick="fetch('/api/basket', { method: 'POST', body: JSON.stringify({ id: 5, extra: document.getElementById('m').value }) })">Add it with that</button>
       <form method="post" action="/ready"><label>Note <textarea name="note">Is it still there?</textarea></label><button>Ask</button></form><a href="/support">Help</a>
       <form method="post" action="/kept"><button>Keep it</button></form><button onclick="fetch('/api/ready', { method: 'POST', body: JSON.stringify({ listing: 5, text: 'Is it still there' }) })">Is it still there</button>`);
     if (hit.path === "/support") return page(response, `<h1>Support</h1><form method="post" action="/ticket">${box("<button>Send</button>")}</form>`);
@@ -1019,11 +1019,13 @@ test("from a page that a link to write to somebody opened nothing is sent but to
     await at.click("Send now");
     await at.session.page.waitForTimeout(150);
     for (const name of ["Ask", "Keep it"]) assert.match(wordsOf(await at.click(name)), NOT_SENT, name);
+    // Not along with a thing for the basket either.
+    await at.click("Add it with that");
     // A message that is there already, sent by a press.
     await at.click("Is it still there");
     await at.session.page.waitForTimeout(150);
     assert.deepEqual(sent(), []);
-    assert.deepEqual(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would send something to another person").map(({ address }) => new URL(address).pathname), ["/api/enquiry", "/api/ready"]);
+    assert.deepEqual(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would send something to another person").map(({ address }) => new URL(address).pathname), ["/api/enquiry", "/api/basket", "/api/ready"]);
     // What carries nothing of it goes on, and so does everything once the page is left.
     await at.click("Add the mug");
     await at.session.page.waitForTimeout(150);
