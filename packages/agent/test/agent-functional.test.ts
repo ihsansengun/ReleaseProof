@@ -1920,7 +1920,7 @@ test("what they rule out is not done by a control, by a script, by an address or
     for (const [name, role] of [["Plus", "button"], ["Another", "button"], ["Take it", "link"]] as const) {
       const pressed = await at.click(name, role);
       assert.equal(pressed.error, true, name);
-      assert.equal(pressed.declined, "Something was not done or sent: the instructions for this test rule it out.", "listed for the report");
+      assert.equal(pressed.declined, "Something was not done or sent: the run took it for something the instructions rule out.", "listed for the report");
       assert.match(wordsOf(pressed), /Something was about to be sent that the run stopped: the instructions for this test are to add nothing to the basket\. It was not sent\./, name);
     }
     assert.deepEqual(shop.writes(), []);
@@ -2048,7 +2048,7 @@ test("such a link is held to what the instructions rule out, and under a ban on 
   const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["basket", "account"] } } });
   try {
     for (const name of ["Add to basket", "Add to cart"]) assert.match(wordsOf(await at.click(name, "link")), /^Not clicked: the instructions for this test are to add nothing to the basket\. Nothing was pressed\.$/m, name);
-    assert.match(wordsOf(await at.click("Create an account", "link")), /^Not clicked: the instructions for this test are to make no account\. Nothing was pressed\.$/m);
+    assert.match(wordsOf(await at.click("Create an account", "link")), /^Not clicked: the instructions for this test are to make no account, and code cannot always tell what makes one\. Nothing was pressed\.$/m);
     assert.deepEqual(shop.hits.filter((hit) => hit.method === "POST" || hit.path === "/take/12"), []);
     // A link to a page about it only shows the page.
     for (const [name, path] of [["View basket", "/basket"], ["Sign up", "/new"]] as const) {
@@ -2487,7 +2487,7 @@ test("what else the instructions rule out is held by code in the whole test, and
     assert.match(after(2), /the instructions for this test are to add nothing to the basket/);
     assert.deepEqual(shop.writes().map(({ path }) => path), ["/contact"]);
     assert.equal(report.agent.changed!.forms.length, 1);
-    assert.match(text, /^- Step \d+: Something was not done or sent: the instructions for this test rule it out\.$/m);
+    assert.match(text, /^- Step \d+: Something was not done or sent: the run took it for something the instructions rule out\.$/m);
   } finally {
     await shop.close();
   }
@@ -2506,9 +2506,9 @@ test("what the instructions rule out is held behind a button and an address of a
     const told = async (instructions: string, script: Line[]) => play(shop.baseUrl, instructions, [...script, () => end()]);
     const stopped = /that the run stopped: the instructions for this test are to /;
     const joins = await told("Look at the page. Do not create an account.", [go("/join-us"), withAccount("Get started")]);
-    assert.match(joins.after(2), new RegExp(`${stopped.source}make no account\\.`));
+    assert.match(joins.after(2), new RegExp(`${stopped.source}make no account, and code cannot always tell what makes one\\.`));
     const byScript = await told("Look at the page. Do not create an account.", [go("/account-by-script"), withAccount("Continue")]);
-    assert.match(byScript.after(2), new RegExp(`${stopped.source}make no account\\.`));
+    assert.match(byScript.after(2), new RegExp(`${stopped.source}make no account, and code cannot always tell what makes one\\.`));
     const writes = await told("Look at the page. Do not send any messages.", [go("/write"), (turn) => [...enter(turn, /textbox "Name"/, "Ann"), ...enter(turn, /textbox "Your message"/, "Hello there"), use("left_click", at(refIn(turn, /button "Submit"/)))]]);
     assert.match(writes.after(2), new RegExp(`${stopped.source}write to nobody\\.`));
     const subscribes = await told("Look at the shop. Do not subscribe to the newsletter.", [look, (turn) => enter(turn, /textbox "Email"/, "{{secret:account1.email}}\n")]);
@@ -2527,7 +2527,7 @@ test("what the instructions rule out is held behind a button and an address of a
   }
 });
 
-test("where no account was to be made and only an address is given, the reason says that code cannot tell, and a message sent by an address is held as well", async () => {
+test("where no account was to be made the reason says that code cannot always tell what makes one, and a message sent by an address is held as well", async () => {
   const email = `<label>Email <input name="email"></label>`;
   const shop = await site((hit, response) => {
     if (hit.path === "/quote") return page(response, `<h1>Ask for a quote</h1><form method="post" action="/quotes">${email}<button>Send me a quote</button></form>`);
@@ -2536,7 +2536,7 @@ test("where no account was to be made and only an address is given, the reason s
   });
   try {
     const quote = await play(shop.baseUrl, "Look at the page. Do not create an account.", [go("/quote"), (turn) => [...enter(turn, /textbox "Email"/, "{{secret:account1.email}}"), use("left_click", at(refIn(turn, /button "Send me a quote"/)))], () => end()]);
-    assert.match(quote.after(2), /that the run stopped: the instructions for this test are to make no account, and code cannot tell whether an address given here makes one\. It was not sent\./);
+    assert.match(quote.after(2), /that the run stopped: the instructions for this test are to make no account, and code cannot always tell what makes one\. It was not sent\./);
     const remark = await play(shop.baseUrl, "Look at the page. Do not send any messages.", [go("/write"), (turn) => [...enter(turn, /textbox "Your words"/, "Hello there"), use("left_click", at(refIn(turn, /button "Go"/)))], () => end()]);
     assert.match(remark.after(2), /that the run stopped: the instructions for this test are to write to nobody\. It was not sent\./);
     assert.deepEqual(shop.writes(), []);

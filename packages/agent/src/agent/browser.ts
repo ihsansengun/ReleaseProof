@@ -183,7 +183,7 @@ const DECLINED = {
   write: "A step was not carried out: it would have sent a write, and this test only reads.",
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
   window: "The page opened another window. Nothing was loaded in it, and it was closed: this test stays in one window.",
-  ruledOut: "Something was not done or sent: the instructions for this test rule it out.",
+  ruledOut: "Something was not done or sent: the run took it for something the instructions rule out.",
   again: "A form was not sent once more: opening the page that answered it again would have sent it a second time.",
   twice: "A control was not pressed: one step presses what may send something once at most.",
   password: "Something was not entered into a field: a password goes only into a password field, and only a made-up one is ever entered.",
@@ -2010,7 +2010,7 @@ export class AgentBrowser {
     };
     const what = sentFor(request.method(), request.url(), body, out, from);
     if (what === undefined) return false;
-    this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what, from.gives)}. It was not sent. Do not try that again.`, DECLINED.ruledOut);
+    this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what)}. It was not sent. Do not try that again.`, DECLINED.ruledOut);
     return true;
   }
 

@@ -472,6 +472,5 @@ export const actsAsOpened = (address: string): boolean => sentFor("GET", address
 export const ruledOutWords = (out: string): string => (out === BANS.forms ? "submit no form" : (ON_A_SITE[out as RuledOut]?.words ?? out));
 /** What the report says where the website was given one of the test's people although no account was to be made (`givesAccount`). */
 export const ACCOUNT_LET_THROUGH = "The instructions say to make no account. Code let the above through, since its words speak of signing in or of something else that an address is given for, such as an order as a guest. Whether the website made an account of it is not known.";
-/** What the agent is told of a step that would have done it. An address alone is given for much else than an account, so there it says that code cannot tell. */
-export const notDoneFor = (out: RuledOut, gives?: From["gives"]): string =>
-  `the instructions for this test are to ${ON_A_SITE[out].words}${out === "account" && gives === "address" ? ", and code cannot tell whether an address given here makes one" : ""}`;
+/** What the agent is told of a step that would have done it. An address and a password are given for much else than an account, so there it says that code cannot always tell. */
+export const notDoneFor = (out: RuledOut): string => `the instructions for this test are to ${ON_A_SITE[out].words}${out === "account" ? ", and code cannot always tell what makes one" : ""}`;
