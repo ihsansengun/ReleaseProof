@@ -312,6 +312,8 @@ const PERSONAL_NAME = /(?:^|[^a-z])(?:e ?mail|mail|correo|courriel|phone|tel|mob
 const PERSONAL_WORDS = /\b(?:e-?mail|correo|courriel|(?:tele)?phone|mobile number|pass ?(?:word|code|phrase)|pin|one-time code|(?:your|first|last|full|user) ?name|surname|street|(?:your|home|postal|billing|delivery) address|post ?code|postal code|zip code|date of birth|birthday|card number|(?:credit|debit) card|security code|secret|token)\b/i;
 /** Kinds of field a visitor fills in or chooses: a form that looks something up has one, and is more than hidden fields and a button. */
 const FILL_KINDS = ["text", "search", "number", "range", "date", "month", "week", "time", "datetime-local", "checkbox", "radio", "select"];
+/** What a field holds as it is compared with what was entered: a page may write it in capitals, or with other spaces. */
+const flat = (words: string): string => words.replace(/\s+/g, " ").trim().toLowerCase();
 /** What a field takes that the browser divides into parts of its own, and how that is written. */
 type Parts = { what: string; example: string };
 /**
@@ -2345,7 +2347,6 @@ export class AgentBrowser {
         return this.acted("fill", `Entered a value in ${target.ref}.`, await this.describe(element), async (done) => {
           const holds = await this.heldBy(element);
           if (holds?.parted) return value === "" && holds.value === "" ? done : done + this.partsOf(holds.parted, holds.value);
-          const flat = (words: string) => words.replace(/\s+/g, " ").trim().toLowerCase();
           return holds && flat(holds.value) !== flat(String(value)) ? `${done} The field now holds something else than was entered: see what it is.` : done;
         });
       }
@@ -2466,7 +2467,8 @@ export class AgentBrowser {
     return this.acted("fill", done, await this.describe(element), async (done) => {
       const holds = await this.heldBy(element);
       if (holds?.parted) return done + this.partsOf(holds.parted, holds.value);
-      if (!holds || !before || holds.value !== before.value) return done;
+      if (!holds || !before) return done;
+      if (holds.value !== before.value) return pieces.length > 1 || flat(holds.value).includes(flat(typed)) ? done : `${done} The field now holds something else than was typed: see what it is.`;
       if (before.fixed && holds.fixed) return "Nothing was typed into the field: it is read-only, and holds what it did before. The page heard the keys: see what it did.";
       // What a line break set off may have emptied the field again: then nothing is said of it.
       return pieces.length > 1 ? done : `${done} The field holds what it did before.`;
