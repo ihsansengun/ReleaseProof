@@ -267,12 +267,14 @@ const BINNED_ROWS = {
   list: `<ul>${["Green tea", "Black tea", "White tea"].map((tea, i) => binned("li", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
   columns: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px">${binned("div", "White tea")}</div>`,
 };
-/** The same, with a last one that is another thing: it alone has the picture, or a note as well, or is of another kind, or stands in a part that has such a note. */
+/** The same, with a last one that is another thing: it alone has the picture, or a note as well, or is of another kind, or stands in a part that has such a note; and parts that nothing marks as of one kind. */
 const BINNED_ELSE = {
   alone: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", "")).join("") + binned("div", "Drop here"),
   noted: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here", `title="Delete"`),
   other: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here").replace('class="row"', 'class="row last"'),
   named: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here", `id="last"`),
+  unmarked: ["Green tea", "Black tea", "Drop here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join(""),
+  beside: `<ul>${["Green tea", "Black tea", "Drop here"].map((tea, i) => binned(i < 2 ? "li" : "div", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
   within: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px" title="Delete">${binned("div", "White tea")}</div>`,
 };
 /** Folders beside each other, one of them where things are thrown away, and a part of the page headed so. The first is where the card may be let go. */
@@ -633,6 +635,7 @@ const PAGES: Record<string, string> = {
   }).map(([kind, [zone, more]]) => [`/drawn-${kind}-${end}`, DRAWN(end, zone!, more)]))),
   // The place cannot be read any more; it is another frame; the card is a tall one; the page of the card moves as that is drawn, and one lies in a frame between two pixels; and a harmless place that lies over something that deletes.
   "/drawn-unread": DRAWN("pointerup", `<form action="/found" style="height:60px">Album</form>`, `if (moves === 5) document.forms[0].insertAdjacentHTML("beforeend", '<input type="hidden" name="querySelectorAll">');`),
+  "/drawn-to-frame": DRAWN("pointerup", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`),
   "/drawn-frame": DRAWN("capture", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`),
   "/drawn-short": DRAWN("pointerup", "", BIN_SHOWN, place(20, 100, 300, 160)),
   "/drawn-moved": html("Moved", `<iframe src="/drawn-moves" title="Photos" style="${place(0, 0, 400, 500)};border:0"></iframe>`),
@@ -2180,6 +2183,22 @@ describe("a test on the devices its brief names", () => {
     }
   });
 
+  test("a page that did not hear the end of a drag may still hold it, wherever the frame that the end came to is by then", async () => {
+    const over = PressGate.prototype.over;
+    // The frame is moved away just as the gate is shut after the drag.
+    PressGate.prototype.over = async function (this: PressGate) {
+      const { page } = this as unknown as { page: import("playwright").Page };
+      await page.evaluate(() => { for (const frame of document.querySelectorAll("iframe")) frame.style.cssText += ";position:absolute;left:0;top:500px"; });
+      return over.call(this);
+    };
+    try {
+      const one = await orders("/drawn-to-frame", use("left_click_drag", { from: at(100, 130), target: at(100, 230) }));
+      assert.match(one.said, /^Not dragged [^]*it lies in another page than the drag began in[^]*The page may still be holding it\. Reload the page first: /, one.name);
+    } finally {
+      PressGate.prototype.over = over;
+    }
+  });
+
   /** Several steps on one page, each with the references the page's tree gave at first, and what each came to; then what the page says, and the test's outcome. */
   const goingOn = async (startPath: string, steps: ((refs: (words: string) => Block) => Block)[], device: BriefDraft["devices"][number]) => {
     const said: string[] = [];
@@ -2692,7 +2711,7 @@ describe("a test on the devices its brief names", () => {
       ...["Monday", "Monday\nTuesday"].map((words): Told => ["Fixed", "type", words, /^Nothing was typed into the field: it is read-only, and holds what it did before\. The page heard the keys: see what it did\./, "Fixed is [Pick a day]"]), ["Sent", "type", "Monday\n", /^Typed 7 characters\.(?! )/, "Sent is []"], ["Deaf", "type", "Eight", /^Typed 5 characters\. The field holds what it did before\./, "Deaf is [Seven]"],
       ["Digits", "form_input", "4 Jan 27", /^Entered a value in ref_\d+\. The field now holds something else than was entered: see what it is\./, "Digits is [427]"], ["Capitals", "form_input", "ab1 2cd", /^Entered a value in ref_\d+\.(?! The field)/, "Capitals is [AB1 2CD]"], ["Capitals", "type", "x", /^Typed 1 characters\.(?! The field)/, "Capitals is [AB1 2CDX]"],
       // A whole date takes the place of the one before it, and is judged as that. What follows a line break goes where the page has gone on to.
-      ["Held", "type", "2027-02-08", /^Typed 10 characters\. The field now holds 2027-02-08\./, "Held is [2027-02-08]"], ["First", "type", "2027-01-04\n2027-02-05", /^Typed 21 characters\. The field now holds 2027-01-04\./, "First is [2027-01-04] Second Second is [2027-02-05]"],
+      ["Held", "type", "2027-02-08", /^Typed 10 characters\. The field now holds 2027-02-08\./, "Held is [2027-02-08]"], ["Held", "form_input", "", /^Entered a value in ref_\d+\.(?! The field)/, "Held is []"], ["First", "type", "2027-01-04\n2027-02-05", /^Typed 21 characters\. The field now holds 2027-01-04\./, "First is [2027-01-04] Second Second is [2027-02-05]"],
     ];
     const said: string[] = [];
     const pages: string[] = [];
