@@ -1454,6 +1454,29 @@ function fieldsIn(body: string): [key: string, value: unknown][] {
   return (/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)]);
 }
 
+/** The fields that stand in a part of their own, by the names of both: "recipient id" in `{ recipient: { id: 5 } }` and in "recipient[id]=5". */
+function insideOf(url: URL, body: string): [name: string, value: unknown][] {
+  const found: [string, unknown][] = [];
+  const walk = (key: string, value: unknown, depth: number): void => {
+    if (value === null || typeof value !== "object" || depth > 8) return;
+    for (const [name, inner] of Object.entries(value)) {
+      if (Array.isArray(value)) walk(key, inner, depth + 1);
+      else if (inner !== null && typeof inner === "object") walk(name, inner, depth + 1);
+      else if (key !== "") found.push([`${key} ${name}`, inner]);
+    }
+  };
+  try {
+    walk("", JSON.parse(body), 0);
+  } catch {
+    // A form's body: its fields are read by their names below.
+  }
+  const written = [...url.searchParams, ...(found.length > 0 ? [] : fieldsIn(body))].flatMap(([key, value]): [string, unknown][] => {
+    const parts = key.split(/[[\]]+/).filter((part) => part !== "" && !/^\d+$/.test(part));
+    return parts.length > 1 ? [[parts.slice(-2).join(" "), value]] : [];
+  });
+  return [...written, ...found];
+}
+
 /** The fields at the top of what a write sends, in its address and in its body, by their names as written. */
 function topFieldsOf(url: URL, body: string): [key: string, value: unknown][] {
   const sent = [...url.searchParams] as [string, unknown][];
@@ -1821,6 +1844,14 @@ function carriesTyped(url: URL, body: string, typed: readonly string[]): boolean
   const all = [...values, evenly(decoded(url.pathname)), evenly(body)];
   return typed.flatMap(asSent).some((text) => text !== "" && (text.length < 4 ? values.includes(text) : all.some((one) => one.includes(text))));
 }
+/** Whether a write holds a message: in a field for one, or as words that were typed, where the field is not for what a visitor says of themselves. */
+function saysSomething(url: URL, body: string, typed: readonly string[]): boolean {
+  const texts = typed.filter((text) => /\p{L}\s+\S/u.test(text.trim())).flatMap(asSent);
+  return [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => {
+    const [name, said] = [words(innermost(key)), evenly(String(value ?? ""))];
+    return said !== "" && (SAID_IN.test(name) || (!NO_MESSAGE_IN.test(name) && texts.some((text) => said.includes(text))));
+  });
+}
 /** A text to be compared: with one space where there are several, and in small letters. */
 const evenly = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
 /** What was typed, as it may stand in a body, which is read byte by byte: as it was typed, and as its bytes read. */
@@ -1942,11 +1973,13 @@ const SAID_IN = /\b(message|text|body|comment|note|content|question|enquiry|inqu
  * test's own, or names no person.
  */
 export function writesToSomebody(url: URL, body: string, ours: (value: string) => boolean): boolean {
-  const fields = [...url.searchParams, ...fieldsIn(body)].map(([key, value]) => ({ name: words(innermost(key)).trim(), value: value === null || value === undefined ? "" : String(value).trim() })).filter(({ value }) => value !== "");
+  const read = (all: [string, unknown][]) => all.map(([key, value]) => ({ name: words(key).trim(), value: value === null || value === undefined ? "" : String(value).trim() })).filter(({ value }) => value !== "");
+  const fields = read([...url.searchParams, ...fieldsIn(body)].map(([key, value]): [string, unknown] => [innermost(key), value]));
+  const inside = read(insideOf(url, body));
   if (!fields.some(({ name }) => SAID_IN.test(name)) || fields.some(({ name }) => PLACE_FIELD.test(name) || /\baddress\b/i.test(name))) return false;
   if (fields.some(({ name, value }) => TO_MEMBER.test(name) && !ours(value))) return true;
-  if (fields.some(({ name, value }) => (NO_MESSAGE_FIELD.test(name) && !(/^from$/i.test(name) && ours(value))) || /\b(min|max|start|end|since|until|password)\b/i.test(name) || NUMBER_FIELD.test(name))) return false;
-  return fields.some(({ name, value }) => TO_ANYTHING.test(name) && !/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}/.test(value) && !ours(value));
+  if ([...fields, ...inside].some(({ name, value }) => (NO_MESSAGE_FIELD.test(name) && !(/^from$/i.test(name) && ours(value))) || /\b(min|max|start|end|since|until|password)\b/i.test(name) || NUMBER_FIELD.test(name))) return false;
+  return [...fields, ...inside].some(({ name, value }) => (TO_ANYTHING.test(name) || TO_MEMBER.test(name)) && !/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}/.test(value) && !ours(value));
 }
 
 /** The names of mailboxes that nobody in particular reads. */
@@ -3403,7 +3436,8 @@ export class SessionGuard {
    * the last two only where nothing that was typed is in it.
    */
   private mayGoFrom(url: URL, body: string, byAction: boolean): boolean {
-    if (this.run.holdsPassword(url, body)) return true;
+    // To sign in or up says nothing to anybody, where nothing is said in it.
+    if (this.run.holdsPassword(url, body)) return !saysSomething(url, body, this.typed);
     if (carriesTyped(url, body, [...(this.toSomebody?.typed ?? []), ...(this.headed ? this.typed : [])])) return false;
     return !byAction || this.basket?.fills(url.href, body) === true;
   }
@@ -3678,9 +3712,11 @@ export class SessionGuard {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
     const message = facts.fields.some(({ type, text, value }) => value.trim() !== "" && !["hidden", "submit", "button", "image", "reset", "checkbox", "radio", "select"].includes(type) && (type === "textarea" || MESSAGE_FIELD.test(words(text)) || this.toSomebody?.typed.includes(value)));
+    // A form to sign in or up with, and no more: one that a message goes along with is there for that.
+    const signs = facts.fields.some(({ type }) => type === "password") && !facts.fields.some(({ type, text, value }) => value.trim() !== "" && (type === "textarea" || (type !== "hidden" && MESSAGE_FIELD.test(words(text)))));
     const toBasket = facts.submits && facts.action !== null && this.basket?.fills(facts.action, "") === true;
     // To sign in, to open a page, to close what is open and to put a thing into the basket write to nobody.
-    if (this.mayChange && !plainLink && !(toBasket && !message) && !facts.fields.some(({ type }) => type === "password") && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
+    if (this.mayChange && !plainLink && !(toBasket && !message) && !signs && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
       const headed = (await located.evaluate(new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits)) as string[];
       if (headed.some((line) => writesToOne(line, host))) this.refuse("sends-to-others", "this form is there for writing to somebody else, as its heading or its name says. This run sends nothing to anyone.");
     }
@@ -3692,7 +3728,7 @@ export class SessionGuard {
       const foreign = strange.some((f) => !beside(f));
       if ((toOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
       if (this.mayChange && goesToSomebody(facts.fields, (value) => this.isOurs(value))) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
-      if (this.onPageToSomebody() && (message || (posts && !toBasket)) && !facts.fields.some(({ type }) => type === "password")) {
+      if (this.onPageToSomebody() && (message || (posts && !toBasket)) && !signs) {
         this.refuse("sends-to-others", "this page is there for writing to somebody else, as its heading or the link that led to it says, and nothing is sent from it but to sign in or to fill the basket.");
       }
     }

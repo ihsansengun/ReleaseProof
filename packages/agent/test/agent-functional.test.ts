@@ -747,10 +747,49 @@ test("what the test typed is no message to a stranger's address, whatever the fi
   }
 });
 
+test("on a page for writing to somebody signing up sends no message along, and by itself it is sent", async () => {
+  const field = (name: string, type = "text") => `<label>${name} <input name="${name.toLowerCase()}" type="${type}"></label>`;
+  const shop = await site((hit, response) => {
+    if (hit.method === "POST") return page(response, "<h1>Done</h1>");
+    if (hit.path === "/") return page(response, `<h1>Bicycle</h1><a href="/ask/5">Contact seller</a> <a href="/ask/6">Contact host</a>`);
+    if (hit.path === "/ask/5") return page(response, `<h1>Anna Kay</h1><form method="post" action="/ask/5">${field("Email", "email")}${field("Password", "password")}<label>Words <textarea name="more"></textarea></label><button>Send</button></form>
+      <button onclick="const read = (name) => document.querySelector('[name=' + name + ']').value; fetch('/api/ask', { method: 'POST', body: JSON.stringify({ email: read('email'), password: read('password'), more: read('more') }) })">Send now</button>`);
+    if (hit.path === "/ask/6") return sendTo(response, "/join");
+    return page(response, `<h1>Join first</h1><form method="post" action="/join">${field("Name")}${field("Email", "email")}${field("Password", "password")}<button>Join</button></form>`);
+  });
+  const accounts = madeUpAccounts();
+  const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
+  const fill = async (name: string, value: string) => assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(name, new RegExp(`textbox "${name}`)) }, value })).error, false, name);
+  const account = async () => {
+    await fill("Email", "{{secret:account1.email}}");
+    await fill("Password", "{{secret:account1.password}}");
+  };
+  try {
+    await at.click("Contact seller", "link");
+    await account();
+    await fill("Words", "Is it still there?");
+    assert.match(wordsOf(await at.click("Send")), NOT_SENT);
+    await at.click("Send now");
+    await at.session.page.waitForTimeout(150);
+    assert.deepEqual(shop.writes(), []);
+    await at.browser.run("navigate", { url: "/" });
+    await at.click("Contact host", "link");
+    await fill("Name", "Test Person");
+    await account();
+    assert.equal((await at.click("Join")).error, false);
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/join"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 test("a message to somebody by a user name or a number is known by its fields, also where a script sends it", async () => {
   const to = (body: unknown) => writesToSomebody(new URL("http://shop.localhost/x"), typeof body === "string" ? body : JSON.stringify(body), (one) => ["support", "Sam Test"].includes(one));
-  for (const body of [{ to: "anna_k", body: "Hello" }, { data: { recipientId: 51, message: "Hello" } }, { input: { toUserId: "u_51", text: "Hello" } }, "to=anna_k&body=Hello", { to: ["anna_k", "bob"], content: "Hello" }, { from: "Sam Test", to: "anna_k", message: "Hello" }]) assert.equal(to(body), true, JSON.stringify(body));
-  for (const body of [{ to: "support", body: "Hello" }, { from: "Station", to: "Airport", note: "Two bags" }, { to: "Test Person", street: "Main Street 1", message: "Ring twice" }, { to: "200", text: "garden", min_price: "100" }, { to: "2027-01-08", start: "2027-01-04", comment: "Holiday" }, { to: "anna_k" }, { to: "", body: "Hello" }, { listing: 5, text: "Hello" }, { username: "tester7", bio: "I like mugs", note: "x" }, "a=1", ""]) assert.equal(to(body), false, JSON.stringify(body));
+  for (const body of [{ to: "anna_k", body: "Hello" }, { data: { recipientId: 51, message: "Hello" } }, { input: { toUserId: "u_51", text: "Hello" } }, "to=anna_k&body=Hello", { to: ["anna_k", "bob"], content: "Hello" }, { from: "Sam Test", to: "anna_k", message: "Hello" },
+    // Whom it goes to in a part of its own.
+    { recipient: { id: 51 }, message: { text: "Hello" } }, { recipients: [{ id: 51 }], body: "Hello" }, "recipient%5Bid%5D=51&text=Hello", { to: { user: "anna", host: "company.com" }, text: "Hello" }]) assert.equal(to(body), true, JSON.stringify(body));
+  for (const body of [{ to: "support", body: "Hello" }, { from: "Station", to: "Airport", note: "Two bags" }, { to: "Test Person", street: "Main Street 1", message: "Ring twice" }, { to: "200", text: "garden", min_price: "100" }, { to: "2027-01-08", start: "2027-01-04", comment: "Holiday" }, { to: "anna_k" }, { from: { id: "DUB" }, to: { id: "CDG" }, note: "By the window" }, { recipient: { name: "Test Person", street: "Main Street 1" }, note: "Ring twice" }, { to: { id: "support" }, body: "Hello" }, { to: "", body: "Hello" }, { listing: 5, text: "Hello" }, { username: "tester7", bio: "I like mugs", note: "x" }, "a=1", ""]) assert.equal(to(body), false, JSON.stringify(body));
   const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Inbox</h1><label>Name <input id="a"></label><label>Words <input id="x"></label><button onclick="fetch('/api/threads', { method: 'POST', body: JSON.stringify({ to: a.value, body: x.value }) })">Go</button>`));
   const at = await browserOn(shop.baseUrl, { limits: functional() });
   const go = async (name: string) => {
