@@ -2174,6 +2174,9 @@ test("no request gives the website one of the test's people where the instructio
   assert.equal(to("/start", "address", ["Next"], "", { says: "message" }), undefined);
   assert.equal(to("/join", "address", ["Next"], "", { says: "message" }), "account");
   assert.equal(to("/start?next=/checkout", "address"), "account", "where it leads afterwards says nothing of it");
+  // Where one address does several things, its query says which.
+  assert.equal(to("/?wc-ajax=update_order_review", "address"), undefined);
+  assert.equal(to("/index.php?route=user/login", "password"), undefined);
   // A request that holds none of them is judged by its words, as it was.
   assert.equal(to("/start", undefined), undefined);
   assert.equal(to("/register", undefined), "account");
