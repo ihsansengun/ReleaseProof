@@ -185,7 +185,7 @@ export function ruledOutIn(instructions: string, read: readonly string[] = []): 
   const said = readOf(instructions);
   const out = new Set<string>([...said.out, ...read]);
   const perhaps = readOf(instructions, true);
-  if ((perhaps.out.has("purchase") || perhaps.out.has("checkout")) && !said.buys && !perhaps.asked.has("purchase")) out.add("purchase");
+  if ((perhaps.out.has("purchase") || perhaps.out.has("checkout")) && !said.buys) out.add("purchase");
   // Who is not to sign in is to make no account either, unless the instructions speak of signing up.
   if (out.has("sign-in") && !said.speaksOfSigningUp) out.add("account");
   if (out.has("checkout")) out.add("purchase");
