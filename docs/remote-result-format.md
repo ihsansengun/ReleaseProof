@@ -583,13 +583,12 @@ taken in is counted and left out.
   their fields are.
 - That second check finds a value only where a page lets it be read and
   only as it was typed. It does not find a secret shown as plain text, one
-  the page has changed (cut, spaced out, encoded, in capitals), one in a
-  closed component, or one behind a field the page has made to answer
-  falsely. A page that set out to could also carry a field into a new
+  the page has changed (cut, spaced out, encoded, in capitals), or one in
+  a closed component. A page that set out to could also carry a field into a new
   document and change what it holds. These are the same limit as above:
   covering is not safe against a hostile page, and anything a page shows as
   text is in the picture.
-- **Every field the page reports a place for is covered, or no picture is
+- **Every field the browser gives a place for is covered, or no picture is
   kept.** A place that is not four finite numbers counts as no answer. More
   than 2,000 such fields, more than 40 frames, or any stage taking over four
   seconds, and no picture is kept. Several stages can each take that long,
@@ -598,10 +597,11 @@ taken in is counted and left out.
   far as the step's own check shows: the check is made just before the
   picture is taken, not at the same instant.
 
-**Residual risk: page-controlled field geometry.** Where a field is, is
-asked of the page itself, in the page's own script world. A page can see
-that it was asked, and a page that answers with a false but well-formed
-place leaves its own secret field uncovered in a picture that is kept.
+**Residual risk: a page that sets out to show a secret.** Where a field is,
+and what it holds, is asked in a world of script apart from the page's own
+(`execute/apart.ts`), so what the page's script has put in the place of the
+browser's functions does not answer for it. A page still decides what it
+draws.
 Covering protects against an ordinary application showing a password field.
 **It is not safe against a hostile page** and must not be described as such.
 Also not covered in a picture: anything a page shows as text; a secret in a

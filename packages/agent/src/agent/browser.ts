@@ -3412,7 +3412,7 @@ export class AgentBrowser {
         const here = await control.send("DOM.resolveNode", { backendNodeId: found.backendNodeId });
         if (!here.object.objectId) return { closed: facts.closed };
         await control.send("Runtime.callFunctionOn", { objectId: here.object.objectId, functionDeclaration: HAND_OVER, arguments: [{ value: name }] });
-        // The element taken is matched to the node by a signal, in the run's own world.
+        // The element taken is matched to the node by a signal, in the run's own world. An element that does not carry the signal is not taken.
         const signal = `__rp_${randomBytes(12).toString("hex")}`;
         await control.send("Runtime.callFunctionOn", { objectId: apart.object.objectId, functionDeclaration: LISTEN, arguments: [{ value: signal }] });
         let element: ElementHandle<Element> | undefined;
