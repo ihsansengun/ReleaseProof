@@ -1388,7 +1388,9 @@ const ONLY_SHOWN = /^(filters?|facets?|search|sort|selection)$/;
 /** What a setting, a right or a question about deleting begins with: "autoDelete", "canDelete", "showTrash", "undoDelete". */
 const ABOUT_DELETING = /^(on|auto|can|may|set|get|show|hide|list|count|enable|disable|toggle|update|undo|notify)$/;
 /** Whether a word is one for deleting, alone or joined to what follows it without a mark ("deletepost"). */
-const takesAway = (word = ""): boolean => DESTRUCTIVE_VERBS.has(word) || /^delete(?!d)[a-z]{3,}$/.test(word);
+const takesAway = (word = ""): boolean => DESTRUCTIVE_VERBS.has(word) || IN_ONE_WORD.test(word);
+/** Such a word with what it is done to, written as one: "deletepost", "removeitem", "cancelbooking". Not "remover" or "cancelled". */
+const IN_ONE_WORD = /^(?:delete(?!d)|remove(?!d|r$|rs$|able)|cancel(?!l|ed|s$|able|ing)|deactivate(?!d$|s$))[a-z]{3,}$/;
 /** Whether the name of a doing, as code calls it, says that something is deleted: "delete", "itemDelete", "BULK_DELETE". Never a text: a name has no spaces. */
 const saysDeletes = (name: string): boolean => {
   const words = wordsIn(name);
@@ -1396,6 +1398,8 @@ const saysDeletes = (name: string): boolean => {
 };
 /** What a whole thing is emptied by ("clearList", "empty_trash"). Alone it may be said of what is shown, or be a colour. */
 const EMPTIES = /^(clear|empty)$/;
+/** Whether a value says what is emptied before it says so: "list.clear", "list/empty". Not a filter or a search. */
+const emptiesNamed = (value: string): boolean => /^[\w-]+[./:](clear|empty)$/i.test(value.trim()) && !wordsIn(value).some((word) => ONLY_SHOWN.test(word));
 /** What is closed or wiped where an account is, and stays what it was where it is a ticket or a window. */
 const ACCOUNT_PART = /^(my-?)?(accounts?|profiles?|memberships?|users?|me)$/i;
 /** Whether the name of a doing says that something is gone after it: deleted, emptied, or an account that is closed. */
@@ -1422,7 +1426,10 @@ function asksByField(written: string, value: unknown): boolean {
   if (typeof value === "string") {
     // "items.delete" and "ctl00$btnDelete" say it in their last part, and "Delete$0" in its first.
     const last = value.trim().split(/[.:/$#]/).pop()!;
+    if (TO_DO_FIELD.test(key) && (/^del$/i.test(last) || emptiesNamed(value))) return true;
     if (TO_DO_FIELD.test(key) || /^__EVENTTARGET$/i.test(key)) return saysEnds(last);
+    // As a page's own store names what is done to a part of it: "list/removeItem".
+    if (/^type$/i.test(key)) return /^[\w-]+\/\w+$/.test(value.trim()) && (saysEnds(last) || emptiesNamed(value));
     // What has happened may be what is to be done, and a function goes by its file and its name ("items:remove").
     if (/^event$/i.test(key)) return saysEnds(last) && !wordsIn(last).some((word) => SEEN_OF_IT.test(word));
     if (/^(path|function|fn)$/i.test(key)) return /^[\w./-]+:\w+$/.test(value.trim()) && saysEnds(last);
@@ -1591,6 +1598,24 @@ function storedDeletes(body: string): boolean {
   }
 }
 
+/** What else says that one thing is ended: called off, closed or made void. */
+const CALLS_OFF = /^(cancel|void|discard|del|close|deactivate)$/;
+/** What a page tells of that, or a word that only stands beside it, and is not it. */
+const TOLD_OF_IT = /^(policy|policies|fees?|cover|terms|info|reasons?|anytime|any|page|help)$/;
+/**
+ * Whether a part of an address ends one thing by such a word, alone or before what it is done to: where the address says
+ * which thing (`which`), and an account is one by itself. A title is made of words with a dash between them, so of those
+ * only what is called off is read, and nothing where the address is one to read. `words`: which of them count.
+ */
+function callsOff(parts: readonly string[], which: (at: number) => boolean, words = CALLS_OFF): boolean {
+  return !parts.some((part) => TO_READ.test(part)) && parts.some((part, at) => {
+    const named = wordsIn(part);
+    if (!words.test(named[0] ?? "") || named.length > 3 || named.some((word) => ONLY_SHOWN.test(word) || TOLD_OF_IT.test(word))) return false;
+    if (/^(close|deactivate)$/.test(named[0]!) && (named.length === 1 ? ACCOUNT_PART.test(parts[at - 1] ?? "") : named.slice(1).some((word) => ACCOUNT_PART.test(word)))) return true;
+    return (!part.includes("-") || (named.length === 2 && /^(cancel|deactivate)$/.test(named[0]!))) && which(at);
+  });
+}
+
 /**
  * Whether the path of a write says that it deletes: by its last part, or by one that stands beside the number of a thing,
  * where that is the name of a doing or, as a page is called, begins with one ("remove-from-list"). What is cleared or
@@ -1598,8 +1623,10 @@ function storedDeletes(body: string): boolean {
  */
 function deletesByPath(path: string): boolean {
   const parts = path.split("/").map(decoded).filter((part) => part !== "");
+  const one = (place: number): boolean => ONE_THING.test(parts[place] ?? "");
+  // A write that closes a ticket or a window leaves it what it was.
+  if (callsOff(parts, (at) => one(at - 1) || one(at + 1), /^(cancel|void|discard|del|deactivate)$/)) return true;
   return parts.some((part, at) => {
-    const one = (place: number): boolean => ONE_THING.test(parts[place] ?? "");
     if (at !== parts.length - 1 && !one(at - 1) && !one(at + 1)) return false;
     const words = wordsIn(part);
     if (/^(close|wipe)$/.test(words[0] ?? "")) return words.slice(1).some((word) => ACCOUNT_PART.test(word)) || (words.length === 1 && ACCOUNT_PART.test(parts[one(at - 1) ? at - 2 : at - 1] ?? ""));
@@ -1615,19 +1642,22 @@ function deletesByPath(path: string): boolean {
 
 /** A field for how many of something there are to be. */
 const HOW_MANY = /^(quantity|qty)$/i;
+/** The same in what goes to the basket: elsewhere these count anything. */
+const HOW_MANY_THERE = /^(count|amount|number|units?)$/i;
 const NONE_LEFT = /^\s*0+(\.0+)?\s*$/;
 /** What says that something that is there already is changed. */
 const CHANGED = /^(change|update|updates|set|edit|modify)$/;
 /**
  * Whether what is sent leaves none of something: every number of them in it is nought and it says of which thing, or one
  * is and it says that it changes them. Of what is offered, such as tickets of several kinds, some may be nought.
+ * `howMany`: the fields that say how many.
  */
-function leavesNone(url: URL, body: string): boolean {
+function leavesNone(url: URL, body: string, howMany = HOW_MANY): boolean {
   if (/\bmutation\b/.test(body) && /\b(quantity|qty)\s*:\s*0+(\.0+)?\s*[,})\s]/i.test(body)) return true;
   const fields = [...url.searchParams, ...fieldsIn(body)].filter(([, value]) => value !== null && value !== undefined);
   const partsOf = (key: string): string[] => key.split(/[[\].]+/).filter(Boolean);
   const updates = topFieldsOf(url, body).flatMap(([key, value]) => (key === "updates" && value !== null && typeof value === "object" ? Object.values(value) : []));
-  const many = [...fields.filter(([key]) => partsOf(key).some((part) => HOW_MANY.test(part)) || /^updates\b/.test(key)).map(([, value]) => value), ...updates].map(String);
+  const many = [...fields.filter(([key]) => partsOf(key).some((part) => howMany.test(part)) || /^updates\b/.test(key)).map(([, value]) => value), ...updates].map(String);
   if (!many.some((value) => NONE_LEFT.test(value))) return false;
   const changed = updates.length > 0 || [...url.pathname.split("/").map(decoded), ...fields.map(([key]) => key)].some((name) => wordsIn(name).some((word) => CHANGED.test(word)));
   if (changed) return true;
@@ -1670,7 +1700,7 @@ export function userNameIn(url: URL, body: string, isPassword: (value: string) =
   return named?.[1].trim().toLowerCase();
 }
 
-/** The words that say an address deletes when it is opened. "Cancel" is none of them: it most often only shows a page. */
+/** The words that say an address deletes when it is opened. "Cancel" is none of them, but one of `CALLS_OFF`. */
 const TAKES_AWAY: ReadonlySet<string> = new Set(["delete", "remove", "destroy", "erase", "purge", "trash"]);
 /** Where a website keeps what is there to be read: under these, a word may be no more than what a page is about. */
 const TO_READ = /^(blogs?|help|docs?|documentation|articles?|news|guides?|faqs?|support|kb|learn|wiki|tutorials?|stories|story|tips|how-?to|knowledge(-?base)?|resources|tags?|topics?|glossary|dictionary|reference)$/i;
@@ -1718,6 +1748,10 @@ export function namesDoing(address: string, verbs: ReadonlySet<string>): "of one
 
 /** A field of an address that says which page of a list is meant, and no thing. */
 const A_PAGE_OF = /^(page|paged|offset|limit|per[-_]?page|page[-_]?size)$/i;
+/** A field of an address that says which thing is meant by a reference that has a number in it. */
+const BY_REFERENCE = /^(ref|reference|line|sku|no|number)$/i;
+/** A field by which a script's address says what is asked for. */
+const ASKED_OF_A_SCRIPT = /ajax$|^(route|handler|function|fn|task)$/i;
 /** A field of an address for what somebody looks for. */
 const LOOKED_FOR = /^(q|s|query|search|keywords?|term|text)$/i;
 /**
@@ -1726,7 +1760,8 @@ const LOOKED_FOR = /^(q|s|query|search|keywords?|term|text)$/i;
  * "/delete-post?id=5", "/remove-from-list/5", "delete/id/55"). A title with a number ("/questions/5/remove-a-row")
  * reads the same: nobody can tell the two, and neither is opened. Where it names no one thing, the word itself at the
  * end of the path or a field that asks for it does ("/account/delete", "do=trash"); what a page is called in words, a
- * list of what was thrown away and a status are opened.
+ * list of what was thrown away and a status are opened. What is called off, closed or made void is read where it says of
+ * which thing (`callsOff`): without one it most often only shows a page.
  */
 export function deletesWhenOpened(address: string): boolean {
   const url = pageAddress(address);
@@ -1734,19 +1769,23 @@ export function deletesWhenOpened(address: string): boolean {
   const parts = url.pathname.split("/").map(decoded).filter((part) => part !== "").map((part) => part.replace(/\.[a-z]{2,5}$/i, ""));
   const fields = [...url.searchParams];
   const read = parts.some((part) => TO_READ.test(part));
-  const takes = (word = ""): boolean => TAKES_AWAY.has(word) || /^delete(?!d)[a-z]{3,}$/.test(word);
+  const takes = (word = ""): boolean => TAKES_AWAY.has(word) || IN_ONE_WORD.test(word);
   // A year is no thing where what stands there is to be read: "/blog/2024/delete-cookies".
   const which = (except?: number, title = false): boolean => parts.some((part, at) => at !== except && ONE_THING.test(part) && !(title && read && A_YEAR.test(part))) || fields.some(([key, value]) => value !== "" && (ONE_ASKED_FOR.test(key) || (/^\d+$/.test(value) && !A_PAGE_OF.test(key) && isSaid(value))));
   const byPath = parts.some((part, at) => {
     const named = wordsIn(part);
     if (named.some((word) => ONLY_SHOWN.test(word))) return false;
-    if (EMPTIES.test(part.toLowerCase()) && /^(trash|bin)$/i.test(parts[at - 1] ?? "")) return true;
+    if (EMPTIES.test(part.toLowerCase()) && (/^(trash|bin)$/i.test(parts[at - 1] ?? "") || (!read && ONE_THING.test(parts[at - 1] ?? "")))) return true;
     if (TAKES_AWAY.has(part.toLowerCase())) return which(at) || (at === parts.length - 1 && !read && part.toLowerCase() !== "trash");
     // "trash-can" is called after a thing, and not after a doing.
     return named.some((word, place) => takes(word) && !(word === "trash" && place === 0 && part.includes("-"))) && which(at, part.includes("-"));
   });
-  return byPath || leavesNone(url, "") || fields.some(([key, value]) => {
+  const ofOne = (at?: number): boolean => which(at) || fields.some(([key, value]) => BY_REFERENCE.test(key) && /\d/.test(value));
+  return byPath || callsOff(parts, ofOne) || leavesNone(url, "") || fields.some(([key, value]) => {
     if (LOOKED_FOR.test(innermost(key)) || LOOKED_FOR.test(key.split("[")[0]!)) return false;
+    // What is to be done to one thing, and what a script's address is asked for: "mode=del&item=5", "wc-ajax=remove_from_list&key=5".
+    const [first] = wordsIn(value.split(/[./:]/).pop()!);
+    if (!read && ofOne() && ((TO_DO_FIELD.test(key) && callsOff([value], () => true)) || (ASKED_OF_A_SCRIPT.test(key) && takes(first) && !wordsIn(value).some((word) => ONLY_SHOWN.test(word))))) return true;
     if (TO_DO_FIELD.test(key) && asksByField(key, value) && wordsIn(value).some((word) => TAKES_AWAY.has(word))) return true;
     const named = wordsIn(key);
     if (key.toLowerCase() !== "trash" && TAKES_AWAY.has(named[0] ?? "") && asksByName(key, value)) return true;
@@ -3164,7 +3203,7 @@ export class SessionGuard {
 
   /** Whether a write deletes or cancels, by its method, its address, its headers or what it holds. */
   private wouldDelete(url: URL, method: string, headers: Record<string, string>, body: string): boolean {
-    return method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, headers, body) || setsEndedState(body) || (this.mayChange && asksToDelete(url, body));
+    return method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, headers, body) || setsEndedState(body) || (this.mayChange && (asksToDelete(url, body) || (this.basket?.fills(url.href, body) === true && leavesNone(url, body, HOW_MANY_THERE))));
   }
 
   /**
