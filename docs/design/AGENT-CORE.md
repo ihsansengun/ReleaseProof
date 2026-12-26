@@ -305,16 +305,16 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    A drag is judged where it begins as a press is. Where it ends it is held to the words there: those on the place, and
    those on the small part of the page around it, whichever card or part they stand on. A place named as one where
    things are thrown away ("Recycle bin", "Deleted items") counts as one that deletes. So does one with a picture or a
-   note of that on it, or on a part of the page close around it, and the agent is told that it is that, and not the words,
-   which speaks against the place. A button there is another thing, and so is a picture that has the hand pointer for
-   itself: they say nothing of the place, unless all the words beside such a picture ask for something to be let go there
-   ("Drop here"). Any other picture on each card, or on each row of a list, speaks of that card or row alone where the
-   page marks them as of one kind with what is drawn. So a list is put in order as usual where its rows have buttons.
-   Where they have pictures, it is where the browser does the dragging, and not where the page moves the row itself along:
-   the picture on that lies at the place by then. To press a folder of such a name only opens it, and that is left as it
-   was. "Cancel any time" is a promise of the page, and counts for nothing in a line that holds only that, a price and
-   other promises ("No contract, cancel any time"). With any other word in the line it counts, and it does where a line
-   beside it asks for something to be slid or dropped.
+   note of that on it, or on a part of the page close around it, and the agent is told that it is that, and not the
+   words, which speaks against the place. A button there is another thing, and so is a picture that has the hand pointer
+   for itself: they say nothing of the place, unless all the words beside such a picture ask for something to be let go
+   there ("Drop here"). Any other picture on each card, or on each row of a list, speaks of that card or row alone where
+   the page marks them as of one kind with what is drawn. So a list is put in order as usual where its rows have
+   buttons. Where they have pictures, it is where the browser does the dragging, and not where the page moves the row
+   itself, or a copy of it, along with the pointer: the picture on that lies at the place by then. To press a folder of
+   such a name only opens it, and that is left as it was. "Cancel any time" is a promise of the page, and counts for
+   nothing in a line that holds only that, a price and other promises ("No contract, cancel any time"). With any other
+   word in the line it counts, and it does where a line beside it asks for something to be slid or dropped.
 
    Where any of what stands there deletes, pays or the like, the end is kept from the page
    from the moment the place says so. What the page did while the thing was being moved is done by then, and a place
