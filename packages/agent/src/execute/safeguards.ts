@@ -2110,7 +2110,7 @@ export type RefusedRequest = {
   resourceType: string;
   ownSite: boolean;
   unread: boolean;
-  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "writes to somebody, who may be the company itself or a person" | "holds an e-mail address this run did not make" | "a limit on writes was reached";
+  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "writes to somebody, who may be the company itself or a person" | "holds an e-mail address this run did not make" | "a limit on writes was reached" | "too large to be read";
   /** The window's address as the request was refused, whole: for telling the agent which page that was. In no report. */
   on: string;
 };
@@ -2924,7 +2924,14 @@ export class SessionGuard {
     });
     context.on("response", (response) => this.answer(response));
     // Registered after the request filter, so it sees each request first and hands it on (`route.fallback`).
-    await context.route("**/*", (route, request) => this.send(route, request));
+    await context.route("**/*", async (route, request) => {
+      try {
+        await this.send(route, request);
+      } catch (error) {
+        if (!this.tooLarge(request, error)) throw error;
+        await route.abort("blockedbyclient").catch(() => undefined);
+      }
+    });
   }
 
   /** Whether a request loads a document into the page itself. */
@@ -3194,6 +3201,18 @@ export class SessionGuard {
     this.writes.push(write);
     this.answered.set(request, write);
     return route.fallback();
+  }
+
+  /**
+   * Whether reading a request ended in `error` because it is too large. What was not read is not sent, in an agent's
+   * functional test: it is listed as refused, and the test goes on.
+   */
+  tooLarge(request: Request, error: unknown): boolean {
+    if (!this.mayChange || !(error instanceof RangeError)) return false;
+    const [url, method, type] = [new URL(request.url()), request.method().toUpperCase(), request.resourceType()];
+    this.noteRefused(url, method, type, "too large to be read");
+    this.interfere("request-filter", this.sentOf(url, method), type);
+    return true;
   }
 
   /** Whether an address deletes something, or empties the basket, as it is opened. */

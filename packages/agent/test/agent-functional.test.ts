@@ -647,6 +647,25 @@ test("a line of the basket is not set to nought by another word for how many, an
   }
 });
 
+test("a request too large to be read is not sent and is said, and the test goes on", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Stock list</h1><button onclick="fetch('/stock', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: Array.from({ length: 90000 }, (_, i) => 'a' + i + '=b' + i).join('&') })">Save all</button>
+    <button onclick="fetch('/one', { method: 'POST', body: 'a=1' })">Save one</button>`));
+  // With nothing ruled out, and where every request is also read for what is.
+  for (const ruledOut of [[], ["message"]] as RuledOut[][]) {
+    const at = await browserOn(shop.baseUrl, { limits: { ...NO_LIMITS, functional: { accounts: madeUpAccounts(), instructions: "Save the list.", ruledOut } } });
+    try {
+      await at.click("Save all");
+      await at.click("Save one");
+      assert.deepEqual(shop.writes().map(({ path }) => path), ["/one"], ruledOut.join());
+      assert.deepEqual(at.session.guard!.refusedRequests().kept.map(({ address, why }) => [new URL(address).pathname, why]), [["/stock", "too large to be read"]], ruledOut.join());
+    } finally {
+      await at.close();
+    }
+    shop.hits.length = 0;
+  }
+  await shop.close();
+});
+
 test("a basket is not emptied by an address that is opened, and a question that also says it deletes is none", async () => {
   for (const address of ["/cart/clear", "/cart/empty", "/basket/clear.js", "/clear-cart", "/basket?empty=1", "/?empty-cart", "/?clear_basket=yes", "/basket?action=clear"]) assert.equal(emptiesBasket(`http://x${address}`), true, address);
   for (const address of ["/cart", "/cart/add/clear-case", "/cases/clear", "/basket?empty=0", "/basket?message=empty", "/help/empty-basket-error", "/clear-bags/5"]) assert.equal(emptiesBasket(`http://x${address}`), false, address);

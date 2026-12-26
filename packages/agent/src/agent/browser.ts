@@ -2029,7 +2029,12 @@ export class AgentBrowser {
     // as everything after it. Until the test has a page (`landed`) only the rule to stay on it has nothing to hold to.
     await this.session.context.route("**/*", async (route: Route) => {
       const request = route.request();
-      if (this.ruledOut(request)) return route.abort("aborted").catch(() => undefined);
+      try {
+        if (this.ruledOut(request)) return await route.abort("aborted").catch(() => undefined);
+      } catch (error) {
+        if (this.session.guard?.tooLarge(request, error) !== true) throw error;
+        return route.abort("blockedbyclient").catch(() => undefined);
+      }
       if (this.limits.functional && request.method() === "GET" && this.onSite(request.url()) && !isFile(request.url()) && (actsAsOpened(request.url()) || doesSomething(request.url(), request.resourceType() === "document"))) this.notKnown.add("address that acts");
       if (this.limits.functional && request.method() === "POST" && this.onSite(request.url()) && askedByNumber(request.postData() ?? "")) this.notKnown.add("question by number");
       if (!request.isNavigationRequest()) return route.fallback();
