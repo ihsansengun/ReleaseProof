@@ -1053,17 +1053,14 @@ export const READ_CONTROL = `
       names.push(...[...notes(node), ...notesUp.map((one) => one.textContent)].filter(brief));
     }
     // What the page's style writes and draws: words, a sign of an icon font, the file of a picture.
-    const signs = signsAmong([lead, ...inner]);
-    const files = [], styled = [];
+    const signs = [...(within || pressable ? signsIn(lead) : []), ...signsAmong([lead, ...inner])];
+    const files = [];
     for (const node of [lead, ...inner.slice(0, 50)]) {
       for (const part of ["", "::before", "::after"]) {
         const style = getComputedStyle(node, part);
         const text = part && /^"/.test(style.content) ? squash(style.content.replace(/"/g, " ")) : "";
         if (text && drawsSigns(style)) signs.push(text);
-        else if (text) {
-          styled.push(text);
-          if ((unnamed ? brief : deletes)(text)) names.push(text);
-        }
+        else if (text && (unnamed ? brief : deletes)(text)) names.push(text);
         files.push(...Array.from((style.backgroundImage + " " + (style.maskImage || "")).matchAll(/url\\(["']?([^"')]+)/g), (found) => found[1]));
       }
       if (node.matches("img, input, image")) files.push(attr(node, "src"), attr(node, "href"), attr(node, "xlink:href"));
@@ -1071,34 +1068,13 @@ export const READ_CONTROL = `
     const plain = [...new Set(names.map(squash))].filter((text) => text && !tells(text) && !(/^pay\\b/i.test(text) && lead.matches('[aria-pressed], [aria-checked], [role="radio"], [role="tab"], [role="option"]')));
     // What the page itself calls the control and what is drawn on it, in words: "List_deleteButton__3x" is "list delete button 3x".
     const apart = (text) => " " + text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase() + " ";
-    // Words of doing away with something, or of sending it off, in a name that a page gives to anything.
-    const undoes = / ((empt|clear|clean|remov|purg|eras|destr|wip|flush|sweep|dump|discard|toss|mov|put|send|throw|drop|forever|permanent|danger|confirm|submit)[a-z]*|delet(e|es|ing|ion)) /;
-    // What is noted of a control that shows words says what it does, whatever the note is called. Only the short name of the thing it is
-    // about does not: a note called that ("data-handle"), with no more in it than what thing that is and how large ("steel-trash-can-30l").
-    const thing = (note, words) => /^data-([a-z]+-)?(handle|slug|sku)$/.test(note) && !undoes.test(apart(note)) && !/trash/.test(note) && !undoes.test(words)
-      && /^ ([a-z0-9]+ )*(trash|garbage) (can|bag)s? \\d+ ?(l|litres?|liters?|gal|gallons?|pack|pcs) $/.test(words) && !/ (to|in|into|on|of|from|with) /.test(words);
-    const kept = (node) => node.getAttributeNames().filter((one) => one.startsWith("data-") && (silent || node !== lead || !thing(one, apart(attr(node, one)))));
-    const calls = (node) => [...attr(node, "class").split(/\\s+/), ...["id", "name", "icon", ...kept(node)].map((one) => attr(node, one)).filter((text) => text.length <= 80), ...(node.localName === "use" ? [attr(node, "href"), attr(node, "xlink:href")].map((address) => address.split(/[/#]/).pop()) : [])].filter(Boolean).map(apart);
+    const calls = (node) => [...attr(node, "class").split(/\\s+/), ...["id", "name", "icon", ...node.getAttributeNames().filter((one) => one.startsWith("data-"))].map((one) => attr(node, one)).filter((text) => text.length <= 80), ...(node.localName === "use" ? [attr(node, "href"), attr(node, "xlink:href")].map((address) => address.split(/[/#]/).pop()) : [])].filter(Boolean).map(apart);
     const other = / (chip|tag|token|filter|search|close|dismiss|dialog|modal|key|keypad|restore|undo|slash|off|arrow|auto) /;
     const bin = (words) => !other.test(words) && (/ (trash|garbage|dustbin|wastebasket|wastebin)\\d* | recycle bin | icon bin | bin icon /.test(words) || (/ delete /.test(words) && / (icon|anticon|mdi|outlined?|forever|sweep) /.test(words)));
     const called = [...path, ...inner].flatMap(calls);
-    // Everything that is written on it and in it, in whatever attribute, and what is said to describe it.
-    const noted = [...path, ...inner].flatMap((node) => node.getAttributeNames().flatMap((one) => [one, ...(one === "class" ? attr(node, one).split(/\\s+/) : [attr(node, one)])].map(apart)));
-    const described = [byId(lead, "aria-describedby"), attr(lead, "aria-description")].map(squash).filter(worded);
-    // What the page keeps on it beside its look, what hears it, and what it sends: that is known to do nothing else only where it has
-    // no word, or none but those of a folder and of opening one. A picture in it is a picture, and a name for a page's testers is read above.
-    const minds = [...path, ...inner].filter((node) => !picture(node) && node.localName !== "i").flatMap((node) => node.getAttributeNames().filter((one) => /^(data-(?!test)|on|form|name$|value$)/.test(one)).map((one) => apart(attr(node, one))));
-    const plainly = minds.every((words) => /^ *((recently|deleted|items?|files?|folders?|documents?|messages?|e?mails?|notes?|photos?|pictures?|images?|videos?|nav|menu|tab|link|sidebar|list|open|show|view|page|\\d+) )*$/.test(words));
-    // Bulma draws its closing cross by the class "delete" and nothing else. The refinements in use are the filters that are set: their
-    // cross is called so, and nothing else that is written of it says another thing.
-    const inUse = (words) => /^( ais)? (current|active|applied) refinements delete $/.test(words);
-    const cross = (words) => inUse(words) && plainly && described.length === 0 && !noted.some((one) => !inUse(one) && undoes.test(one)) || words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
-    // The folder of what was deleted has a bin for its picture, and is only opened: where it is called so by the words it shows or by its
-    // own label, and nothing else that is written of it, on it or by its page says another thing.
-    const folder = (text) => /^${DELETED_THINGS}( \\(?\\d+\\)?)?$/i.test(text) && !/^deleted[^a-z]*$/i.test(text);
-    const opened = plainly && [shown, squash(attr(lead, "aria-label"))].some(folder) && [shown, ...own, ...inner.flatMap(notes), ...styled, ...described].map(squash).filter(worded).every(folder)
-      && !signs.some((text) => /forever|sweep/.test(text)) && !noted.some((one) => undoes.test(one));
-    const settled = opened || [name, ...plain].some((text) => /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
+    // Bulma draws its closing cross by the class "delete" and nothing else.
+    const cross = (words) => words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
+    const settled = [name, ...plain].some((text) => /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
     // A file named as an icon is, not a photograph: trash.svg, icon-delete-white.png.
     const icon = (address) => !/^data:/i.test(address) && /^ (icons? )?(trash|bin|delete|garbage)( (icon|can|bin|outlined?|alt|solid|black|white|red|grey|gray|\\d+))* $/.test(apart(address.split(/[?#]/)[0].split("/").pop().replace(/\\.(svg|png|gif)$/i, "")));
     const drawn = /[\\u{1F5D1}\\u{1F6AE}]/u.test(shown) || signs.some((text) => /(^|_)delete(_|$)/.test(text) && !other.test(apart(text))) || called.some(bin) || files.some(icon);

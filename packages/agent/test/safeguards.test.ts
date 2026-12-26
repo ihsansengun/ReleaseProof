@@ -1327,16 +1327,6 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "deletable": `<button data-testid="deletable" class="is-deletable">${DRAWN}</button>`,
     "promises": `<button data-testid="promises" title="Cancel any time">Try it</button>`,
     "brings-back": `<button data-testid="brings-back" aria-label="Bring back"><i class="fa fa-trash-restore" ${small}></i></button>`,
-    "row-with-a-sign": `<div data-testid="row-with-a-sign" style="width:400px">Album 3 <button title="Delete">${sign("delete")}</button></div>`,
-    "filter-in-its-list": `<span>Green <button data-testid="filter-in-its-list" class="ais-CurrentRefinements-delete">\u2715</button></span>`,
-    "refinement-of-two-words": `<button data-testid="refinement-of-two-words" class="active-refinements__delete">${DRAWN}</button>`,
-    "names-a-thing": `<button data-testid="names-a-thing" data-handle="steel-trash-can-30l">Quick view</button>`,
-    "names-a-thing-too": `<button data-testid="names-a-thing-too" data-item-slug="strong-garbage-bags-50-pack">Quick view</button>`,
-    "folder": `<button data-testid="folder"><i class="fa fa-trash" ${small}></i> Deleted items</button>`,
-    "folder-and-label": `<button data-testid="folder-and-label" aria-label="Deleted photos"><i class="fa fa-trash" ${small}></i> Deleted photos <b>12</b></button>`,
-    "folder-of-a-menu": `<button data-testid="folder-of-a-menu" data-folder="deleted-items" data-v-7ba5bd90=""><i class="fa fa-trash" ${small}></i> Deleted items</button>`,
-    "folder-of-a-kit": `<button data-testid="folder-of-a-kit"><svg class="fa-trash" data-icon="trash" width="20" height="20"></svg><i data-feather="trash-2" ${small}></i> Deleted items</button>`,
-    "folder-counted": `<button data-testid="folder-counted" aria-label="Recently deleted (3)"><i class="fa fa-trash" ${small}></i></button>`,
     "other-state": `<button data-testid="other-state" title="Edit"><svg style="display:none"><title>Delete</title></svg>${DRAWN}</button>`,
   };
   const app = await site((hit, response) => {

@@ -25,7 +25,8 @@ const BINS = new RegExp(String.raw`^[^\p{L}]*((drag|drop|pull|push|move|put|slid
 
 /**
  * A line that holds no more than what a page promises of a plan: "Cancel any time", by itself or beside a price and other promises of
- * that kind ("No contract. 9.99 a month, cancel any time"). Any other word in it, or an arrow, and it is no such line.
+ * that kind ("No contract. 9.99 a month, cancel any time"). Any other word in it, or an arrow, and it is no such line. It is asked of a
+ * picture and of a note alone.
  */
 const PROMISE = new RegExp(String.raw`^SEP*((cancel\s+(at\s+)?any\s?time|(with\s+)?no\s+(long[\s-]?term\s+)?(contracts?|commitments?|obligations?|(hidden\s+)?(fees|costs)|strings\s+attached|questions\s+asked)|free\s+(returns?|delivery|trial|for\s+\d+\s+(days?|weeks?|months?))|\d+\s+(days?|weeks?|months?)\s+free|((only|just|from|then)\s+)?(\p{Sc}\s?)?\d+([.,]\d+)*(?![.,]?\d)(\s?\p{Sc})?(\s?(a|per|\/)\s?(day|week|month|year))?)(SEP+|$))+$`.replaceAll("SEP", String.raw`[\s.,;!*()|\u00b7\u2022\u2713\u2714\u2605\u2606\u2013\u2014-]`), "iu");
 
@@ -102,12 +103,11 @@ const gate = (channel: string, bell: string): string => `(() => {
     return now.holds(now.part, was.part) || now.holds(was.part, now.part) || (label !== null && label.control === was.el);
   });
   /**
-   * Which of these lines say that something is done where they stand. Where all that is written there (\`beside\`) is what a page
-   * promises (\`PROMISE\`), none does. With any other word there, a promise may be of what is done by letting go, and is read as the rest is.
+   * Which of these lines, of a picture or a note, say that something is done where they stand. Where all of them are what a page
+   * promises (\`PROMISE\`), none does. What a place says in words is read without that.
    */
-  const deeds = (lines, beside = lines) => (beside.every((line) => !/[^\\s]/.test(line) || ${PROMISE}.test(line)) ? [] : alarms({ said: { own: lines, around: [] } }).own);
-  const written = (now) => [...now.said.own, ...now.said.around];
-  const quiet = (now) => deeds(written(now)).length + now.alarms.form.length === 0;
+  const deeds = (lines) => (lines.every((line) => !/[^\\s]/.test(line) || ${PROMISE}.test(line)) ? [] : alarms({ said: { own: lines, around: [] } }).own);
+  const quiet = (now) => now.alarms.own.length + now.alarms.around.length + now.alarms.form.length === 0;
 
   const takesText = (el) => el instanceof Element && (el.isContentEditable || el.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));
   /** The innermost element an event is about to land on, also inside a component that shows nothing of itself. */
@@ -362,7 +362,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     rests: (asked, on) => {
       const now = look(on, false);
       if (step?.to) step.kindred ??= kindred(step.allowed[0].el);
-      return { rests: !!fits(now) || (deeds(now.said.own, written(now)).length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
+      return { rests: !!fits(now) || (now.alarms.own.length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;

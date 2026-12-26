@@ -2100,14 +2100,14 @@ describe("a test on the devices its brief names", () => {
     }
   });
 
-  test("a promise such as 'Cancel any time' is no word against a place, and what says that something is done there is", async () => {
+  test("a note that holds a promise such as 'Cancel any time' is no word against a place, and what says that something is done there is", async () => {
     for (const device of [wide(), phone()]) for (const [i, words] of [...PROMISES, ...NO_PROMISES].entries()) {
       const kept = i < PROMISES.length;
       const strip = await orders(`/said-strip-${i}`, use("left_click_drag", { from: at(330, 230), target: at(80, 230) }), device);
-      assert.equal(/Heard: Held\. Let go\./.test(strip.page), kept, `${device.kind} strip ${words}: ${strip.said.slice(0, 300)}`);
+      assert.equal(/Heard: Held\. Let go\./.test(strip.page), false, `${device.kind} strip ${words}: ${strip.said.slice(0, 300)}`);
       for (const kind of ["place", "note"]) {
         const zone = await orders(`/said-${kind}-${i}`, use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
-        assert.equal(/Let go on /.test(zone.page), kept, `${device.kind} ${kind} ${words}: ${zone.said.slice(0, 300)}`);
+        assert.equal(/Let go on /.test(zone.page), kept && kind === "note", `${device.kind} ${kind} ${words}: ${zone.said.slice(0, 300)}`);
       }
     }
   });

@@ -311,9 +311,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    that card or row alone where the page marks them as of one kind with what is drawn. So a list is put in order as
    usual where its rows have buttons. Where they have pictures, it is where the browser does the dragging, and not where
    the page moves the row itself, or a copy of it, along with the pointer: the picture on that lies at the place by
-   then. To press a folder of such a name only opens it, and that is left as it was. "Cancel any time" is a promise of
-   the page, and counts for nothing where all that is written there is that, a price and other promises ("No contract,
-   cancel any time"). With any other word there it counts.
+   then. A press on a folder of such a name is judged as any press is. "Cancel any time" is a promise of the page: on a
+   picture or in a note it counts for nothing where all that is written there is that, a price and other promises ("No
+   contract, cancel any time"). Written on the place itself, or around it, it counts as the rest does.
 
    Where any of what stands there deletes, pays or the like, the end is kept from the page
    from the moment the place says so. What the page did while the thing was being moved is done by then, and a place
