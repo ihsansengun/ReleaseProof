@@ -358,6 +358,12 @@ export function sentFor(method: string, address: string, body: string, out: read
   return out.find((one) => [...where, ...asked].some((says) => (one === "purchase" ? orders(says, reads, from) : ON_A_SITE[one].sent.test(says))));
 }
 
+/** Whether a write goes to the basket, by the path it is sent to or by the operation it names. */
+export function fillsBasket(address: string, body: string): boolean {
+  const asked = [...[...body.matchAll(OPERATION)].map((found) => found.slice(1).find((one) => one !== undefined)!), ...mutationsIn(body)].map(spaced);
+  return [pathWords(address), ...asked].some((says) => ON_A_SITE.basket.sent.test(says));
+}
+
 /** Whether opening an address does something, by its own words ("/?add-to-basket=12"): what it did is then in no record of what was sent. */
 export const actsAsOpened = (address: string): boolean => sentFor("GET", address, "", RULED_OUT) !== undefined;
 

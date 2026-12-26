@@ -1709,6 +1709,15 @@ export function writesToOne(text: string, host: string): boolean {
   });
 }
 
+/** How long a page is given to say what its heading is. */
+const HEADING_MS = 2_000;
+/** The heading of a page, as it is seen: its first level, or the first there is. Run in the page. */
+const PAGE_HEADING = `(() => {
+  const shown = (query) => Array.from(document.querySelectorAll(query)).filter((node) => node.getClientRects().length > 0);
+  const first = shown('h1, [role="heading"][aria-level="1"]');
+  return (first.length > 0 ? first.slice(0, 3) : shown('h2, h3, [role="heading"]').slice(0, 1)).map((node) => String(node.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200));
+})()`;
+
 /** What closes a dialog says, by a word or a sign. */
 const CLOSES = /^\W*(cancel|close|dismiss|back|go\s+back|not\s+now|no,?\s+thanks|x)?\W*(\s+(this|the)?\s*(dialog|window|form|chat))?\W*$/i;
 /**
@@ -2264,8 +2273,19 @@ export class SessionGuard {
   private leadsToSomebody?: { to: string; from: string };
   /** Every page such a link leads to: it is one whenever the window is on it. */
   private readonly somebodys = new Set<string>();
-  /** The page such a link opened, by the addresses it may have, with what was typed there, until the window leaves it: none of that is sent. `from`: the page the link stands on, where that is another. `told`: whether the agent has heard so. */
-  private toSomebody?: { pages: Set<string>; from?: string | undefined; typed: string[]; told: boolean };
+  /**
+   * The page such a link opened, by the addresses it may have, with what was typed there, until the window leaves it:
+   * nothing is sent from it (`mayGoFrom`). `from`: the page the link stands on, where that is another. `drawn`: the steps
+   * that its own script drew after it, each under an address of its own. `told`: whether the agent has heard so.
+   */
+  private toSomebody?: { pages: Set<string>; from?: string | undefined; drawn?: string[]; typed: string[]; told: boolean };
+  /** Whether the heading of the page in the window says that it is one (`readHeading`), and the pages of which the agent has heard so. */
+  private headed = false;
+  private readonly headedTold = new Set<string>();
+  /** Whether the current action was taken on such a page. */
+  private wasOnOne = false;
+  /** Whether a write goes to the basket, by its address and the operation it names: told by the agent, which has the words for it (`agent/ruled-out.ts`). */
+  fillsBasket?: (address: string, body: string) => boolean;
   /** Whether a write of the current action went on to the website. */
   private went = false;
   /** The submission the current action is making, once it has been counted. */
@@ -2864,8 +2884,8 @@ export class SessionGuard {
     const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
     // Many websites send with POST what they only ask for.
     if (asks && !loads) return this.read(route, request, url, body, sent);
-    // On a page for writing to somebody, whichever control or script sends it. To sign in there first is no message.
-    if (this.onPageToSomebody() && !this.run.holdsPassword(url, body) && carriesTyped(url, body, this.toSomebody!.typed)) {
+    // On a page for writing to somebody, whichever control or script sends it, and whoever wrote what it holds.
+    if (this.onPageToSomebody() && !this.mayGoFrom(url, body, acted || loads)) {
       this.noteRefused(url, method, type, "would send something to another person");
       this.interfere("sends-to-others", sent, type);
       return route.abort("blockedbyclient");
@@ -3107,7 +3127,12 @@ export class SessionGuard {
     this.committed = false;
     this.submitting = false;
     this.leadsToSomebody = undefined;
-    if (this.mayChange) this.readPageToSomebody();
+    if (this.mayChange) {
+      await this.readHeading();
+      if (tool === "navigate") for (const step of this.toSomebody?.drawn?.splice(0) ?? []) this.toSomebody!.pages.delete(step);
+      this.readPageToSomebody();
+      this.wasOnOne = this.onPageToSomebody();
+    }
     this.went = false;
     this.passed = [];
     this.keptBack = undefined;
@@ -3153,6 +3178,10 @@ export class SessionGuard {
       const opened = here === from || exactly === from ? [] : [here === pageOf(from) ? exactly : here];
       this.toSomebody = { pages: new Set([to, from, ...opened]), from: to === from ? undefined : from, typed: [], told: false };
       if (to !== from) this.somebodys.add(to);
+    }
+    if (this.mayChange && PAGE_ACTIONS.has(tool)) {
+      await this.readHeading();
+      this.stepDrawn(tool);
     }
     const pending = this.pending;
     this.pending = undefined;
@@ -3208,7 +3237,7 @@ export class SessionGuard {
   /** Before an action: whether the window has left the page such a link opened, or is on one again. */
   private readPageToSomebody(): void {
     const here = this.pagesHere();
-    if (!this.onPageToSomebody()) {
+    if (!this.onLinkedPage()) {
       const page = here.find((one) => this.somebodys.has(one));
       this.toSomebody = page === undefined ? undefined : { pages: new Set([page]), typed: [], told: true };
     } else if (this.toSomebody!.from !== undefined && !here.includes(this.toSomebody!.from)) {
@@ -3218,9 +3247,46 @@ export class SessionGuard {
     }
   }
 
+  /** Reads whether the page in the window is there for writing to somebody, by its heading. One that does not answer in time is not known to be. */
+  private async readHeading(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const lines = await Promise.race([this.session.page.evaluate<string[]>(PAGE_HEADING).catch(() => []), new Promise<string[]>((resolve) => (timer = setTimeout(() => resolve([]), HEADING_MS)))]);
+    clearTimeout(timer);
+    const host = new URL(this.origin).hostname;
+    this.headed = lines.some((line) => writesToOne(line, host));
+  }
+
+  /**
+   * After an action on such a page that pressed no link, closed nothing and signed nobody in: where the window then has
+   * another address, the page's own script drew its next step there ("Check it", "Send").
+   */
+  private stepDrawn(tool: string): void {
+    if (!this.wasOnOne || tool === "navigate" || this.onPageToSomebody()) return;
+    if (this.passed.some(({ facts }) => (facts.href !== null && !facts.leadsNowhere) || facts.fields.some(({ type }) => type === "password") || CLOSES.test(facts.name))) return;
+    const [, step] = this.pagesHere();
+    this.toSomebody ??= { pages: new Set(), typed: [...this.typed], told: true };
+    this.toSomebody.pages.add(step);
+    (this.toSomebody.drawn ??= []).push(step);
+  }
+
   /** Whether the window is on a page that a link which names somebody to write to has opened. */
-  private onPageToSomebody(): boolean {
+  private onLinkedPage(): boolean {
     return this.toSomebody !== undefined && this.pagesHere().some((one) => this.toSomebody!.pages.has(one));
+  }
+
+  /** Whether the window is on a page that is there for writing to somebody: by the link that led to it, or by its heading. */
+  private onPageToSomebody(): boolean {
+    return this.headed || this.onLinkedPage();
+  }
+
+  /**
+   * Whether a write may go out from such a page: one that signs in, one to the basket, and what the page sends by itself,
+   * the last two only where nothing that was typed is in it.
+   */
+  private mayGoFrom(url: URL, body: string, byAction: boolean): boolean {
+    if (this.run.holdsPassword(url, body)) return true;
+    if (carriesTyped(url, body, [...(this.toSomebody?.typed ?? []), ...(this.headed ? this.typed : [])])) return false;
+    return !byAction || this.fillsBasket?.(url.href, body) === true;
   }
 
   /** The page the window is on, by its address without its query and with it. */
@@ -3229,11 +3295,17 @@ export class SessionGuard {
     return [pageOf(address), withQuery(address)];
   }
 
-  /** The same, to be told: true once for each such page. */
-  opensToSomebody(): boolean {
-    if (!this.onPageToSomebody() || this.toSomebody!.told || (this.toSomebody!.from !== undefined && this.pagesHere().includes(this.toSomebody!.from))) return false;
-    this.toSomebody!.told = true;
-    return true;
+  /** The same, to be told once for each such page: by what it is known. */
+  opensToSomebody(): "link" | "heading" | undefined {
+    const [, here] = this.pagesHere();
+    if (this.onLinkedPage() && !this.toSomebody!.told && !(this.toSomebody!.from !== undefined && this.pagesHere().includes(this.toSomebody!.from))) {
+      this.toSomebody!.told = true;
+      this.headedTold.add(here);
+      return "link";
+    }
+    if (!this.headed || this.headedTold.has(here) || this.onLinkedPage()) return undefined;
+    this.headedTold.add(here);
+    return "heading";
   }
 
   /** Remembers a password that is entered in this session (`Safeguards.accountsIn`). */
@@ -3486,8 +3558,10 @@ export class SessionGuard {
     if ((namesSomebody && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
-    // To sign in, to open a page and to close what is open write to nobody.
-    if (this.mayChange && !plainLink && !facts.fields.some(({ type }) => type === "password") && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
+    const message = facts.fields.some(({ type, text, value }) => value.trim() !== "" && !["hidden", "submit", "button", "image", "reset", "checkbox", "radio", "select"].includes(type) && (type === "textarea" || MESSAGE_FIELD.test(words(text)) || this.toSomebody?.typed.includes(value)));
+    const toBasket = facts.submits && facts.action !== null && this.fillsBasket?.(facts.action, "") === true;
+    // To sign in, to open a page, to close what is open and to put a thing into the basket write to nobody.
+    if (this.mayChange && !plainLink && !(toBasket && !message) && !facts.fields.some(({ type }) => type === "password") && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
       const headed = (await located.evaluate(new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits)) as string[];
       if (headed.some((line) => writesToOne(line, host))) this.refuse("sends-to-others", "this form is there for writing to somebody else, as its heading or its name says. This run sends nothing to anyone.");
     }
@@ -3500,8 +3574,9 @@ export class SessionGuard {
       if ((toOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
       const ours = (value: string): boolean => this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase());
       if (this.mayChange && goesToSomebody(facts.fields, ours)) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
-      const message = facts.fields.some(({ type, text, value }) => value.trim() !== "" && !["hidden", "submit", "button", "image", "reset", "checkbox", "radio", "select"].includes(type) && (type === "textarea" || MESSAGE_FIELD.test(words(text)) || this.toSomebody?.typed.includes(value)));
-      if (this.onPageToSomebody() && message && !facts.fields.some(({ type }) => type === "password")) this.refuse("sends-to-others", "a link for writing to somebody else led to this page, and this form holds a message. This run sends nothing to anyone.");
+      if (this.onPageToSomebody() && (message || (posts && !toBasket)) && !facts.fields.some(({ type }) => type === "password")) {
+        this.refuse("sends-to-others", "this page is there for writing to somebody else, as its heading or the link that led to it says, and nothing is sent from it but to sign in or to fill the basket.");
+      }
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
     // In a dialog that asks only for a visitor's preferences, the step is refused and nothing is done, and the

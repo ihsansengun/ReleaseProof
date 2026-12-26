@@ -14,7 +14,7 @@ import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/
 import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
 import { doesSomething, type NotKnown } from "./changed.ts";
-import { actsAsOpened, doneBy, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
+import { actsAsOpened, doneBy, fillsBasket, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, askedByNumber, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
@@ -154,8 +154,11 @@ class Failed extends Error {
   }
 }
 
-/** Said once of a page that a link which names somebody to write to has opened, in a functional test. */
-const TO_SOMEBODY = "That link is there for writing to somebody else. What is typed on the page it led to is not sent for as long as the window is on that page: look at it, and go on from there.";
+/** Said once of a page that is there for writing to somebody, by the link that led to it or by its heading, in a functional test. */
+const TO_SOMEBODY = {
+  link: "That link is there for writing to somebody else. From the page it led to nothing is sent, but to sign in or to fill the basket, for as long as the window is on that page: look at it, and go on from there.",
+  heading: "This page is there for writing to somebody else, as its heading says. Nothing is sent from it, but to sign in or to fill the basket, for as long as the window is on it: look at it, and go on from there.",
+};
 
 /** What a page that may still hold what was drawn on it (`AgentBrowser.heldIn`) hears nothing of. Every other step is refused until it is loaded again. */
 const UNHEARD: ReadonlySet<Member> = new Set<Member>([...LOOKS, "wait", "scroll", "scroll_to", "navigate"]);
@@ -1533,6 +1536,7 @@ export class AgentBrowser {
     this.lastAddress = this.page.url();
     // Every picture of this session (for the model, for a finding, for the live view) also covers what this finds.
     session.moreSecretAreas = () => this.secretAreas();
+    if (limits.functional && session.guard) session.guard.fillsBasket = fillsBasket;
     // A dialog of the browser is answered by the run itself, at once: a page waits on it and nothing else moves.
     this.page.on("dialog", (dialog) => void this.answer(dialog));
     // References are the browser's for one document: in a new one they name nothing.
@@ -2613,7 +2617,8 @@ export class AgentBrowser {
     const here = place && away === undefined && back === undefined ? await this.here() : undefined;
     // The page a window was opened from is named where the window has gone on to another since.
     const told = stops.map((stop) => (stop.on === this.page.url() ? stop.words : `${stop.words} The window was then on ${this.pageOf(stop.on)}.`));
-    const words = [said, ...told, away, back, this.session.guard?.opensToSomebody() ? TO_SOMEBODY : undefined].filter((part): part is string => part !== undefined);
+    const toSomebody = this.session.guard?.opensToSomebody();
+    const words = [said, ...told, away, back, toSomebody && TO_SOMEBODY[toSomebody]].filter((part): part is string => part !== undefined);
     if (here) words.push(here.words);
     const declined = away !== undefined ? DECLINED.away : back !== undefined ? DECLINED.left : stops[0]?.declined;
     return { parts: [text(words.join(" "))], error: declined !== undefined, ...(declined !== undefined ? { failure: "refused" as const, declined } : {}), changed: true, ...(target !== undefined ? { target } : {}), ...(here ? { at: here.at } : {}) };

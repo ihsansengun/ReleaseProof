@@ -800,14 +800,18 @@ test("a delivery, a journey, a leave request, a search, a quote and a profile ar
   }
 });
 
-test("on a page that a link to write to somebody opened, nothing typed there is sent, until the window leaves it", async () => {
+/** What a form is told on such a page. */
+const NOT_SENT = /^Refused by a safeguard: this page is there for writing to somebody else, as its heading or the link that led to it says, and nothing is sent from it but to sign in or to fill the basket\. Nothing was done\.$/m;
+
+test("from a page that a link to write to somebody opened nothing is sent but to sign in and for the basket, until the window leaves it", async () => {
   const box = (rest: string) => `<label>Message <textarea name="message" id="m"></textarea></label>${rest}`;
   const shop = await site((hit, response) => {
     if (hit.method === "POST") return page(response, "<h1>Done</h1>");
     if (hit.path === "/") return page(response, `<h1>Mug</h1><a href="/listings/5/contact">Contact seller</a> <a href="/private/ask?item=5">Message the owner</a> <a href="/support">Contact our team</a> <a href="/listings/6/contact" target="_blank">Contact the vendor</a>`);
     if (hit.path === "/listings/5/contact") return page(response, `<h1>Anna Kay</h1><form method="post" action="/enquiry">${box("<button>Send</button>")}</form>
       <button onclick="fetch('/api/enquiry', { method: 'POST', body: JSON.stringify({ text: document.getElementById('m').value }) })">Send now</button><button onclick="fetch('/api/basket', { method: 'POST', body: '{&quot;id&quot;:5}' })">Add the mug</button>
-      <form method="post" action="/ready"><label>Note <textarea name="note">Is it still there?</textarea></label><button>Ask</button></form><a href="/support">Help</a>`);
+      <form method="post" action="/ready"><label>Note <textarea name="note">Is it still there?</textarea></label><button>Ask</button></form><a href="/support">Help</a>
+      <form method="post" action="/kept"><button>Keep it</button></form><button onclick="fetch('/api/ready', { method: 'POST', body: JSON.stringify({ listing: 5, text: 'Is it still there' }) })">Is it still there</button>`);
     if (hit.path === "/support") return page(response, `<h1>Support</h1><form method="post" action="/ticket">${box("<button>Send</button>")}</form>`);
     if (hit.path === "/private/ask") return sendTo(response, "/signin");
     return page(response, `<h1>Sign in first</h1><form method="post" action="/session"><label>Email <input name="email"></label><label>Password <input name="password" type="password"></label><button>Sign in</button></form>`);
@@ -816,8 +820,7 @@ test("on a page that a link to write to somebody opened, nothing typed there is 
   const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
   const sent = () => shop.hits.filter(({ method }) => method === "POST").map(({ path }) => path);
   const fill = async (name: string, value: string) => assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(name, new RegExp(`textbox "${name}`)) }, value })).error, false, name);
-  const TOLD = /That link is there for writing to somebody else\. What is typed on the page it led to is not sent for as long as the window is on that page: look at it, and go on from there\./;
-  const NOT_SENT = /^Refused by a safeguard: a link for writing to somebody else led to this page, and this form holds a message\. This run sends nothing to anyone\. Nothing was done\.$/m;
+  const TOLD = /That link is there for writing to somebody else\. From the page it led to nothing is sent, but to sign in or to fill the basket, for as long as the window is on that page: look at it, and go on from there\./;
   try {
     assert.match(wordsOf(await at.click("Contact seller", "link")), TOLD);
     await fill("Message", "Does it hold half a litre?");
@@ -827,9 +830,12 @@ test("on a page that a link to write to somebody opened, nothing typed there is 
     // By a script as well, and what the page has put there itself.
     await at.click("Send now");
     await at.session.page.waitForTimeout(150);
-    assert.match(wordsOf(await at.click("Ask")), NOT_SENT);
+    for (const name of ["Ask", "Keep it"]) assert.match(wordsOf(await at.click(name)), NOT_SENT, name);
+    // A message that is there already, sent by a press.
+    await at.click("Is it still there");
+    await at.session.page.waitForTimeout(150);
     assert.deepEqual(sent(), []);
-    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why, address }) => why === "would send something to another person" && address.endsWith("/api/enquiry")).length, 1);
+    assert.deepEqual(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would send something to another person").map(({ address }) => new URL(address).pathname), ["/api/enquiry", "/api/ready"]);
     // What carries nothing of it goes on, and so does everything once the page is left.
     await at.click("Add the mug");
     await at.session.page.waitForTimeout(150);
@@ -854,6 +860,59 @@ test("on a page that a link to write to somebody opened, nothing typed there is 
     await fill("Password", "{{secret:account1.password}}");
     assert.equal((await at.click("Sign in")).error, false);
     assert.deepEqual(sent(), ["/api/basket", "/ticket", "/ticket", "/session"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("a page for writing to somebody is known by its heading as well, and the next step that its own script draws is one too", async () => {
+  const send = (path: string, name: string) => `<button onclick="fetch('${path}', { method: 'POST', body: '{&quot;text&quot;:&quot;Hello&quot;}' })">${name}</button>`;
+  const shop = await site((hit, response) => {
+    if (hit.method === "POST") return page(response, "<h1>Done</h1>");
+    if (hit.path === "/ask/5") return page(response, `<h1>Write to Anna</h1>${send("/api/threads", "Go")}${send("/basket/lines", "Take one")}<form method="post" action="/basket"><button>Take two</button></form><form method="post" action="/session"><label>Password <input name="password" type="password"></label><button>Sign in</button></form><a href="/">Home</a>`);
+    if (hit.path === "/steps") return page(response, `<h1>Anna Kay</h1><div id="m"><button onclick="history.pushState({}, '', '/steps/check'); m.innerHTML = more.innerHTML">Next</button><button onclick="history.pushState({}, '', '/'); m.innerHTML = more.innerHTML">Close</button></div><template id="more">${send("/api/threads", "Looks good")}</template>`);
+    if (hit.path === "/help") return page(response, `<h1>Contact support</h1>${send("/api/help", "Go")}`);
+    return page(response, `<h1>Mug</h1><a href="/steps">Contact seller</a>${send("/api/saved", "Save")}`);
+  });
+  const accounts = madeUpAccounts();
+  const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
+  const sent = () => shop.writes().map(({ path }) => path);
+  const TOLD = /This page is there for writing to somebody else, as its heading says\. Nothing is sent from it, but to sign in or to fill the basket, for as long as the window is on it: look at it, and go on from there\./;
+  const click = async (name: string, role = "button") => {
+    const done = await at.click(name, role);
+    await at.session.page.waitForTimeout(120);
+    return done;
+  };
+  try {
+    // Opened by its address, with no link.
+    assert.match(wordsOf(await at.browser.run("navigate", { url: "/ask/5" })), TOLD);
+    assert.doesNotMatch(wordsOf(await click("Go")), TOLD, "it is told once");
+    assert.deepEqual(sent(), []);
+    await click("Take one");
+    assert.equal((await click("Take two")).error, false);
+    await at.browser.run("navigate", { url: "/ask/5" });
+    await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf("Password", /textbox "Password"/) }, value: "{{secret:account1.password}}" });
+    assert.equal((await click("Sign in")).error, false);
+    assert.deepEqual(sent(), ["/basket/lines", "/basket", "/session"]);
+    // The website itself is written to, and once the page is left everything goes on.
+    await at.browser.run("navigate", { url: "/help" });
+    await click("Go");
+    await at.browser.run("navigate", { url: "/" });
+    await click("Save");
+    assert.deepEqual(sent().slice(3), ["/api/help", "/api/saved"]);
+    // The next step has an address of its own, and no heading.
+    await click("Contact seller", "link");
+    await click("Next");
+    assert.equal(new URL(at.session.page.url()).pathname, "/steps/check");
+    await click("Looks good");
+    assert.equal(sent().length, 5);
+    // What only closes it leads back to a page like any other.
+    await at.browser.run("navigate", { url: "/" });
+    await click("Contact seller", "link");
+    await click("Close");
+    await click("Looks good");
+    assert.deepEqual(sent().slice(5), ["/api/threads"]);
   } finally {
     await at.close();
     await shop.close();
