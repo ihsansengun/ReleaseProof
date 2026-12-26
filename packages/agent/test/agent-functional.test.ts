@@ -2183,6 +2183,10 @@ test("no request gives the website one of the test's people where the instructio
   assert.equal(to("/start", "address", ["Next"], "", { says: "message" }), undefined);
   assert.equal(to("/join", "address", ["Next"], "", { says: "message" }), "account");
   assert.equal(to("/start?next=/checkout", "address"), "account", "where it leads afterwards says nothing of it");
+  // The page says it where the request does not: at a checkout, unless an account is made there.
+  assert.equal(to("/step/2", "address", ["Continue"], "", { page: "Your details Checkout" }), undefined);
+  assert.equal(to("/step/2", "address", ["Continue"], "", { page: "Checkout Create an account" }), "account");
+  assert.equal(to("/step/2", "address", ["Continue"], "", { page: "Your details Welcome" }), "account");
   // Where one address does several things, its query says which.
   assert.equal(to("/?wc-ajax=update_order_review", "address"), undefined);
   assert.equal(to("/index.php?route=user/login", "password"), undefined);
