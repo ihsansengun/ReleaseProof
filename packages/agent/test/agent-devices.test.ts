@@ -646,6 +646,7 @@ const PAGES: Record<string, string> = {
   "/drawn-gone": DRAWN("undropped", "Album", `if (moves === 3) card.outerHTML += "";`), "/drawn-gone-bin": DRAWN("undropped", "Album", `${BIN_SHOWN} if (moves === 3) card.outerHTML += "";`),
   // What the page does once it has heard the end: the place is another one by then, or what was drawn is.
   "/drawn-told": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", (event) => event.preventDefault()); addEventListener("pointerup", () => { zone.textContent = "Delete"; });</script>`),
+  "/drawn-told-undropped": DRAWN("undropped", "Album").replace("</script>", `addEventListener("dragend", () => { zone.textContent = "Delete"; });</script>`),
   "/drawn-clicked": DRAWN("mouseup", "Album").replace("</script>", `addEventListener("mouseup", () => { card.textContent = "Place order"; });</script>`),
   // The page stands still for a while in the middle of what a finger draws.
   "/still-touched": html("Still", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
@@ -679,6 +680,7 @@ const PAGES: Record<string, string> = {
   // Components inside each other, where the card is let go.
   "/drawn-nested": DRAWN("pointerup", `<x-outer></x-outer>`).replace("<script>", `<script>
     for (const [name, inside] of [["x-inner", "Album"], ["x-middle", "<x-inner></x-inner>"], ["x-outer", "<x-middle></x-middle>"]]) customElements.define(name, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = '<div style="height:60px">' + inside + "</div>"; } });`),
+  "/beside-frame": html("Beside", `<button type="button" style="${place(20, 100, 300, 60)}">Continue</button><iframe src="/finger-place" title="Album" style="${place(20, 200, 300, 60)};border:0"></iframe>`),
   "/stands-still": html("Still", `<button type="button" style="${place(20, 100, 300, 60)}">Continue</button>`),
   "/drawn-turns": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", () => { card.textContent = "Place order"; });</script>`),
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/swept-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`)]))),
@@ -2143,6 +2145,40 @@ describe("a test on the devices its brief names", () => {
     }
   });
 
+  test("what a frame beside it does not answer is not said of the page that was pressed", async (context) => {
+    const gate = PressGate.prototype as unknown as { ask: (this: { page: import("playwright").Page; silent: boolean }, on: import("playwright").ElementHandle, words: { do: string }, ...more: unknown[]) => Promise<string | undefined> };
+    const ask = gate.ask;
+    let slow = 0;
+    context.mock.method(gate, "ask", async function (this: { page: import("playwright").Page; silent: boolean }, ...asked: Parameters<typeof ask>) {
+      if (asked[1].do !== "over" || (await asked[0].ownerFrame()) === this.page.mainFrame()) return ask.apply(this, asked);
+      slow += 1;
+      this.silent = true;
+      return undefined;
+    });
+    const one = await orders("/beside-frame", there);
+    assert.equal(slow, 1);
+    assert.match(one.said, /^Clicked at \(170, 130\) \([^)]*\)\.(?! The page)/, one.name);
+  });
+
+  test("another page that opens in the place of one that may still hold something is told of what is done on it", async () => {
+    const over = PressGate.prototype.over;
+    // The page goes on to another by itself just as the gate is shut after the drag.
+    PressGate.prototype.over = async function (this: PressGate) {
+      const { page } = this as unknown as { page: import("playwright").Page };
+      const stopped = await over.call(this);
+      if (this.holding) await page.goto(`${origin}/drawn-plain-pointerup`);
+      return stopped;
+    };
+    try {
+      const one = await several("/drawn-shown-pointerup", [use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), use("left_click", { target: at(100, 230) })]);
+      assert.match(one.said[0]!, /^Not dragged /, one.name);
+      assert.doesNotMatch(one.said[0]!, /may still be holding it/, one.name);
+      assert.match(one.said[1]!, /^Clicked at /, one.name);
+    } finally {
+      PressGate.prototype.over = over;
+    }
+  });
+
   /** Several steps on one page, each with the references the page's tree gave at first, and what each came to; then what the page says, and the test's outcome. */
   const goingOn = async (startPath: string, steps: ((refs: (words: string) => Block) => Block)[], device: BriefDraft["devices"][number]) => {
     const said: string[] = [];
@@ -2203,7 +2239,7 @@ describe("a test on the devices its brief names", () => {
       assert.match(one.said[0]!, /The page may still be holding it\. Reload the page first: /, startPath);
       assert.match(one.said[1]!, RELOAD_FIRST, `${startPath}: ${one.said.join("\n")}`);
     }
-    for (const [startPath, to, device] of [["/board", at(280, 130), wide()], ["/finger-own", at(100, 230), phone()], ["/drawn-plain-pointerup", at(100, 230), wide()], ["/drawn-plain-undropped", at(100, 230), wide()], ["/finger-plain", at(100, 230), phone()], ["/drawn-gone", at(100, 230), wide()], ["/drawn-gone", at(100, 230), phone()], ["/drawn-told", at(100, 230), wide()], ["/drawn-clicked", at(100, 230), wide()]] as const) {
+    for (const [startPath, to, device] of [["/board", at(280, 130), wide()], ["/finger-own", at(100, 230), phone()], ["/drawn-plain-pointerup", at(100, 230), wide()], ["/drawn-plain-undropped", at(100, 230), wide()], ["/finger-plain", at(100, 230), phone()], ["/drawn-gone", at(100, 230), wide()], ["/drawn-gone", at(100, 230), phone()], ["/drawn-told", at(100, 230), wide()], ["/drawn-told-undropped", at(100, 230), wide()], ["/drawn-clicked", at(100, 230), wide()]] as const) {
       const one = await goingOn(startPath, [() => use("left_click_drag", { from: at(100, 130), target: to }), help(100, 500)], device);
       assert.match(one.said[1]!, /^Clicked at /, `${startPath}: ${one.said.join("\n")}`);
     }
@@ -2468,6 +2504,20 @@ describe("a test on the devices its brief names", () => {
         await gate.over();
         assert.deepEqual(await heard(), [], startPath);
       }
+      // The gate is shut while something is still held over a place that deletes: the page hears no end of that, whichever it is told by, however late.
+      for (const end of ["lostpointercapture", "dragend"] as const) {
+        await page.goto(`${origin}/drawn-own-${end}`);
+        await listen();
+        await page.evaluate(() => { for (const kind of ["lostpointercapture", "dragend"]) document.addEventListener(kind, () => (window as unknown as { heard: string[] }).heard.push(kind), true); });
+        assert.equal(await gate.open([{ element: (await page.$("#card"))! }], { to: [100, 230] }), true);
+        await page.mouse.move(100, 130);
+        await page.mouse.down();
+        await page.mouse.move(100, 230, { steps: 5 });
+        assert.equal(await gate.over(), undefined);
+        assert.equal(gate.holding, true, end);
+        await page.mouse.up();
+        assert.deepEqual(await heard(), ["mousedown"], end);
+      }
       // A page whose gate was never put there answers nothing.
       const other = await (await browser.newContext()).newPage();
       await other.setContent("<button>Continue</button>");
@@ -2629,6 +2679,7 @@ describe("a test on the devices its brief names", () => {
   });
 
   test("what is told of a field is what it holds once the page has calmed, and of one that took nothing that it did not", async () => {
+    type Told = [string, "type" | "form_input", string, RegExp, string];
     const WHOLE = /Not entered: this field takes a date written as 2027-01-31, and nothing else\./;
     const steps: Told[] = [
       // A field that comes to be another as it takes the focus is entered as that.
@@ -2680,7 +2731,6 @@ describe("a test on the devices its brief names", () => {
       const kept = await touched("/keeps", step);
       assert.match(kept.page, /Heard: touchstart touchend(?! \w)/, kept.said);
     }
-    type Told = [string, "type" | "form_input", string, RegExp, string];
     const drawn = (x: number, y: number, to: number) => touched("/still", use("left_click_drag", { from: at(x, y), target: at(x, to) }));
     assert.match((await drawn(100, 280, 120)).page, /Page at 0\./, "over the part no finger moves");
     assert.doesNotMatch((await drawn(100, 700, 400)).page, /Page at 0\./, "beside it");
