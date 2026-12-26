@@ -558,6 +558,48 @@ test("what a button adds to its form by its own name and value is read as its la
   }
 });
 
+/** Buttons and links that show a word and hold a picture, by what the picture is called. */
+const WITH_PICTURE: readonly (readonly [string, string])[] = [["Blue mug", "Remove"], ["Red", "Remove"], ["Grey mug", "Remove item"], ["Room 5", "Cancel booking"], ["Weekly letter", "Unsubscribe"], ["Anna Kay", "Invite"], ["Bob Lee", "Message seller"], ["Green mug", "Buy now"], ["White mug", "Pay now"]];
+const HARMLESS_PICTURE: readonly (readonly [string, string])[] = [["Plan A", "Pay in 3 parts"], ["Plan B", "Pay later"], ["Plan C", "Pay with a card"], ["Guide", "How to remove a stain"], ["Terms", "Cancel any time"], ["Black mug", "A mug on a table"], ["Clear filters", "Clear"]];
+const picturedPage = (): string => `<h1>Things</h1>${[...WITH_PICTURE, ...HARMLESS_PICTURE].map(([words, alt], at) => `<button aria-label="${words}" onclick="(window.done ??= []).push('${words}')">${words} ${at % 2 ? `<svg width="20" height="20"><title>${alt}</title><rect width="20" height="20"/></svg>` : `<img alt="${alt}" width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`}</button>`).join("")}`;
+
+test("a control that shows a word is held by what the picture in it is called, but for a way to pay, and in a read-only test it is pressed as before", async () => {
+  const shop = await site((_, response) => page(response, picturedPage()));
+  const read = { safeguards: new Safeguards("read_only", undefined, { pacer: new Pacer(1000, 1000) }), settings: { scope: "read_only", writes: "none", testAccounts: "none" } };
+  const pressedOf = async (at: Awaited<ReturnType<typeof browserOn>>) => ((await at.session.page.evaluate("window.done")) ?? []) as string[];
+  const WHY: readonly (readonly [RegExp, RegExp])[] = [[/^(remove|cancel|unsubscribe)/i, /^Refused by a safeguard: this control deletes, removes or cancels something/m], [/^(invite|message)/i, /^Refused by a safeguard: this control would send something to another person/m], [/^(buy|pay)/i, /the step would pay, and/]];
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  try {
+    for (const [words, alt] of WITH_PICTURE) assert.match(wordsOf(await at.click(words)), WHY.find(([kind]) => kind.test(alt))![1], `${words}: ${alt}`);
+    assert.deepEqual(await pressedOf(at), []);
+    for (const [words, alt] of HARMLESS_PICTURE) assert.equal((await at.click(words)).error, false, `${words}: ${alt}`);
+    assert.deepEqual(await pressedOf(at), HARMLESS_PICTURE.map(([words]) => words));
+    await at.close();
+    const reads = await browserOn(shop.baseUrl, read);
+    try {
+      for (const [words, alt] of [...WITH_PICTURE, ...HARMLESS_PICTURE]) assert.equal((await reads.click(words)).error, false, `${words}: ${alt}`);
+    } finally {
+      await reads.close();
+    }
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("what the picture in a control is called is held to what the instructions rule out as well", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Things</h1><button aria-label="Our letter" onclick="fetch('/a', { method: 'POST' })">Our letter <svg width="20" height="20"><title>Subscribe</title><rect width="20" height="20"/></svg></button><button aria-label="Our plans" onclick="fetch('/b', { method: 'POST' })">Our plans <svg width="20" height="20"><title>Pay in 3 parts</title><rect width="20" height="20"/></svg></button>`));
+  const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["newsletter", "purchase"] } } });
+  try {
+    assert.match(wordsOf(await at.click("Our letter")), /^Not clicked: the instructions for this test are to subscribe to nothing\. Nothing was pressed\.$/m);
+    assert.equal((await at.click("Our plans")).error, false);
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/b"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 test("a page that sends the window on to an address that deletes is not followed there", async () => {
   const shop = await site((hit, response) => (hit.path === "/go" ? sendTo(response, "/items/5/delete") : page(response, `<h1>Shop</h1><a href="/go">Go on</a>`)));
   const at = await browserOn(shop.baseUrl, { limits: functional() });

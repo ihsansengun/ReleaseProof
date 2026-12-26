@@ -867,6 +867,9 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
 
 // ---- what an action would do ---------------------------------------------------------------------------------
 
+/** What a payment logo is called, which says how one may pay later on, and not that this pays: "Pay in 3 parts", "Pay later", "Pay with a card". */
+const WAY_TO_PAY = /^\s*pay\s+(in\s+\w+|later|with)\b/i;
+
 /**
  * What the element an action names is, and what clicking it, or pressing Enter in it, would send. Run in the page.
  * `pressed`: Enter is pressed, so a text field submits its form as a user's Enter does.
@@ -1058,7 +1061,9 @@ export const READ_CONTROL = `
     const deletes = (text) => /^(delete|erase|discard|destroy|purge)\\b|^(trash|bin)$/i.test(squash(text));
     const names = [shown, ...own.filter((text) => (silent && !worded(name)) || brief(text))];
     if (silent || !opens) names.push(...inner.flatMap(notes).filter(!unnamed ? deletes : opens ? begins : brief));
-    pictured = inner.flatMap(notes).map(squash).filter((text) => (silent ? brief(text) : /^(add|put)\\b/i.test(text) && brief(text)) && !tells(text));
+    // Every short name of what is in it. Beside words a payment logo is no more than a way to pay.
+    const drawnAs = (text) => text !== "" && brief(text) && !tells(text) && (silent || !${WAY_TO_PAY}.test(text));
+    pictured = inner.flatMap(notes).map(squash).filter(drawnAs);
     if (unnamed) names.push(...[byId(lead, "aria-describedby"), attr(lead, "aria-description"), attr(lead, "uk-tooltip")].filter(brief));
     // Around a control that nothing names, as long as nothing else is in there: a note is often put on what holds it.
     for (let node = holder(lead), left = 3; unnamed && node && !wholePage(node) && left > 0; node = holder(node), left--) {
@@ -1076,6 +1081,7 @@ export const READ_CONTROL = `
         const text = part && /^"/.test(style.content) ? squash(style.content.replace(/"/g, " ")) : "";
         if (text && drawsSigns(style)) signs.push(text);
         else if (text && (unnamed ? brief : deletes)(text)) names.push(text);
+        else if (drawnAs(text)) pictured.push(text);
         files.push(...Array.from((style.backgroundImage + " " + (style.maskImage || "")).matchAll(/url\\(["']?([^"')]+)/g), (found) => found[1]));
       }
       if (node.matches("img, input, image")) files.push(attr(node, "src"), attr(node, "href"), attr(node, "xlink:href"));
@@ -1140,8 +1146,9 @@ export type ControlFacts = {
    */
   also: string[];
   /**
-   * What the pictures and parts inside it are called, where it shows no word itself, and an "add" or "put" of theirs
-   * where it does. Only for what the instructions rule out: no safeguard reads these, as a picture may be of anything.
+   * What the pictures and parts inside it are called, each by its short names, whatever words it shows itself: "Remove"
+   * on the cross in "Blue mug". Read where a test may change the website, by the rules on deleting, on other people and
+   * on paying (`checkControl`) and for what the instructions rule out. A read-only test reads `also` alone.
    */
   pictured: string[];
   href: string | null;
@@ -3367,7 +3374,10 @@ export class SessionGuard {
     // Deleting, removing, cancelling: this run cannot tell reliably that what would go is something it made itself
     // in this run, so it removes nothing. Closing a dialog and clearing a filter are not removals. ("Cancel" that
     // only closes a dialog is let through; a cancellation it sends all the same is stopped on its way, `send`.)
-    const says = [facts.name, ...facts.also];
+    // In an agent's functional test it says what the pictures in it are called as well, whatever it shows beside them. What
+    // clears a filter by its whole name may have a picture that says a part of that.
+    const drawn = this.mayChange ? facts.pictured.filter((one) => !(CLEARS_A_FILTER.test(facts.name) && facts.name.toLowerCase().includes(one.toLowerCase()))) : [];
+    const says = [facts.name, ...facts.also, ...drawn];
     // A button says it by its own name and value too ("btnDelete", "submit=Delete"), whatever its label says.
     const adds = this.mayChange ? facts.adds.map((text) => words(ofControl(text))) : [];
     const named = [...says, ...adds].some((name) => DESTRUCTIVE.test(name) && !CLEARS_A_FILTER.test(name) && !(DISMISS.test(name) && !posts));
@@ -3424,7 +3434,7 @@ export class SessionGuard {
       this.refuse("read-only-write", "this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
     }
     // Payment: only where the page shows a payment provider's test mode.
-    const pays = (says.some((name) => PAYS.test(name)) && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
+    const pays = ([facts.name, ...facts.also, ...drawn.filter((one) => !WAY_TO_PAY.test(one))].some((name) => PAYS.test(name)) && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
     if (pays) {
       const mode = await paymentTestMode(this.session.page, located);
       if (!mode.shown) this.raise(this.stopOf("real-payment", `the step would pay, and ${mode.why}`));
