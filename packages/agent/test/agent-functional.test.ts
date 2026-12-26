@@ -22,7 +22,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToOne, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToOne, writesToSomebody, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -642,6 +642,46 @@ test("a stranger's address stops a write where the test typed it or where it say
   }
   // What the test typed is its own doing, wherever a page puts it.
   assert.equal(stops(JSON.stringify({ item: { note: `ask ${anna}` } }), ["ask Anna@company.com"]), true);
+});
+
+test("what the test typed is no message to a stranger's address, whatever the field it stands in is called and however deep", () => {
+  const stops = (body: unknown, typed: string[] = ["Is it still there?"]) => writesToStranger(new URL("http://shop.localhost/x"), typeof body === "string" ? body : JSON.stringify(body), (one) => one === "sam@test.example", typed);
+  const seller = { email: "anna@company.com" };
+  const said = "Is it still there?";
+  for (const body of [{ thread: { seller }, message: said }, { seller, data: { message: said } }, { seller, content: said }, { listing: { ownerEmail: seller.email }, enquiry: said }, { product: { id: 5, vendor: seller }, question: said }, { seller, more: [{ deep: { words: `Hello. ${said}` } }] }, "seller_email=anna%40company.com&question=Is+it+still+there%3F"]) assert.equal(stops(body), true, JSON.stringify(body));
+  // A number is a message where the field is one for that.
+  assert.equal(stops({ seller, message: "42" }, ["42"]), true);
+  assert.equal(stops({ seller, quantity: "42" }, ["42"]), false);
+  // In a list of those whom something is given to or shared with, nothing need be typed.
+  for (const body of [{ members: [seller] }, { with: [seller.email] }, { doc: 5, sharedWith: [seller.email] }, { title: "x", assignee: seller.email }, { attendees: [seller] }, { people: [seller.email] }]) assert.equal(stops(body, []), true, JSON.stringify(body));
+  // The address of whoever sells a thing goes along with it, and with what a visitor says of themselves, of a day or of a number.
+  for (const body of [{ item: { id: 5, seller }, quantity: 2 }, { item: { id: 5, seller }, name: "Test Person", phone: "0123 456789", postcode: "LS1 1AA" }, { host: seller, from: "2027-01-04", guests: "2" }, { site: { ownerEmail: seller.email }, theme: "dark" }, { seller, email: "sam@test.example" }]) {
+    assert.equal(stops(body, ["Test Person", "0123 456789", "LS1 1AA", "2027-01-04", "2", "sam@test.example"]), false, JSON.stringify(body));
+  }
+});
+
+test("a message to somebody by a user name or a number is known by its fields, also where a script sends it", async () => {
+  const to = (body: unknown) => writesToSomebody(new URL("http://shop.localhost/x"), typeof body === "string" ? body : JSON.stringify(body), (one) => ["support", "Sam Test"].includes(one));
+  for (const body of [{ to: "anna_k", body: "Hello" }, { data: { recipientId: 51, message: "Hello" } }, { input: { toUserId: "u_51", text: "Hello" } }, "to=anna_k&body=Hello", { to: ["anna_k", "bob"], content: "Hello" }, { from: "Sam Test", to: "anna_k", message: "Hello" }]) assert.equal(to(body), true, JSON.stringify(body));
+  for (const body of [{ to: "support", body: "Hello" }, { from: "Station", to: "Airport", note: "Two bags" }, { to: "Test Person", street: "Main Street 1", message: "Ring twice" }, { to: "200", text: "garden", min_price: "100" }, { to: "2027-01-08", start: "2027-01-04", comment: "Holiday" }, { to: "anna_k" }, { to: "", body: "Hello" }, { listing: 5, text: "Hello" }, { username: "tester7", bio: "I like mugs", note: "x" }, "a=1", ""]) assert.equal(to(body), false, JSON.stringify(body));
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Inbox</h1><label>Name <input id="a"></label><label>Words <input id="x"></label><button onclick="fetch('/api/threads', { method: 'POST', body: JSON.stringify({ to: a.value, body: x.value }) })">Go</button>`));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  const go = async (name: string) => {
+    for (const [field, value] of [["Name", name], ["Words", "Hello"]]) await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(field!, new RegExp(`textbox "${field}"`)) }, value });
+    const done = await at.click("Go");
+    await at.session.page.waitForTimeout(150);
+    return done;
+  };
+  try {
+    await go("anna_k");
+    assert.deepEqual(shop.writes(), []);
+    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would send something to another person").length, 1);
+    await go("support");
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/api/threads"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
 });
 
 test("an action sends nothing that holds a stranger's address, and the website's own general mailbox passes", async () => {

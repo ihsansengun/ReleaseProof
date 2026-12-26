@@ -1754,12 +1754,14 @@ const pageOf = (address: string): string => withQuery(address).replace(/\?[^#]*/
 const withQuery = (address: string): string => address.replace(/#(?!!?\/).*$/, "");
 /** Whether a write carries something that was typed, in its address or its body, however either writes it. A word or two of a few letters counts only where it is all a field holds. */
 function carriesTyped(url: URL, body: string, typed: readonly string[]): boolean {
-  const even = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
-  const values = [...url.searchParams, ...fieldsIn(body)].map(([, value]) => even(String(value)));
-  const all = [...values, even(decoded(url.pathname)), even(body)];
-  // The body is read byte by byte: what was typed is looked for as it was typed and as its bytes read.
-  return typed.flatMap((text) => [text, Buffer.from(text, "utf8").toString("latin1")]).map(even).some((text) => text !== "" && (text.length < 4 ? values.includes(text) : all.some((one) => one.includes(text))));
+  const values = [...url.searchParams, ...fieldsIn(body)].map(([, value]) => evenly(String(value)));
+  const all = [...values, evenly(decoded(url.pathname)), evenly(body)];
+  return typed.flatMap(asSent).some((text) => text !== "" && (text.length < 4 ? values.includes(text) : all.some((one) => one.includes(text))));
 }
+/** A text to be compared: with one space where there are several, and in small letters. */
+const evenly = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+/** What was typed, as it may stand in a body, which is read byte by byte: as it was typed, and as its bytes read. */
+const asSent = (text: string): string[] => [text, Buffer.from(text, "utf8").toString("latin1")].map(evenly);
 /** A visitor who has no account is a guest too: the word names somebody else only where the form asks for an address beside the guest's, or says whose guest. */
 const GUEST = /\bguests?\b/i;
 const SOMEBODYS_GUEST = /\bguests\b|\b(your|their|other|additional|extra|each|every|another|invited?)\s+guest\b|\bguest'?s\s+(e-?mail|name|address|phone)\b/i;
@@ -1815,21 +1817,26 @@ export function addressesIn(url: URL, body: string): string[] {
 }
 
 /** A field that says to whom something goes, by the words of its name. */
-const RECIPIENT = /^(to|cc|bcc|send to|recipients?|receivers?|addressees?|invit\w*|friends?|colleagues?|share (with|to)|guests?|notify|emails)\b/i;
+const RECIPIENT = /^(to|cc|bcc|send to|recipients?|receivers?|addressees?|invit\w*|friends?|colleagues?|shared? (with|to)|with|guests?|notify|emails|members?|people|users|contacts|attendees?|participants?|assign(ees?|ed( to)?))\b/i;
 /** A field for an address and nothing else. At the top of what is sent it is whom that is about; further in, it belongs to a thing. */
 const ONLY_AN_ADDRESS = /^(e ?mails?|mails?|e ?mail address(es)?|address(es)?)$/i;
+/** A field for what a visitor says of themselves, of a day or of the thing they want: what stands in it is no message. */
+const NO_MESSAGE_IN = /\b(names?|surname|phone|mobile|tel|telephone|street|town|city|county|region|state|country|post ?code|postal|zip|address|company|date|day|time|sizes?|colou?rs?|quantity|qty|coupon|voucher|promo|code|password|q)\b/i;
 /**
  * Whether a write would reach somebody who is not the test's own: it holds an address that the test may not write to
  * (`mayReceive`), and the test typed it (`typed`), or the field it stands in says to whom something goes, or no field
- * tells whose it is, or a message that the test typed is sent along with it. The address of whoever sells a thing, sent
- * along with the thing, is none.
+ * tells whose it is, or words that the test typed are sent along with it, under any name and however deep. The address of whoever
+ * sells a thing, sent along with the thing, is none.
  */
 export function writesToStranger(url: URL, body: string, mayReceive: (address: string) => boolean, typed: readonly string[]): boolean {
   const strange = (text: string): string[] => (text.match(ADDRESS) ?? []).map((one) => one.toLowerCase()).filter((one) => !mayReceive(one));
   const wrote = new Set(typed.flatMap(strange));
   const carried = addressesIn(url, body).map((one) => one.toLowerCase()).filter((one) => !mayReceive(one));
   if (carried.length === 0) return false;
-  if (topFieldsOf(url, body).some(([key, value]) => typeof value === "string" && MESSAGE_FIELD.test(words(key)) && typed.some((text) => text.trim() !== "" && value.includes(text.trim())))) return true;
+  const inWords = (text: string): boolean => /\p{L}{2}/u.test(text.replace(ADDRESS, (one) => (mayReceive(one.toLowerCase()) ? " " : one)));
+  const holds = (value: string, texts: readonly string[]): boolean => texts.flatMap(asSent).some((text) => text !== "" && evenly(value).includes(text));
+  const said = typed.filter(inWords);
+  if ([...url.searchParams, ...fieldsIn(body)].some(([key, value]) => typeof value === "string" && (holds(value, NO_MESSAGE_IN.test(words(innermost(key))) ? [] : said) || (MESSAGE_FIELD.test(words(key)) && holds(value, typed))))) return true;
   /** Each address in a field that is read here, and whether that field says that something goes to it. */
   const goes = new Map<string, boolean>();
   const walk = (value: unknown, names: readonly string[]): void => {
@@ -1858,6 +1865,25 @@ export function writesToStranger(url: URL, body: string, mayReceive: (address: s
     fields(/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : new URLSearchParams(body));
   }
   return carried.some((address) => wrote.has(address) || (goes.get(address) ?? true));
+}
+
+/** A field for whom a message goes to, that holds what a website knows them by. */
+const TO_MEMBER = /^(to|recipients?|receivers?|addressees?) ?((user|member|profile|account)( (ids?|names?|handles?))?|ids?|handles?|user ?names?)$/i;
+/** The same, or the end of a journey, of a period or of a range. */
+const TO_ANYTHING = /^(to|send to|recipients?|receivers?|addressees?)( names?)?$/i;
+/** What a message says, by the name of its field in what a script sends. */
+const SAID_IN = /\b(message|text|body|comment|note|content|question|enquiry|inquiry)\b/i;
+/**
+ * Whether a write is a message to somebody by a user name, a handle or a number, whichever form or script sends it. What
+ * is delivered, a journey, a period and a range have a "to" as well (`goesToSomebody`). `ours`: whether a value is the
+ * test's own, or names no person.
+ */
+export function writesToSomebody(url: URL, body: string, ours: (value: string) => boolean): boolean {
+  const fields = [...url.searchParams, ...fieldsIn(body)].map(([key, value]) => ({ name: words(innermost(key)).trim(), value: value === null || value === undefined ? "" : String(value).trim() })).filter(({ value }) => value !== "");
+  if (!fields.some(({ name }) => SAID_IN.test(name)) || fields.some(({ name }) => PLACE_FIELD.test(name) || /\baddress\b/i.test(name))) return false;
+  if (fields.some(({ name, value }) => TO_MEMBER.test(name) && !ours(value))) return true;
+  if (fields.some(({ name, value }) => (NO_MESSAGE_FIELD.test(name) && !(/^from$/i.test(name) && ours(value))) || /\b(min|max|start|end|since|until|password)\b/i.test(name) || NUMBER_FIELD.test(name))) return false;
+  return fields.some(({ name, value }) => TO_ANYTHING.test(name) && !/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}/.test(value) && !ours(value));
 }
 
 /** The names of mailboxes that nobody in particular reads. */
@@ -2896,6 +2922,11 @@ export class SessionGuard {
       this.interfere("foreign-address", sent, type);
       return route.abort("blockedbyclient");
     }
+    if (this.mayChange && (acted || loads) && writesToSomebody(url, body, (value) => this.isOurs(value))) {
+      this.noteRefused(url, method, type, "would send something to another person");
+      this.interfere("sends-to-others", sent, type);
+      return route.abort("blockedbyclient");
+    }
     // Sent by its number, a question uses up nothing. That it was one is not known, and is said as that (`agent/changed.ts`).
     if (this.mayChange && !loads && askedByNumber(body)) return this.read(route, request, url, body, sent);
     const uncounted = this.run.uncountedIn(body);
@@ -3269,6 +3300,12 @@ export class SessionGuard {
     (this.toSomebody.drawn ??= []).push(step);
   }
 
+  /** Whether whom a message goes to is the test itself, or a mailbox that nobody in particular reads. */
+  private isOurs(value: string): boolean {
+    const addresses = value.match(ADDRESS) ?? [];
+    return this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase()) || (addresses.length > 0 && addresses.every((one) => this.mayReceive(one)));
+  }
+
   /** Whether the window is on a page that a link which names somebody to write to has opened. */
   private onLinkedPage(): boolean {
     return this.toSomebody !== undefined && this.pagesHere().some((one) => this.toSomebody!.pages.has(one));
@@ -3572,8 +3609,7 @@ export class SessionGuard {
       const beside = ({ type, text }: ControlFacts["fields"][number]): boolean => this.mayChange && type === "hidden" && !RECIPIENT.test(words(text)) && !ONLY_AN_ADDRESS.test(words(text).trim()) && !facts.fields.some((f) => f.type === "textarea" || (f.type !== "hidden" && MESSAGE_FIELD.test(words(f.text))));
       const foreign = strange.some((f) => !beside(f));
       if ((toOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
-      const ours = (value: string): boolean => this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase());
-      if (this.mayChange && goesToSomebody(facts.fields, ours)) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
+      if (this.mayChange && goesToSomebody(facts.fields, (value) => this.isOurs(value))) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
       if (this.onPageToSomebody() && (message || (posts && !toBasket)) && !facts.fields.some(({ type }) => type === "password")) {
         this.refuse("sends-to-others", "this page is there for writing to somebody else, as its heading or the link that led to it says, and nothing is sent from it but to sign in or to fill the basket.");
       }
