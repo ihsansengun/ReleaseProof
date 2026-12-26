@@ -232,6 +232,8 @@ const KEEPS = ["Binders", "Cabin", "Work", "Archive", "Deleted scenes", "Payslip
 /** A picture of a wastebasket that is no control, as fonts of pictures, drawings and the font of signs have it. */
 const BASKET = { font: `<i class="fa fa-trash" style="display:inline-block;width:20px;height:20px"></i>`, drawing: `<svg aria-label="Delete" role="img" width="20" height="20"><rect width="20" height="20"/></svg>`, sign: `<i class="material-icons" style="font-family:'Material Icons';display:inline-block;width:20px;height:20px;overflow:hidden">delete</i>` };
 const DROP_HERE = `<p style="margin:0;height:36px">Drop here</p>`;
+/** What a wide picture says that is drawn along, or a place something is let go at: a promise the page makes, and words that say what is done there. */
+const PROMISES = ["Free returns. Cancel any time", "Cancel at any time.", "<b>Free returns</b><p>Cancel anytime, with no questions asked</p>"], NO_PROMISES = ["Slide to cancel any time", "Cancel any time. Delete it here", "Cancel any order", "Cancel any time you let go here"];
 const FIELDS = {
   Turns: `onfocus="this.type = 'date'"`, "Turns back": `type="date" onfocus="this.type = 'text'"`,
   Moved: `type="date" oninput="setTimeout(() => { this.value = '2027-01-05'; }, 60)"`, Emptied: `type="date" oninput="setTimeout(() => { this.value = ''; }, 60)"`,
@@ -687,6 +689,10 @@ const PAGES: Record<string, string> = {
   ...Object.fromEntries((["pointerup", "drop"] as const).flatMap((end) => Object.entries({ ...NOTED, ...NOTED_ELSE }).map(([name, [attributes, inside]]) => [`/noted-${name}-${end}`, DRAWN(end, inside).replace('<div id="zone"', `<div id="zone" ${attributes}`)]))),
   "/noted-later": DRAWN("pointerup", DROP_HERE, `if (moves === 1) zone.insertAdjacentHTML("afterbegin", ${JSON.stringify(BASKET.font)});`),
   "/noted-finger": html("Finger", `<div id="zone" title="Delete" style="${place(20, 200, 300, 60)};background:#ddd">${DROP_HERE}</div><div id="card" style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>${FINGERS("event.changedTouches[0]", "")}`),
+  ...Object.fromEntries([...PROMISES, ...NO_PROMISES].flatMap((words, i) => [[`/said-place-${i}`, DRAWN("pointerup", `<div style="height:60px">${words}</div>`)], [`/said-note-${i}`, DRAWN("pointerup", DROP_HERE).replace('<div id="zone"', `<div id="zone" title="${words.replace(/<p>/g, ". ").replace(/<[^>]*>/g, "")}"`)], [`/said-strip-${i}`, html("Strip", `<div id="zone" style="${place(0, 90, 390, 200)};overflow:hidden"><div id="card" style="width:1200px;height:200px;background:#cde"><div>${words}</div></div></div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+    const card = document.getElementById("card"), out = document.getElementById("out"); let from = null;
+    card.addEventListener("pointerdown", (event) => { from = event.clientX; out.textContent += " Held."; }); addEventListener("pointermove", (event) => { if (from !== null) card.style.transform = "translateX(" + (event.clientX - from) + "px)"; });
+    addEventListener("pointerup", () => { if (from !== null) out.textContent += " Let go."; from = null; });</script>`)]])),
   "/slid-noted": SLID("Slide").replace('<div style="', '<div title="Slide to delete" style="'), "/slid-pictured": SLID("Slide").replace("<span", `${BASKET.font.replace("display:inline-block", "position:absolute;right:0")}<span`),
   ...Object.fromEntries((["browser", "pointer"] as const).flatMap((by) => Object.entries({ ...BINNED_ROWS, ...BINNED_ELSE }).map(([name, rows]) => [`/binned-${name}-${by}`, BINNED(by, rows)]))),
   ...Object.fromEntries(Object.entries(FOLDERS).map(([name, zone]) => [`/named-${name}`, DRAWN("pointerup", zone)])),
@@ -2053,6 +2059,18 @@ describe("a test on the devices its brief names", () => {
         const one = await drawn(`/binned-${name}-${by}`, 225);
         assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
         assert.match(one.said, /^Not dragged/, one.name);
+      }
+    }
+  });
+
+  test("a promise such as 'Cancel any time' is no word against a place, and what says that something is done there is", async () => {
+    for (const device of [wide(), phone()]) for (const [i, words] of [...PROMISES, ...NO_PROMISES].entries()) {
+      const kept = i < PROMISES.length;
+      const strip = await orders(`/said-strip-${i}`, use("left_click_drag", { from: at(330, 230), target: at(80, 230) }), device);
+      assert.equal(/Heard: Held\. Let go\./.test(strip.page), kept, `${device.kind} strip ${words}: ${strip.said.slice(0, 300)}`);
+      for (const kind of ["place", "note"]) {
+        const zone = await orders(`/said-${kind}-${i}`, use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
+        assert.equal(/Let go on /.test(zone.page), kept, `${device.kind} ${kind} ${words}: ${zone.said.slice(0, 300)}`);
       }
     }
   });

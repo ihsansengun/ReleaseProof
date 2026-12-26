@@ -95,7 +95,9 @@ const gate = (channel: string, bell: string): string => `(() => {
     const label = now.el.closest("label");
     return now.holds(now.part, was.part) || now.holds(was.part, now.part) || (label !== null && label.control === was.el);
   });
-  const quiet = (now) => now.alarms.own.length + now.alarms.around.length + now.alarms.form.length === 0;
+  /** Which of these lines say that something is done where they stand. "Cancel any time", as a sentence of its own, is a promise the page makes, and is taken out of them first. */
+  const deeds = (lines) => alarms({ said: { own: lines.map((line) => line.replace(/(^|[^\\p{L}\\s]\\s*)cancel\\s+(at\\s+)?any\\s?time(?=\\s*($|[^\\p{L}\\s]))/giu, "$1 ")), around: [] } }).own;
+  const quiet = (now) => deeds([...now.alarms.own, ...now.alarms.around]).length + now.alarms.form.length === 0;
 
   const takesText = (el) => el instanceof Element && (el.isContentEditable || el.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));
   /** The innermost element an event is about to land on, also inside a component that shows nothing of itself. */
@@ -117,7 +119,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     return [...(inside ? lying(inside, place, depth + 1) : []), one];
   });
   /** What a part of the page says that it does by its own names alone, whatever is in it. */
-  const ofItself = (node) => alarms({ said: { own: named(node), around: [] } }).own;
+  const ofItself = (node) => deeds(named(node));
   /**
    * The rows or cards that are of one kind with what is drawn, where that has a picture of its own that says that it
    * deletes: such a picture speaks of the one thing it is on, and names no place. With each, what the picture of what is
@@ -126,7 +128,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const kindred = (drawn) => {
     const { small, holder } = read(drawn, false);
     let row = drawn, says = [];
-    while (row && small(row) && (says = look(row, false).alarms.own).length === 0) row = holder(row);
+    while (row && small(row) && (says = deeds(look(row, false).alarms.own)).length === 0) row = holder(row);
     if (says.length === 0) return new Map();
     const kind = row.getAttribute("class");
     const beside = kind ? row.getRootNode().querySelectorAll(row.localName) : row.matches("li, tr") && row.parentElement ? row.parentElement.children : [];
@@ -142,7 +144,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     if (now.within) return false;
     let row = false;
     for (let node = now.holder(now.el), left = 3; node && now.small(node) && left > 0; node = now.holder(node), left--) {
-      const says = row ? ofItself(node) : look(node, false).alarms.own;
+      const says = row ? ofItself(node) : deeds(look(node, false).alarms.own);
       if (says.length === 0) continue;
       if (ofItself(node).length > 0 || !among(says, step?.kindred?.get(node) || [])) return true;
       row = true;
@@ -347,7 +349,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     rests: (asked, on) => {
       const now = look(on, false);
       if (step?.to) step.kindred ??= kindred(step.allowed[0].el);
-      return { rests: !!fits(now) || (now.alarms.own.length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
+      return { rests: !!fits(now) || (deeds(now.alarms.own).length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;

@@ -307,7 +307,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    things are thrown away ("Recycle bin", "Deleted items") counts as one that deletes. So does one that a picture in it,
    its title or its label names so, whatever words are on it. A picture on each card, or on each row of a list, speaks
    of that card or row alone, and cards and rows are put in order beside each other as usual. To press a folder of such a
-   name only opens it, and that is left as it was. Where any of them deletes, pays or the like, the end is kept from the page
+   name only opens it, and that is left as it was. A sentence such as "Cancel any time" is a promise of the page, and
+   counts for nothing. Where any of them deletes, pays or the like, the end is kept from the page
    from the moment the place says so. What the page did while the thing was being moved is done by then, and a place
    that comes to say so in the middle of the release stops the rest of it alone: the agent is told that the page heard a
    part, and to see what came of it. The same is done where a drag ends in the page of another frame, outside the page
