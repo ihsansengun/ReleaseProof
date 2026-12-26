@@ -1078,8 +1078,8 @@ export const READ_CONTROL = `
     const other = / (chip|tag|token|filter|search|close|dismiss|dialog|modal|key|keypad|restore|undo|slash|off|arrow|auto) /;
     const bin = (words) => !other.test(words) && (/ (trash|garbage|dustbin|wastebasket|wastebin)\\d* | recycle bin | icon bin | bin icon /.test(words) || (/ delete /.test(words) && / (icon|anticon|mdi|outlined?|forever|sweep) /.test(words)));
     const called = [...path, ...inner].flatMap(calls);
-    // Bulma draws its closing cross by the class "delete" and nothing else. A refinement is a filter that is set.
-    const cross = (words) => / refinements? /.test(words) || words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
+    // Bulma draws its closing cross by the class "delete" and nothing else. The refinements in use are the filters that are set.
+    const cross = (words) => /^( ais)? (current|active|applied) refinements delete $/.test(words) || words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
     // The folder of what was deleted has a bin for its picture, and is only opened: where it is called so by the words it shows or by its
     // own label, and nothing else that is written of it, on it or by its page says another thing.
     const folder = (text) => /^${DELETED_THINGS}( \\(?\\d+\\)?)?$/i.test(text) && !/^deleted[^a-z]*$/i.test(text);
