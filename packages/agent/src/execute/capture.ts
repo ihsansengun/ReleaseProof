@@ -597,8 +597,8 @@ const MODEL_QUALITY = 0.72;
 const MOST_MAGNIFIED = 4;
 
 /** What the browser, or its library, says of a page that is just being replaced by another. */
-const REPLACED = /Unable to capture screenshot|Execution context was destroyed|Unable to adopt element handle|Cannot find context/;
-/** How long the page after is given to be there: asked at once, the browser often gives the same answer again. */
+const REPLACED = /Unable to capture screenshot|Not attached to an active page|Execution context was destroyed|Unable to adopt element handle|Cannot find context/;
+/** How long the page after is given to be there: asked at once, the browser may give the same answer again. */
 const REPLACED_MS = 250;
 
 /**

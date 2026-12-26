@@ -2559,10 +2559,13 @@ describe("a finding, and the page its picture shows", () => {
     assert.match(saidOf(text), /Picture, as the fresh browser showed it at step 4: !\[finding 1, second look\]/);
   });
 
+  /** What the browser says where it refuses a picture of a page that is just being replaced. */
+  const REFUSALS = ["Unable to capture screenshot", "Not attached to an active page"];
+
   /**
    * As `asPictured`, for the picture of a view: `script` is run in the page as the first one after `arm` is called is
    * begun, or as each of the first `times`; `after`: once it is taken instead. `quality`: 70 for the picture of a finding that names no view.
-   * A browser may refuse a picture of a page that is just being replaced, and on a slow machine it does. `refuses`: how many it is made to
+   * A browser may refuse a picture of a page that is just being replaced (`REFUSALS`), and on a slow machine it does. `refuses`: how many it is made to
    * refuse, from the first on. Given to `work` with `arm`: `asked`, how many were asked for since, and `refused`, whether the last was, by the
    * browser itself or as it was made to.
    */
@@ -2580,12 +2583,12 @@ describe("a finding, and the page its picture shows", () => {
       if (now && !after) await this.evaluate(script).catch(() => undefined);
       if (counted) [asked, refused] = [asked + 1, false];
       try {
-        if (counted && asked <= toRefuse) throw new Error("page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot");
+        if (counted && asked <= toRefuse) throw new Error(`page.screenshot: Protocol error (Page.captureScreenshot): ${REFUSALS[asked % REFUSALS.length]}`);
         const taken = await screenshot.apply(this, given);
         if (now && after) await this.evaluate(script).catch(() => undefined);
         return taken;
       } catch (error) {
-        if (counted && /Unable to capture screenshot/.test(String(error))) refused = true;
+        if (counted && REFUSALS.some((words) => String(error).includes(words))) refused = true;
         throw error;
       }
     };
@@ -2901,7 +2904,7 @@ describe("a finding, and the page its picture shows", () => {
         await this.evaluate(LOADS_ANEW).catch(() => undefined);
         // Until the page after is drawn: a browser may refuse a picture of one that is not.
         const drawn = () => this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))").then(() => true, () => false);
-        while (!(await drawn())) await new Promise((resolve) => setTimeout(resolve, 50));
+        for (let tries = 0; tries < 100 && !(await drawn()); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
       }
       return found;
     };
