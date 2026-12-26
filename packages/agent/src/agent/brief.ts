@@ -452,7 +452,7 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
   // something up.
   const said = limitsInWords(bans ? unmarked(instructions) : instructions);
   // Each once, with the first words given for it that stand in the instructions. What has none is held as well, and said:
-  // too much that is held can be put right, and an order that was sent cannot.
+  // too much that is held can be put right, and what was sent cannot be taken back.
   const banned = [...new Set(ruledOut.map((one) => one.what))].map((what) => ({ what, words: ruledOut.find((one) => one.what === what && standsIn(one.words, instructions))?.words }));
   const unfound = banned.filter(({ words }) => words === undefined).map(({ what }) => what);
   const { noLookups, devices: asked, cookies, cleanEach, ...rest } = draft;

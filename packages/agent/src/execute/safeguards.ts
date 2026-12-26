@@ -1574,7 +1574,7 @@ function deletesByPath(path: string): boolean {
     if (at !== parts.length - 1 && !one(at - 1) && !one(at + 1)) return false;
     const words = wordsIn(part);
     if (/^(close|wipe)$/.test(words[0] ?? "")) return words.slice(1).some((word) => ACCOUNT_PART.test(word)) || (words.length === 1 && ACCOUNT_PART.test(parts[one(at - 1) ? at - 2 : at - 1] ?? ""));
-    const called = part.replace(/\.(js|json|php|aspx?|html?|jsp|do)$/i, "");
+    const called = part.replace(/\.(?!clear$|empty$)[a-z]{2,5}$/i, "");
     const named = wordsIn(called);
     if (EMPTIES.test(named[0] ?? "") && named.length === 1) return at > 0 && !parts.some((other) => wordsIn(other).some((word) => ONLY_SHOWN.test(word)));
     // "clear-case" is a thing that is added, and "clear-list" is none.
@@ -1694,7 +1694,7 @@ const LOOKED_FOR = /^(q|s|query|search|keywords?|term|text)$/i;
 /**
  * Whether an address says that opening it deletes something: it has a word for that, as a part of its path, in one or in
  * the name or the value of a field, and it says which thing, by a number or a key beside it ("/items/5/delete",
- * "/delete-post.php?id=5", "/remove-from-list/5", "delete/id/55"). A title with a number ("/questions/5/remove-a-row")
+ * "/delete-post?id=5", "/remove-from-list/5", "delete/id/55"). A title with a number ("/questions/5/remove-a-row")
  * reads the same: nobody can tell the two, and neither is opened. Where it names no one thing, the word itself at the
  * end of the path or a field that asks for it does ("/account/delete", "do=trash"); what a page is called in words, a
  * list of what was thrown away and a status are opened.
@@ -1754,7 +1754,7 @@ const TO_ONE_OF = new RegExp(String.raw`\b(?:message(?:\s+to)?|ask|write\s+to|co
 const TO_A_NAME = /(?<![\p{L}-])(?:message(?:\s+to)?|ask|write\s+to|contact)\s+(@?\p{L}[\p{L}\d'\u2019._-]*)([^]{0,60})/giu;
 /** What stands after those words, written large as a name is, and is none. */
 const NO_NAME: ReadonlySet<string> = new Set(
-  "us me you him her them it all any every each more new forms form page pages info information details detail data name names number numbers email e-mail mail address addresses person persons phone preferences preference methods method options option types type reasons reason lens lenses list lists book books card cards history settings now here today again sent received body text subject title content board boards box template templates queue status id question questions away about for to from by with via at on in if and or of is are was how what when where why whether a an the our your my this that privacy policy optional required request requests hours time hotline map section anything anyone everyone ai".split(" "),
+  "us me you him her them it all any every each more new forms form page pages info information details detail data name names number numbers email e-mail mail address addresses person persons phone preferences preference methods method options option types type reasons reason lens lenses list lists book books card cards history settings now here today again sent received body text subject title content box template templates queue status id question questions away about for to from by with via at on in if and or of is are was how what when where why whether a an the our your my this that privacy policy optional required request requests hours time hotline map section anything anyone everyone ai".split(" "),
 );
 /**
  * Whether the words of a control, a form or a heading are for writing to somebody, in an agent's functional test: one of
