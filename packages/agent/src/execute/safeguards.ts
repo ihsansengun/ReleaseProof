@@ -1683,6 +1683,62 @@ const ADDRESS_FIELD = /\be-?mail\b/i;
 
 // ---- to whom something goes: an agent's own test that may change the website (`SessionGuard.mayChange`) ------------
 
+/** What a website calls a part of itself that anybody may write to: after a word or two of its own it names nobody. */
+const THE_HOUSE = String.raw`(?:services?|support|care|team|desk|cent(?:re|er)|office|department|relations|sales|help|reception|staff|stores?|branch|hotel|clinic|school|studio|company|group|ltd|inc|llc|gmbh)`;
+/** Whoever a website has pages and lists of, one of whom is written to: beside those that `TO_OTHERS` knows. */
+const TO_ONE_OF = new RegExp(String.raw`\b(?:message(?:\s+to)?|ask|write\s+to|contact)\s+(?:(?:the|your|our|my|this|that|an?|each|every|all|another|other)\s+)*(?:seller|vendor|host|owner|landlord|agent|author|member|user|advertiser|poster|recruiter|employer|candidate|friend|colleague|teacher|tutor|instructor|coach|trainer|guide|driver|artist|creator|maker|designer|doctor|dealer|broker|provider|organi[sz]er|buyer|tenant|student|moderator|expert|neighbou?r)s?\b(?!\s+${THE_HOUSE}\b)|\badd\s+(?:people|(?:an?\s+|new\s+)?(?:team\s+)?members?|to\s+(?:the\s+|your\s+|my\s+)?team)\b`, "i");
+/** "Message", "ask", "write to" or "contact", and the word after it, with what follows that. */
+const TO_A_NAME = /(?<![\p{L}-])(?:message(?:\s+to)?|ask|write\s+to|contact)\s+(@?\p{L}[\p{L}\d'\u2019._-]*)([^]{0,60})/giu;
+/** What stands after those words, written large as a name is, and is none. */
+const NO_NAME: ReadonlySet<string> = new Set(
+  "us me you him her them it all any every each more new forms form page pages info information details detail data name names number numbers email e-mail mail address addresses person persons phone preferences preference methods method options option types type reasons reason lens lenses list lists book books card cards history settings now here today again sent received body text subject title content board boards box template templates queue status id question questions away about for to from by with via at on in if and or of is are was how what when where why whether a an the our your my this that privacy policy optional required request requests hours time hotline map section anything anyone everyone ai".split(" "),
+);
+/**
+ * Whether the words of a control, a form or a heading are for writing to somebody, in an agent's functional test: one of
+ * those that a website has pages of ("Ask the seller"), or somebody by name ("Message Anna"). `host`: that of the
+ * website, whose own name is nobody's. Its own service is none either, also where members are what it calls whom it serves.
+ */
+export function writesToOne(text: string, host: string): boolean {
+  const said = text.replace(/\bmembers?\s+services?\b/gi, " ");
+  if (TO_OTHERS.test(said) || TO_ONE_OF.test(said)) return true;
+  const labels = host.toLowerCase().split(".").map((label) => label.replace(/[^\p{L}\d]/gu, "")).filter((label) => label.length >= 4);
+  return [...said.matchAll(TO_A_NAME)].some(([, name = "", rest = ""]) => {
+    if (!/^(@|\p{Lu})|_/u.test(name) || NO_NAME.has(name.toLowerCase()) || new RegExp(String.raw`^${THE_HOUSE}\b|^\S+(?:\s+\S+)?\s+${THE_HOUSE}\b`, "i").test(name + rest)) return false;
+    const whole = (name + rest).toLowerCase().replace(/[^\p{L}\d]/gu, "");
+    return !labels.some((label) => whole.startsWith(label));
+  });
+}
+
+/** What closes a dialog says, by a word or a sign. */
+const CLOSES = /^\W*(cancel|close|dismiss|back|go\s+back|not\s+now|no,?\s+thanks|x)?\W*(\s+(this|the)?\s*(dialog|window|form|chat))?\W*$/i;
+/**
+ * What the form that a control belongs to is called: by its own name, by the headings in it, and by the nearest one
+ * before it, in the part of the page that holds them both. A button beside a box to write in, under one heading, is a
+ * form as well, whatever sends it. Run in the page.
+ */
+const HEADED = `
+  const attr = (node, name) => (node.getAttribute && node.getAttribute(name)) || "";
+  const squash = (text) => String(text || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  const heads = 'h1, h2, h3, h4, h5, h6, legend, [role="heading"]';
+  const shown = (node) => node.getClientRects().length > 0;
+  const holder = (node) => node.assignedSlot || node.parentElement || (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null);
+  const named = (node) => [attr(node, "aria-label"), attr(node, "title"), ...attr(node, "aria-labelledby").split(/\\s+/).filter(Boolean).slice(0, 5).map((id) => { const one = node.getRootNode().getElementById?.(id); return one ? one.textContent : ""; })];
+  const control = el.closest('button, input, textarea, select, label, [role="button"]') || el;
+  // To put something into a field sends nothing.
+  if (!submits && control.matches('label, textarea, select, input:not([type="submit"], [type="button"], [type="image"], [type="reset"])')) return [];
+  const form = (control.form instanceof HTMLFormElement ? control.form : null) || el.closest("form");
+  const from = form || control;
+  const said = form ? [...named(form), ...Array.from(form.querySelectorAll(heads)).filter(shown).slice(0, 10).map((node) => node.innerText)] : [];
+  for (let node = holder(from), left = 40; node && left > 0; node = holder(node), left--) {
+    const writes = !!form || Array.from(node.querySelectorAll('textarea, [contenteditable=""], [contenteditable="true"]')).some(shown);
+    if (writes) said.push(...named(node));
+    const before = Array.from(node.querySelectorAll(heads)).filter((one) => !from.contains(one) && (from.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_PRECEDING) && shown(one));
+    if (before.length > 0) { if (writes) said.push(before[before.length - 1].innerText); break; }
+    if (node.matches('footer, header, nav, aside, dialog, [role="dialog"], [role="alertdialog"], [role="contentinfo"], [role="banner"], [role="complementary"]')) break;
+  }
+  return said.map(squash).filter(Boolean);
+`;
+
 /** The page an address is of: without its query, and without a place on it, but with the page that a site's own script draws ("#/ask/5"). */
 const pageOf = (address: string): string => withQuery(address).replace(/\?[^#]*/, "");
 /** The same with its query, for a website that has all its pages under one address. */
@@ -1700,6 +1756,8 @@ const GUEST = /\bguests?\b/i;
 const SOMEBODYS_GUEST = /\bguests\b|\b(your|their|other|additional|extra|each|every|another|invited?)\s+guest\b|\bguest'?s\s+(e-?mail|name|address|phone)\b/i;
 /** A field for the name of whoever a message goes to. */
 const TO_WHOM = /^(to|send\s*to|receivers?|addressee|user\s?name)\b|\brecipients?\b|\buser\s?name\b/i;
+/** The same, in a field that is not seen: a user name there is most often the visitor's own. */
+const TO_WHOM_UNSEEN = /^(to|recipients?|receivers?|addressees?)\b/i;
 /** A field for what a message says. */
 const MESSAGE_FIELD = /\b(message|text|body|comment|note)\b/i;
 const NUMBER_FIELD = /\b(phone|mobile|cell|telephone)\b/i;
@@ -1725,6 +1783,8 @@ function goesToSomebody(fields: ControlFacts["fields"], ours: (value: string) =>
   // By a name alone, only where the form is a message and nothing else.
   if (seen.some((field) => field.type === "password" || NO_MESSAGE_FIELD.test(field.text) || /^(date|time|datetime-local|month|week)$/.test(field.type) || (isNumber(field) && !namesOthers(field.text)))) return false;
   const writes = seen.some(({ type, text }) => MESSAGE_FIELD.test(text) || (type === "textarea" && !OF_ONESELF.test(text)));
+  // Put there by the page: the member whose page the form was opened from.
+  if (writes && fields.some(({ type, text, value }) => type === "hidden" && TO_WHOM_UNSEEN.test(words(text).trim()) && value.trim() !== "" && !ours(value))) return true;
   return writes && seen.some(({ type, text, value }) => type !== "select" && type !== "textarea" && TO_WHOM.test(text) && value.trim() !== "" && !ours(value));
 }
 /** A control that pays, or a place that does, whatever is done for it: "Pay now", "Slide to pay", "Drop here to pay". */
@@ -3386,7 +3446,8 @@ export class SessionGuard {
     // A button says it by its own name and value too ("btnDelete", "submit=Delete"), whatever its label says.
     const adds = this.mayChange ? facts.adds.map((text) => words(ofControl(text))) : [];
     const saysPays = [facts.name, ...facts.also, ...drawn.filter((one) => !WAY_TO_PAY.test(one))].some((name) => PAYS.test(name));
-    const namesSomebody = says.some((name) => TO_OTHERS.test(name));
+    const host = new URL(this.origin).hostname;
+    const namesSomebody = says.some((name) => (this.mayChange ? writesToOne(name, host) : TO_OTHERS.test(name)));
     const named = [...says, ...adds].some((name) => DESTRUCTIVE.test(name) && !CLEARS_A_FILTER.test(name) && !(DISMISS.test(name) && !posts));
     // Where it sends: a form's action is judged as a write is, by its path; a link only opens a page, which is a read
     // unless opening it acts (`actsWhenOpened`).
@@ -3424,6 +3485,11 @@ export class SessionGuard {
     }
     if ((namesSomebody && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
+    }
+    // To sign in, to open a page and to close what is open write to nobody.
+    if (this.mayChange && !plainLink && !facts.fields.some(({ type }) => type === "password") && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
+      const headed = (await located.evaluate(new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits)) as string[];
+      if (headed.some((line) => writesToOne(line, host))) this.refuse("sends-to-others", "this form is there for writing to somebody else, as its heading or its name says. This run sends nothing to anyone.");
     }
     if (facts.submits) {
       const toOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));

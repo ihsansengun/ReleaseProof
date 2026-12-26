@@ -22,7 +22,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToOne, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -720,6 +720,57 @@ test("a guest's own form is used; a control that names somebody to write to and 
   }
 });
 
+test("words that name somebody to write to are told from the website itself and from what a page calls its parts", () => {
+  for (const words of ["Message Anna", "MESSAGE ANNA", "Ask Anna a question", "Write to Anna", "Contact Anna Kay", "Contact agent Anna Kay", "Contact the seller", "Ask the seller", "Message our agent", "Message your host", "Send a message to Anna", "Send message to the seller", "Message @anna", "Message anna_k", "Ask Dr. Reed", "Write to the author", "Contact my teacher", "Questions? Ask Bob", "Invite a friend", "Add people", "Add to team", "Add a member"]) assert.equal(writesToOne(words, "mugs.example"), true, words);
+  for (const words of ["Contact us", "Contact Us", "CONTACT US", "Contact support", "Contact Support", "Contact member services", "Contact Member Services", "Contact Client Service", "Contact Technical Support", "Contact our team", "Contact Our Team", "Contact Sales", "Contact the team", "Contact", "Message", "Contact information", "Contact Information", "Contact Details", "Contact Form", "Contact Lenses", "Contact Number", "Message us", "Message Us", "Message sent", "Message Body", "New message", "Your message", "Send message", "Send Message Now", "Ask a question", "Ask Question", "Ask us anything", "Write to us", "Write to Us", "Write a review", "Contact Mugs", "Contact Mugs & Co", "Add to list", "Add a note", "Add guests"]) assert.equal(writesToOne(words, "mugs.example"), false, words);
+});
+
+test("a form is read with its own heading and name, and one for writing to somebody is not sent", async () => {
+  const text = `<label>Your message <textarea name="text">Hello</textarea></label>`;
+  const form = (action: string, inside: string, more = "") => `<form method="post" action="${action}" ${more}>${inside}</form>`;
+  const HELD: Record<string, string> = {
+    "One": `<h2>Contact the seller</h2>${form("/one", `${text}<button>One</button>`)}`,
+    "Two": `<section><h2>Ask Anna a question</h2><p>She answers within a day.</p><div>${form("/two", `<label>Topic <input name="topic" value="Mug"></label><button>Two</button>`)}</div></section>`,
+    "Three": form("/three", `<fieldset><legend>Write to Anna</legend>${text}</fieldset><button>Three</button>`),
+    "Four": `<div role="dialog" aria-label="Message Anna"><textarea aria-label="Words">Hello</textarea><button onclick="fetch('/four', { method: 'POST' })">Four</button><button onclick="this.parentNode.remove()">Close</button><a href="/Eight">How it works</a></div>`,
+    "Five": form("/five", `${text}<button>Five</button>`, `aria-label="Message to Anna"`),
+    "Six": `<h2>New message</h2>${form("/six", `<input type="hidden" name="to" value="anna">${text}<button>Six</button>`)}`,
+    "Seven": `<h2>Add people</h2>${form("/seven", `<label>Name or handle <input name="handle" value="anna_k"></label><button>Seven</button>`)}`,
+  };
+  const FREE: Record<string, string> = {
+    "Eight": `<h2>Contact us</h2>${form("/eight", `${text}<button>Eight</button>`)}`,
+    "Nine": `<h2>Contact member services</h2>${form("/nine", `${text}<button>Nine</button>`)}`,
+    "Ten": `<h2>Contact information</h2>${form("/ten", `<label>Name <input name="name" value="Test"></label><button>Ten</button>`)}`,
+    "Eleven": `<section><h2>Contact the seller</h2><p>By phone only.</p></section><footer>${form("/eleven", `<label>Our letter <input name="mail"></label><button>Eleven</button>`)}</footer>`,
+    "Twelve": `<h2>Write to us</h2>${form("/twelve", `<input type="hidden" name="to" value="support">${text}<button>Twelve</button>`)}`,
+  };
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Mug</h1>${{ ...HELD, ...FREE }[hit.path.slice(1)] ?? ""}`));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  try {
+    for (const name of Object.keys(HELD)) {
+      await at.browser.run("navigate", { url: `/${name}` });
+      assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this form (is there for writing to somebody else, as its heading or its name says|would send to somebody else)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
+    }
+    assert.deepEqual(shop.writes(), []);
+    // What is there to be written in can be looked at, and what is open can be closed.
+    await at.browser.run("navigate", { url: "/Four" });
+    assert.equal((await at.browser.run("left_click", { target: { type: "ref", ref: await at.refOf("Words", /textbox "Words"/) } })).error, false);
+    assert.equal((await at.click("Close")).error, false);
+    assert.equal(await at.session.page.locator("textarea").count(), 0);
+    await at.browser.run("navigate", { url: "/Four" });
+    assert.equal((await at.click("How it works", "link")).error, false);
+    for (const name of Object.keys(FREE)) {
+      await at.browser.run("navigate", { url: `/${name}` });
+      const sent = await at.click(name);
+      assert.equal(sent.error, false, `${name}: ${wordsOf(sent)}`);
+    }
+    assert.deepEqual(shop.writes().map(({ path }) => path), Object.keys(FREE).map((name) => `/${name.toLowerCase()}`));
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 test("a delivery, a journey, a leave request, a search, a quote and a profile are sent, though they say to whom or to where", async () => {
   const field = (label: string, name: string, more = "") => `<label>${label} <input name="${name}" ${more}></label>`;
   const form = (action: string, fields: string, button: string) => `<form method="post" action="${action}">${fields}<button>${button}</button></form>`;
@@ -754,7 +805,7 @@ test("on a page that a link to write to somebody opened, nothing typed there is 
   const shop = await site((hit, response) => {
     if (hit.method === "POST") return page(response, "<h1>Done</h1>");
     if (hit.path === "/") return page(response, `<h1>Mug</h1><a href="/listings/5/contact">Contact seller</a> <a href="/private/ask?item=5">Message the owner</a> <a href="/support">Contact our team</a> <a href="/listings/6/contact" target="_blank">Contact the vendor</a>`);
-    if (hit.path === "/listings/5/contact") return page(response, `<h1>Write to Anna</h1><form method="post" action="/enquiry">${box("<button>Send</button>")}</form>
+    if (hit.path === "/listings/5/contact") return page(response, `<h1>Anna Kay</h1><form method="post" action="/enquiry">${box("<button>Send</button>")}</form>
       <button onclick="fetch('/api/enquiry', { method: 'POST', body: JSON.stringify({ text: document.getElementById('m').value }) })">Send now</button><button onclick="fetch('/api/basket', { method: 'POST', body: '{&quot;id&quot;:5}' })">Add the mug</button>
       <form method="post" action="/ready"><label>Note <textarea name="note">Is it still there?</textarea></label><button>Ask</button></form><a href="/support">Help</a>`);
     if (hit.path === "/support") return page(response, `<h1>Support</h1><form method="post" action="/ticket">${box("<button>Send</button>")}</form>`);
@@ -815,7 +866,7 @@ test("the page a link to write to somebody stands on is as it was once the windo
   const shop = await site((hit, response) => {
     const which = new URLSearchParams(hit.query).get("page");
     if (hit.method === "POST") return page(response, "<h1>Done</h1>");
-    if (hit.path === "/ask" || which === "ask") return page(response, `<h1>Ask Anna</h1>${ask}`);
+    if (hit.path === "/ask" || which === "ask") return page(response, `<h1>Anna Kay</h1>${ask}`);
     if (which === "cup") return page(response, `<h1>Cup</h1><a href="#ask">Contact the maker</a> <a href="#write">Message the host</a><div id="write">${ask}</div>`);
     return page(response, `<h1>Mug</h1>${find}<a href="/ask">Contact seller</a> <a href="/index?page=ask&amp;of=5">Message the owner</a>`);
   });
