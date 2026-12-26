@@ -195,9 +195,10 @@ test("a form that the website has sent on to a second address is in the record t
 
 test("queries sent with POST use up none of what a test may send, and are no change in its record", async () => {
   const ask = (name: string, body: object) => `<button onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '${JSON.stringify(body).replace(/"/g, "&quot;")}' })">${name}</button>`;
-  const byNumber = { extensions: { persistedQuery: { sha256Hash: "0a" } } };
-  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "{}" : `<h1>Shop</h1>${ask("List", { query: "query List { items { id } }" })}${ask("Reasons", { operationName: "CancelReasons", query: "query CancelReasons { deleteReasons { id } }", variables: { action: "delete" } })}${ask("Rename", { query: "mutation { itemRename(id: 5) { id } }" })}
-    ${ask("Next", { operationName: "ItemList", ...byNumber })}${ask("Keep", { operationName: "ItemSave", ...byNumber })}`));
+  const byNumber = (hash: string) => ({ extensions: { persistedQuery: { sha256Hash: hash } } });
+  const loads = `<h1>Loads</h1><script>for (let n = 0; n < 5; n++) fetch('/graphql', { method: 'POST', body: JSON.stringify({ doc_id: 'l' + n }) });</script>${ask("Once more", { doc_id: "l0" })}`;
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "{}" : hit.path === "/loads" ? loads : `<h1>Shop</h1>${ask("List", { query: "query List { items { id } }" })}${ask("Reasons", { operationName: "CancelReasons", query: "query CancelReasons { deleteReasons { id } }", variables: { action: "delete" } })}${ask("Rename", { query: "mutation { itemRename(id: 5) { id } }" })}
+    ${ask("Next", { operationName: "ItemList", ...byNumber("0a") })}${ask("More", { operationName: "ItemList", ...byNumber("0b") })}${ask("Many", [{ ...byNumber("0a") }, { doc_id: "77" }])}${ask("Unnumbered", { extensions: { persistedQuery: {} } })}${ask("Last", { doc_id: "78" })}${ask("Keep", { operationName: "ItemSave", ...byNumber("0c") })}`));
   const safeguards = quick();
   const at = await browserOn(shop.baseUrl, { safeguards, limits: functional() });
   const used = () => [WRITE_LIMITS.submissions - safeguards.submissionsLeft, safeguards.record.created.writes.length];
@@ -207,16 +208,34 @@ test("queries sent with POST use up none of what a test may send, and are no cha
     assert.equal(shop.writes().length, 3);
     assert.deepEqual(used(), [0, 0]);
     assert.deepEqual([...at.browser.notKnown], []);
-    // By a number it is a question that cannot be read: it uses up nothing, and nobody says that nothing was changed.
-    assert.equal((await at.click("Next")).error, false);
-    await at.session.page.waitForTimeout(150);
-    assert.deepEqual([shop.writes().length, ...used()], [4, 0, 0]);
-    assert.deepEqual([...at.browser.notKnown], ["question by number"]);
-    for (const [index, name] of ["Rename", "Keep"].entries()) {
+    // By a number it is a question that cannot be read. One that a press sets off counts, once for each number, and
+    // nobody says that nothing was changed.
+    for (const [name, used_] of [["Next", 1], ["Next", 1], ["More", 2], ["Next", 2], ["Many", 3], ["Many", 3], ["Unnumbered", 4], ["Unnumbered", 5]] as const) {
       assert.equal((await at.click(name)).error, false);
       await at.session.page.waitForTimeout(150);
-      assert.deepEqual(used(), [index + 1, index + 1], name);
+      assert.deepEqual(used(), [used_, used_], name);
     }
+    assert.equal(shop.writes().length, 11);
+    assert.deepEqual([...at.browser.notKnown], ["question by number"]);
+    for (const [index, name] of ["Rename", "Keep", "Keep"].entries()) {
+      assert.equal((await at.click(name)).error, false);
+      await at.session.page.waitForTimeout(150);
+      assert.deepEqual(used(), [index + 6, index + 6], name);
+    }
+    // What a page asks as it loads stays free, whatever numbers it asks by.
+    await at.browser.run("navigate", { url: "/loads" });
+    await at.session.page.waitForTimeout(300);
+    assert.equal(shop.writes().length, 19);
+    assert.deepEqual(used(), [8, 8]);
+    assert.equal((await at.click("Once more")).error, false);
+    await at.session.page.waitForTimeout(150);
+    assert.deepEqual(used(), [9, 9], "a press counts, also where the page asked the same by itself");
+    // Past the limit a new one is not sent, and one that was counted already is.
+    for (let n = 9; n < WRITE_LIMITS.submissions; n++) safeguards.admitWrite({ scenario: "agent", attempt: "first", step: 1, tool: "click", method: "POST", path: "/before" });
+    await at.browser.run("navigate", { url: "/" });
+    assert.equal((await at.click("Next")).error, false);
+    assert.match(wordsOf(await at.click("Last")), /^Not sent: this test has already sent the 20 forms and other changes it may send\./m);
+    assert.equal(shop.writes().length, 21);
   } finally {
     await at.close();
     await shop.close();

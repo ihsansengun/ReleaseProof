@@ -1496,6 +1496,15 @@ export function askedByNumber(body: string): boolean {
   }
 }
 
+/** The numbers that what a body asks for goes by, where it is sent by those (`askedByNumber`): each once for every operation, and nothing for one that has none. */
+function numbersIn(body: string): (string | undefined)[] {
+  const read: unknown = JSON.parse(body);
+  return ((Array.isArray(read) ? read : [read]) as { extensions?: { persistedQuery?: { sha256Hash?: unknown } | null } | null; doc_id?: unknown }[]).map((one) => {
+    const number = one.extensions?.persistedQuery?.sha256Hash ?? one.doc_id;
+    return typeof number === "string" || typeof number === "number" ? String(number) : undefined;
+  });
+}
+
 /** What the GraphQL mutations a body carries are called: each operation's name, and the fields it selects first. */
 export function mutationsIn(body: string): string[] {
   if (!/mutation/i.test(body)) return [];
@@ -2156,6 +2165,18 @@ export class Safeguards {
   /** Whether a request holds a password, by the name of a field or by what a run entered as one: it signs in or up. */
   holdsPassword(url: URL, body: string): boolean {
     return holdsPassword(url, body, (value) => this.passwords.has(value));
+  }
+
+  /** The numbers by which an action of an agent's test has asked for something, and which were counted. */
+  private readonly numbers = new Set<string>();
+  /** Whether everything a body asks for by its number was asked for before, so that it is counted once. */
+  wasAsked(body: string): boolean {
+    return numbersIn(body).every((one) => one !== undefined && this.numbers.has(one));
+  }
+
+  /** Notes the numbers that a request of an action's asks by, once it is counted. */
+  countedOnce(body: string): void {
+    if (askedByNumber(body)) for (const one of numbersIn(body)) if (one !== undefined) this.numbers.add(one);
   }
 
   /** Notes the user name of a request that is sent on: from then on it is known. */
@@ -2927,8 +2948,9 @@ export class SessionGuard {
       this.interfere("sends-to-others", sent, type);
       return route.abort("blockedbyclient");
     }
-    // Sent by its number, a question uses up nothing. That it was one is not known, and is said as that (`agent/changed.ts`).
-    if (this.mayChange && !loads && askedByNumber(body)) return this.read(route, request, url, body, sent);
+    // Sent by its number, a question uses up nothing where the page asks it by itself, or where the same was counted
+    // before. That it was one is not known, and is said as that (`agent/changed.ts`).
+    if (this.mayChange && !loads && askedByNumber(body) && (!acted || this.run.wasAsked(body))) return this.read(route, request, url, body, sent);
     const uncounted = this.run.uncountedIn(body);
     const given = this.mayChange ? this.run.accountsIn(url, body) : uncounted === undefined ? [] : [{ by: "address", value: uncounted } as const];
     if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, method, type, sent);
@@ -2937,6 +2959,7 @@ export class SessionGuard {
       this.went ||= acted || loads;
       for (const one of given) this.admitAccount(one);
       if (this.mayChange) this.run.knows(url, body);
+      if (this.mayChange && acted) this.run.countedOnce(body);
     };
     if (!this.mayChange) counts();
     // A submission: a write of a form the run's action submitted (by its control, or by Enter in one of its fields),
