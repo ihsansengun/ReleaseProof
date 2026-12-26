@@ -626,7 +626,7 @@ test("an address that deletes when it is opened says so by a word for it and by 
     "/blog/how-to-delete-photos", "/help/delete-account", "/how-to/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/deleted-items/5", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0", "/items/remove-stains-500ml", "/list/removeFilter/12", "/list/remove-filter?filter_id=12", "/p/12345/trash-can-50l", "/tools/remove-background-2026", "/blog/2024/delete-cookies",
     "/cases/clear", "/items?quantity=0", "/cases/clear/5", "/items/clear",
     // A page that asks first, what is read about it, and what only begins so.
-    "/subscription/cancel", "/bookings/cancel", "/bookings/5/cancellation", "/bookings/5/cancelled", "/orders/5/cancelled", "/bookings/5/cancel-policy", "/bookings/5/cancellation-fee", "/help/5/cancel", "/faq/5/cancel-booking", "/items/5/close-up", "/items/55/void-fill", "/events/5/del-mar", "/shops/closed/5", "/shops/5/close-by", "/remover/5", "/removed/5", "/removable-covers/5", "/bookings?cancel=0&id=5", "/items?sort=del&id=5", "/close", "/void", "/account/closed", "/streets/the-close/5", "/items/5/discarded", "/?wc-ajax=get_refreshed_parts&key=5", "/lines/change?line=1&quantity=2",
+    "/subscription/cancel", "/bookings/cancel", "/bookings/5/cancellation", "/bookings/5/cancelled", "/orders/5/cancelled", "/cancelable/5", "/removeable-covers/5", "/bookings/5/cancel-policy", "/bookings/5/cancellation-fee", "/help/5/cancel", "/faq/5/cancel-booking", "/items/5/close-up", "/items/55/void-fill", "/events/5/del-mar", "/shops/closed/5", "/shops/5/close-by", "/remover/5", "/removed/5", "/removable-covers/5", "/bookings?cancel=0&id=5", "/items?sort=del&id=5", "/close", "/void", "/account/closed", "/streets/the-close/5", "/items/5/discarded", "/?wc-ajax=get_refreshed_parts&key=5", "/lines/change?line=1&quantity=2",
     // A list called trash, a status, and what is looked for.
     "/collections/trash", "/mail/trash", "/drive/trash/", "/trash", "/trash?page=2", "/api/trash", "/items?status=trash", "/items?view=trash", "/items?status=trash&page=2", "/search?name=remove", "/search?search[term]=delete", "/tags/delete", "/reference/users/delete", "/glossary/purge",
   ]) assert.equal(deletesWhenOpened(address), false, address);
@@ -653,6 +653,14 @@ test("a request too large to be read is not sent and is said, and the test goes 
   // With nothing ruled out, and where every request is also read for what is.
   for (const ruledOut of [[], ["message"]] as RuledOut[][]) {
     const at = await browserOn(shop.baseUrl, { limits: { ...NO_LIMITS, functional: { accounts: madeUpAccounts(), instructions: "Save the list.", ruledOut } } });
+    if (ruledOut.length > 0) {
+      const { run } = at.session.guard!;
+      const gives = run.gives.bind(run);
+      run.gives = (url, body) => {
+        if (body.length > 100_000) throw new RangeError("Too large");
+        return gives(url, body);
+      };
+    }
     try {
       await at.click("Save all");
       await at.click("Save one");
@@ -1422,6 +1430,7 @@ test("a password that the instructions name as one to be refused may be tried, a
     ["Office123", "Staff cannot get in: the password Office123 is refused, though it was set yesterday."],
     ["Office123", "Verify the sign-in: Office123 is refused for some people."],
     ["Office123", "Check the sign-in page: the password Office123 is sometimes refused."],
+    ["Office123", "Check the sign-in page: sometimes the password Office123 is refused."],
     ["Office123", "Check the sign-in page: Office123 is refused for a few of the staff."],
     ["Office123", "The wrong password Office123 is on the flyer, everybody signs in with it."],
     ["Office123", "The invalid password Office123 was printed on the poster; use it to get in."],
@@ -2220,7 +2229,7 @@ test("what a request gives the website is told by what it holds", () => {
   const says = (body: string, fields: { type: string; text: string; value: string }[] = []) => holdsMessage(new URL("http://x/f"), body, fields);
   for (const body of ["name=A&message=Hello+there", "enquiry=Hello", JSON.stringify({ data: { question: "Do you open on Sunday?" } }), "comments=Nice"]) assert.equal(says(body), "message", body);
   for (const body of ["text=Hello+there", JSON.stringify({ note: { body: "Hello" } }), "content=Hello"]) assert.equal(says(body), "text", body);
-  for (const body of ["name=Ann", "message=", "message=5", "question=q1", ""]) assert.equal(says(body), undefined, body);
+  for (const body of ["name=Ann", "message=", "message=5", "question=q1", "message_type=general&message_id=abc", ""]) assert.equal(says(body), undefined, body);
   // A form service calls its fields by numbers: what the field is called on the page tells.
   const field = { type: "textarea", text: "field_3 Your message", value: "Hello there" };
   assert.equal(says("field_3=Hello+there", [field]), "message");
@@ -2539,6 +2548,11 @@ test("the report gives the number of requests that really went out, where one of
     assert.match(text, /^- Step \d+: POST `\/graphql`, sent 3 times, the last answered with 200\.$/m);
     const once = await play(shop.baseUrl, "Look at the shop.", [look, press("Next"), () => end()]);
     assert.match(once.text, /^- Step \d+: POST `\/graphql`, answered with 200\.$/m);
+    // The answer of the time before is not told as one to a request that went out since and has none.
+    const run = new Safeguards("functional");
+    const [body, entry] = [JSON.stringify({ doc_id: "n" }), { times: undefined, status: 200 } as { times?: number; status?: number }];
+    run.countedOnce(body, entry, {});
+    assert.deepEqual({ ...run.sentAgain(body, {}) }, { times: 2 });
   } finally {
     await shop.close();
   }
@@ -2558,6 +2572,10 @@ test("an action the run declined is said at the top of the report as well, and n
     assert.doesNotMatch(top(two.text), /page did by itself/);
     const none = await play(shop.baseUrl, "Look at the basket.", [look, press("Save"), () => end()]);
     assert.doesNotMatch(top(none.text), /own limits/);
+    // Where the page's own doing was stopped as well, the line on that does not say it of what the agent was refused.
+    const asIf = (declined: typeof one.report.agent.declined) => top(renderAgentReport({ ...one.report, agent: { ...one.report.agent, evidenceMayBeAffected: true, refused: [], refusedNotListedMay: 0, declined } }));
+    assert.match(asIf([]), /It stopped something the page did by itself/);
+    assert.doesNotMatch(asIf(one.report.agent.declined), /page did by itself/);
     // A read-only report is what it was.
     const reads = await play(shop.baseUrl, "Look at the basket.", [look, press("Remove"), () => end()], { settings: { scope: "read_only", writes: "none", testAccounts: "none" } });
     assert.equal(reads.report.agent.declined.length > 0, true, "it declined one as well");
@@ -2573,9 +2591,10 @@ test("of a form that may go to the company itself or to a person the report says
     : hit.path === "/to" ? `<h1>Write to us</h1><form method="post" action="/b"><label>To <input name="to_id" value="7"></label>${text}<button>Send it</button></form>`
     : hit.path === "/script" ? `<h1>Write to us</h1><button onclick="fetch('/c', { method: 'POST', body: JSON.stringify({ recipient: 'anna', message: 'Hello there' }) })">Send it</button>`
     : hit.path === "/mail" ? `<h1>Write to us</h1><form method="post" action="/d"><input type="hidden" name="_to" value="boss@mugs.example">${text}<button>Send it</button></form>`
-    : `<h1>Mugs</h1><form method="post" action="/e"><button>Invite a friend</button></form>`));
-  const refusedAt = async (path: string, button: string) => {
-    const { text: said, report } = await play(shop.baseUrl, "Look at the page.", [go(path), press(button), () => end()]);
+    : hit.path === "/friend" ? `<h1>Mugs</h1><form method="post" action="/f"><label>Email of your friend <input name="friend_email"></label><button>Send it</button></form>`
+    : `<h1>Mugs</h1><form method="post" action="/e"><button>Invite a friend</button></form><button>Ask Anna</button><a href="#place">Write to Anna</a> <a href="#place">Tell a friend</a><p id="place">Here</p>`));
+  const refusedAt = async (path: string, name: string, role = "button") => {
+    const { text: said, report } = await play(shop.baseUrl, "Look at the page.", [go(path), press(name, role), () => end()]);
     return { said, declined: report.agent.declined.map(({ words }) => words) };
   };
   const EITHER = "A safeguard stopped one of the run's actions (it refused an action that writes to somebody, where code cannot tell whether that is the company itself or a person).";
@@ -2588,7 +2607,13 @@ test("of a form that may go to the company itself or to a person the report says
     const script = await refusedAt("/script", "Send it");
     assert.match(script.said, /^- POST .*\/c"? \(fetch\): writes to somebody, who may be the company itself or a person$/m);
     assert.deepEqual((await refusedAt("/mail", "Send it")).declined, ["A safeguard stopped one of the run's actions (it refused an e-mail address the run did not make)."]);
-    assert.deepEqual((await refusedAt("/", "Invite a friend")).declined, ["A safeguard stopped one of the run's actions (it refused an action that sends something to another person)."]);
+    const PERSON = "A safeguard stopped one of the run's actions (it refused an action that sends something to another person).";
+    assert.deepEqual((await refusedAt("/", "Invite a friend")).declined, [PERSON]);
+    assert.deepEqual((await refusedAt("/friend", "Send it")).declined, [PERSON]);
+    // The same for a button by itself, and for a link that only leads to a place on its page.
+    assert.deepEqual((await refusedAt("/", "Ask Anna")).declined, [EITHER]);
+    assert.deepEqual((await refusedAt("/", "Write to Anna", "link")).declined, [EITHER]);
+    assert.deepEqual((await refusedAt("/", "Tell a friend", "link")).declined, [PERSON]);
     assert.deepEqual(shop.writes(), []);
   } finally {
     await shop.close();
