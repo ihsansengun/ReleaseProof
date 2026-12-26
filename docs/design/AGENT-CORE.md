@@ -304,8 +304,18 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
 
    A drag is judged where it begins as a press is. Where it ends it is held to the words there: those on the place, and
    those on the small part of the page around it, whichever card or part they stand on. A place named as one where
-   things are thrown away ("Recycle bin", "Deleted items") counts as one that deletes. To press a folder of such a name
-   only opens it, and that is left as it was. Where any of them deletes, pays or the like, the end is kept from the page
+   things are thrown away ("Recycle bin", "Deleted items") counts as one that deletes. So does one with a picture or a
+   note of that on it, or on a part of the page close around it. A button there is another thing, and so is a picture
+   that has the hand pointer for itself: they say nothing of the place, unless all the words beside such a picture ask
+   for something to be let go there ("Drop here"). Any other picture on each card, or on each row of a list, speaks of
+   that card or row alone where the page marks them as of one kind with what is drawn. So a list is put in order as
+   usual where its rows have buttons. Where they have pictures, it is where the browser does the dragging, and not where
+   the page moves the row itself, or a copy of it, along with the pointer: the picture on that lies at the place by
+   then. A press on a folder of such a name is judged as any press is. "Cancel any time" is a promise of the page: on a
+   picture or in a note it counts for nothing where all that is written there is that, a price and other promises ("No
+   contract, cancel any time"). Written on the place itself, or around it, it counts as the rest does.
+
+   Where any of what stands there deletes, pays or the like, the end is kept from the page
    from the moment the place says so. What the page did while the thing was being moved is done by then, and a place
    that comes to say so in the middle of the release stops the rest of it alone: the agent is told that the page heard a
    part, and to see what came of it. The same is done where a drag ends in the page of another frame, outside the page

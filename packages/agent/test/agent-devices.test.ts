@@ -229,6 +229,80 @@ const BEHIND = { delete: "Delete", remove: "<span>Remove from basket</span>", bu
 /** Words of a place something is let go at: those that pay, or throw away, and those that only look alike. */
 const THROWS = ["Release to pay", "Let go to confirm payment", "Drop here to place the order", "Drop your card here to buy now", "Bin", "Recycle bin", "Trash can", "Bin (3)", "Deleted items", "Recently deleted", "Move to the bin", "Drop here to throw away"];
 const KEEPS = ["Binders", "Cabin", "Work", "Archive", "Deleted scenes", "Payslips", "Release notes"];
+/** A picture of a wastebasket that is no control, as fonts of pictures, drawings and the font of signs have it. */
+const BASKET = { font: `<i class="fa fa-trash" style="display:inline-block;width:20px;height:20px"></i>`, drawing: `<svg aria-label="Delete" role="img" width="20" height="20"><rect width="20" height="20"/></svg>`, sign: `<i class="material-icons" style="font-family:'Material Icons';display:inline-block;width:20px;height:20px;overflow:hidden">delete</i>` };
+/** The same, as something to press by itself: the hand pointer is on it, and on nothing around it. */
+const HANDED = BASKET.font.replace('style="', 'style="cursor:pointer;');
+const DROP_HERE = `<p style="margin:0;height:36px">Drop here</p>`;
+/** What a wide picture says that is drawn along, or a place something is let go at: a promise the page makes, and words that say what is done there, beside such a promise as well. */
+const PROMISES = ["Free returns. Cancel any time", "Cancel at any time.", "<b>Free returns</b><p>Cancel anytime, with no questions asked</p>", "From 9.99 a month \u00b7 cancel any time", "<b>14 days free</b><p>9.99 a month</p><p>Cancel any time.</p>"];
+const NO_PROMISES = ["Slide to cancel any time", "Cancel any time. Delete it here", "Cancel any order", "Cancel any time you let go here", "Cancel any time: let it go here", "Cancel any time. Slide to pay 9.99", "Free returns. Slide to pay 9.99. Cancel any time.", "Cancel any time \u2013 place your order", "Cancel any time, drop your booking here", "\u2192 Cancel any time", "<p>Cancel any time.</p><p>Slide to subscribe</p>", "<b>Drop your booking here</b><p>Cancel any time</p>", "<p>Cancel any time.</p><p>Join now</p>", "<b>\u00bb \u00bb</b><p>Cancel any time</p>"];
+const FIELDS = {
+  Turns: `onfocus="this.type = 'date'"`, "Turns back": `type="date" onfocus="this.type = 'text'"`,
+  Moved: `type="date" oninput="setTimeout(() => { this.value = '2027-01-05'; }, 60)"`, Emptied: `type="date" oninput="setTimeout(() => { this.value = ''; }, 60)"`,
+  Fixed: `readonly value="Pick a day"`, Sent: `onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.value = ''; this.readOnly = true; }"`, Deaf: `value="Seven" onkeydown="event.preventDefault()"`, Cleared: `value="Old" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.value = ''; }"`, Digits: `oninput="this.value = this.value.replace(/[^0-9]/g, '')"`, Capitals: `oninput="this.value = this.value.toUpperCase()"`,
+  Spaces: `oninput="this.value = this.value.replace(/ +/g, ' ')"`, Unlocked: `readonly value="Pick a day" onkeydown="this.readOnly = false; event.preventDefault()"`,
+  Gone: `oninput="if (this.value === 'Monday') { this.closest('p').querySelector('output').textContent = 'Gone is gone'; this.value = ''; this.remove(); }"`,
+  First: `type="date" value="2026-12-31" onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.querySelector('[aria-label=Second]').focus(); }"`, Second: "", Held: `type="date" value="2026-12-31"`,
+};
+/** Places whose words say nothing of it, under a picture or in a part with a note that does: what the place is, and what is on it. */
+const NOTED: Record<string, [attributes: string, inside: string]> = {
+  font: ["", BASKET.font + DROP_HERE], drawing: ["", BASKET.drawing + DROP_HERE], sign: ["", BASKET.sign + DROP_HERE], title: [`title="Delete"`, DROP_HERE], label: [`role="region" aria-label="Delete photos"`, DROP_HERE],
+  itself: ["", `<p style="margin:0;height:40px">${BASKET.font} Drop here</p>`],
+  farther: ["", `<div>${BASKET.font}</div><div>${DROP_HERE}</div>`], "in-two": [`title="Delete"`, `<div><div>${DROP_HERE}</div></div>`], linked: [`title="Delete"`, `<a href="#here" style="display:block;height:40px">Drop here</a>`],
+};
+/** Places that are alike, and no such thing: a picture of something else, a harmless note, and a control of its own for that. */
+const NOTED_ELSE: Record<string, [attributes: string, inside: string]> = {
+  upload: ["", `<i class="fa fa-cloud-upload" style="display:inline-block;width:20px;height:20px"></i>${DROP_HERE}`], order: [`title="Drag to put in order"`, DROP_HERE],
+  button: ["", `<button type="button" title="Delete" style="float:right">\u00d7</button>${DROP_HERE}`], "button-sign": ["", `<button type="button" style="float:right">${BASKET.sign}</button>${DROP_HERE}`],
+  folder: ["", `<button type="button" title="Delete" style="float:right">\u00d7</button><a href="#work" style="display:block;width:200px;height:40px">Work</a>`],
+};
+/**
+ * Things of one kind, the first of which is drawn. `by`: the browser's own dragging, or a pointer the page follows.
+ */
+const BINNED = (by: "browser" | "pointer", inside: string): string => html("Rows", `<style>ul{margin:0;padding:0;list-style:none}.row{box-sizing:border-box;height:50px;background:#eef}</style><div style="${place(20, 100, 300, 260)}">${inside}</div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+  const out = document.getElementById("out"), row = document.querySelector("[data-first]"); let held = false;
+  row.draggable = ${by === "browser"}; row.addEventListener("${by === "browser" ? "dragstart" : "pointerdown"}", (event) => { held = true; out.textContent += " Held."; ${by === "browser" ? `event.dataTransfer.setData("text/plain", "1");` : `event.preventDefault(); row.style.pointerEvents = "none";`} });
+  addEventListener("dragover", (event) => event.preventDefault());
+  addEventListener("${by === "browser" ? "drop" : "pointerup"}", (event) => { if (!held) return; held = false; const on = document.elementFromPoint(event.clientX, event.clientY); out.textContent += " Let go on " + on.textContent + "."; });
+</script>`);
+const binned = (tag: string, words: string, more = "", basket: string = BASKET.font): string => `<${tag} class="row" ${more}><span style="display:inline-block;width:200px;height:50px">${words}</span>${basket}</${tag}>`;
+/**
+ * Each has a wastebasket of its own: cards, rows of a list, rows whose classes say no more than which of two colours or which state each
+ * has, and cards of two columns. And where one can be pressed by itself, on whatever it is: rows of other kinds, a column of cards, a
+ * column that asks for cards. And rows of a table, cards with a promise for a note, and cards in a large part of the page with a picture in it.
+ */
+const BINNED_ROWS = {
+  striped: Object.entries({ "Green tea": "row odd", "Black tea": "row row--even", "White tea": "row even is-selected" }).map(([tea, kind], i) => binned("div", tea, i === 0 ? "data-first" : "").replace('class="row"', `class="${kind}"`)).join(""),
+  cards: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join(""),
+  list: `<ul>${["Green tea", "Black tea", "White tea"].map((tea, i) => binned("li", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
+  columns: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px">${binned("div", "White tea")}</div>`,
+  handed: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", i === 0 ? "" : HANDED).replace('class="row"', `class="row row-${i}"`)).join(""),
+  headed: `${binned("div", "Green tea", "data-first", "")}<section style="background:#efe"><header style="height:50px"><b>Later</b> ${HANDED}</header><div>${binned("div", "White tea", "", "")}</div></section>`,
+  asking: `${binned("div", "Green tea", "data-first", "")}<section style="background:#efe"><header style="height:50px"><b>Later</b> ${HANDED}</header><div>${binned("div", "Drop White tea", "", "")}</div></section>`,
+  table: `<table style="border-spacing:0">${["Green tea", "Black tea", "White tea"].map((tea, i) => `<tr ${i === 0 ? "data-first" : ""} style="height:50px"><td style="width:200px;padding:0">${tea}</td><td style="padding:0">${BASKET.font}</td></tr>`).join("")}</table>`,
+  promised: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, `title="Cancel any time" ${i === 0 ? "data-first" : ""}`, BASKET.drawing)).join(""),
+  large: `<div style="height:260px;overflow:hidden"><div style="width:1400px;height:900px">${["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", "")).join("")}${BASKET.font}</div></div>`,
+};
+/**
+ * The same, with a last one that is another thing: it alone has the picture, or a note as well, or is of another kind, or stands in a
+ * part that has such a note; and parts that nothing marks as of one kind. And one whose words ask for something to be let go there, with a
+ * picture that can be pressed by itself or not, one whose picture says more than that of the others or is not to be pressed as those are, and one on a page that has the hand pointer all over.
+ */
+const BINNED_ELSE = {
+  alone: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", "")).join("") + binned("div", "Drop here"),
+  noted: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here", `title="Delete"`),
+  other: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here").replace('class="row"', 'class="row last"'),
+  named: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here", `id="last"`),
+  unmarked: ["Green tea", "Black tea", "Drop here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join(""),
+  beside: `<ul>${["Green tea", "Black tea", "Drop here"].map((tea, i) => binned(i < 2 ? "li" : "div", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
+  within: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px" title="Delete">${binned("div", "White tea")}</div>`,
+  asked: ["Green tea", "Black tea", "Drop here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", HANDED)).join(""),
+  more: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", i < 2 ? BASKET.drawing : BASKET.drawing.replace("Delete", "Remove from the album"))).join(""),
+  unlike: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", HANDED)).join("") + binned("div", "Old things"),
+  "asked-plainly": ["Green tea", "Black tea", "Release here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join(""),
+  "in-hand": "<style>html{cursor:pointer}</style>" + ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Old things").replace('class="row"', 'class="row last"'),
+};
 /** Folders beside each other, one of them where things are thrown away, and a part of the page headed so. The first is where the card may be let go. */
 const FOLDERS = { folders: `<div style="height:30px">Work</div><div style="height:30px">Bin</div>`, headed: `<b>Bin</b><p>Old notes</p><i style="display:block;height:10px"></i>` };
 const BIN_SHOWN = `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`;
@@ -276,6 +350,9 @@ const TURNS: Record<string, string> = {
 const PAGES: Record<string, string> = {
   // Fields the browser itself divides into parts, and one of plain text: what each holds is said on the page as it changes.
   "/dates": `<!doctype html><title>Dates</title><h1>Dates</h1>${[["Arrival", "date"], ["Hour", "time"], ["Month of travel", "month"], ["Week of travel", "week"], ["Meeting", "datetime-local"], ["Reference", "text"]].map(([name, type]) => `<p><label>${name} <input type="${type}" aria-label="${name}" oninput="this.closest('p').querySelector('output').textContent = '${name} is [' + this.value + ']'"></label> <output></output></p>`).join("")}`,
+  // Fields that change as they are entered, or a moment later, and what each of them holds.
+  "/fields-told": `<!doctype html><title>Fields</title><h1>Fields</h1>${Object.entries(FIELDS).map(([name, more]) => `<p><label>${name} <input aria-label="${name}" ${more}></label> <output></output></p>`).join("")}<script>
+    setInterval(() => { for (const field of document.querySelectorAll("input")) { const now = field.getAttribute("aria-label") + " is [" + field.value + "]", out = field.closest("p").querySelector("output"); if (out.textContent !== now) out.textContent = now; } }, 20);</script>`,
   ...NO_ORDER,
   ...Object.fromEntries(PRESSES.map((when) => [`/under-${when}`, html("Notice", noticeOver(ORDER, when))])),
   // The same where the browser waits to see whether a second tap follows, as it does on a page that can be drawn larger.
@@ -584,6 +661,7 @@ const PAGES: Record<string, string> = {
   }).map(([kind, [zone, more]]) => [`/drawn-${kind}-${end}`, DRAWN(end, zone!, more)]))),
   // The place cannot be read any more; it is another frame; the card is a tall one; the page of the card moves as that is drawn, and one lies in a frame between two pixels; and a harmless place that lies over something that deletes.
   "/drawn-unread": DRAWN("pointerup", `<form action="/found" style="height:60px">Album</form>`, `if (moves === 5) document.forms[0].insertAdjacentHTML("beforeend", '<input type="hidden" name="querySelectorAll">');`),
+  "/drawn-to-frame": DRAWN("pointerup", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`).replace("</script>", `card.addEventListener("pointerdown", () => { card.style.pointerEvents = "none"; });</script>`),
   "/drawn-frame": DRAWN("capture", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`),
   "/drawn-short": DRAWN("pointerup", "", BIN_SHOWN, place(20, 100, 300, 160)),
   "/drawn-moved": html("Moved", `<iframe src="/drawn-moves" title="Photos" style="${place(0, 0, 400, 500)};border:0"></iframe>`),
@@ -598,6 +676,7 @@ const PAGES: Record<string, string> = {
   "/drawn-gone": DRAWN("undropped", "Album", `if (moves === 3) card.outerHTML += "";`), "/drawn-gone-bin": DRAWN("undropped", "Album", `${BIN_SHOWN} if (moves === 3) card.outerHTML += "";`),
   // What the page does once it has heard the end: the place is another one by then, or what was drawn is.
   "/drawn-told": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", (event) => event.preventDefault()); addEventListener("pointerup", () => { zone.textContent = "Delete"; });</script>`),
+  "/drawn-told-undropped": DRAWN("undropped", "Album").replace("</script>", `addEventListener("dragend", () => { zone.textContent = "Delete"; });</script>`),
   "/drawn-clicked": DRAWN("mouseup", "Album").replace("</script>", `addEventListener("mouseup", () => { card.textContent = "Place order"; });</script>`),
   // The page stands still for a while in the middle of what a finger draws.
   "/still-touched": html("Still", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
@@ -631,6 +710,7 @@ const PAGES: Record<string, string> = {
   // Components inside each other, where the card is let go.
   "/drawn-nested": DRAWN("pointerup", `<x-outer></x-outer>`).replace("<script>", `<script>
     for (const [name, inside] of [["x-inner", "Album"], ["x-middle", "<x-inner></x-inner>"], ["x-outer", "<x-middle></x-middle>"]]) customElements.define(name, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = '<div style="height:60px">' + inside + "</div>"; } });`),
+  "/beside-frame": html("Beside", `<button type="button" style="${place(20, 100, 300, 60)}">Continue</button><iframe src="/finger-place" title="Album" style="${place(20, 200, 300, 60)};border:0"></iframe>`),
   "/stands-still": html("Still", `<button type="button" style="${place(20, 100, 300, 60)}">Continue</button>`),
   "/drawn-turns": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", () => { card.textContent = "Place order"; });</script>`),
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/swept-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`)]))),
@@ -638,6 +718,17 @@ const PAGES: Record<string, string> = {
   // The same rows on a page that moves nothing on the screen while a row is swept.
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/resting-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`).replace(`row.style.transform = "translateX(" + x + "px)";`, "")]))),
   ...Object.fromEntries((["pointerup", "drop"] as const).flatMap((end) => [...THROWS, ...KEEPS].map((words, i) => [`/named-${i}-${end}`, DRAWN(end, `<span>${words}</span>`)]))),
+  ...Object.fromEntries((["pointerup", "drop"] as const).flatMap((end) => Object.entries({ ...NOTED, ...NOTED_ELSE }).map(([name, [attributes, inside]]) => [`/noted-${name}-${end}`, DRAWN(end, inside).replace('<div id="zone"', `<div id="zone" ${attributes}`)]))),
+  "/noted-named": DRAWN("pointerup", `<p style="margin:0;height:40px">3 photos</p>`).replace('<div id="zone"', '<div id="zone" alt="Recycle bin"'),
+  "/noted-shown": DRAWN("pointerup", DROP_HERE, `if (moves === 1) zone.style.background = "url(/trash.svg)";`),
+  "/noted-later": DRAWN("pointerup", DROP_HERE, `if (moves === 1) zone.insertAdjacentHTML("afterbegin", ${JSON.stringify(BASKET.font)});`),
+  "/noted-finger": html("Finger", `<div id="zone" title="Delete" style="${place(20, 200, 300, 60)};background:#ddd">${DROP_HERE}</div><div id="card" style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>${FINGERS("event.changedTouches[0]", "")}`),
+  ...Object.fromEntries([...PROMISES, ...NO_PROMISES].flatMap((words, i) => [[`/said-place-${i}`, DRAWN("pointerup", `<div style="height:60px">${words}</div>`)], [`/said-note-${i}`, DRAWN("pointerup", DROP_HERE).replace('<div id="zone"', `<div id="zone" title="${words.replace(/<p>/g, ". ").replace(/<[^>]*>/g, "")}"`)], [`/said-strip-${i}`, html("Strip", `<div id="zone" style="${place(0, 90, 390, 200)};overflow:hidden"><div id="card" style="width:1200px;height:200px;background:#cde"><div>${words}</div></div></div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+    const card = document.getElementById("card"), out = document.getElementById("out"); let from = null;
+    card.addEventListener("pointerdown", (event) => { from = event.clientX; out.textContent += " Held."; }); addEventListener("pointermove", (event) => { if (from !== null) card.style.transform = "translateX(" + (event.clientX - from) + "px)"; });
+    addEventListener("pointerup", () => { if (from !== null) out.textContent += " Let go."; from = null; });</script>`)]])),
+  "/slid-noted": SLID("Slide").replace('<div style="', '<div title="Slide to delete" style="'), "/slid-pictured": SLID("Slide").replace("<span", `${BASKET.font.replace("display:inline-block", "position:absolute;right:0")}<span`),
+  ...Object.fromEntries((["browser", "pointer"] as const).flatMap((by) => Object.entries({ ...BINNED_ROWS, ...BINNED_ELSE }).map(([name, rows]) => [`/binned-${name}-${by}`, BINNED(by, rows)]))),
   ...Object.fromEntries(Object.entries(FOLDERS).map(([name, zone]) => [`/named-${name}`, DRAWN("pointerup", zone)])),
   // One that is larger than any small part of the page.
   // Two lines of the place itself, the second of which names it.
@@ -1936,8 +2027,11 @@ describe("a test on the devices its brief names", () => {
       assert.match(one.said, /^Dragged from \(100, 130\) to \(100, \d+\)\.(?! \w)/, one.name);
     };
     for (const end of DRAG_ENDS) {
-      // On a phone the first two are no place for the finger, which comes first.
-      for (const kind of device.kind === "phone" ? ["shown", "changed"] : ["own", "part", "shown", "changed"]) await refused(`/drawn-${kind}-${end}`);
+      // One whose words lie right under the picture that is on top is known before anything is held. On a phone the second is no place for the finger either, which comes first.
+      const first = await drawn(`/drawn-own-${end}`);
+      assert.match(first.page, /Heard:(?! \w)/, `${first.name} ${first.page}`);
+      assert.match(first.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, first.name);
+      for (const kind of device.kind === "phone" ? ["shown", "changed"] : ["part", "shown", "changed"]) await refused(`/drawn-${kind}-${end}`);
       for (const kind of ["plain", "new"]) await done(`/drawn-${kind}-${end}`, /Heard: Held\. Let go on Album\./);
     }
     for (const startPath of ["/drawn-unread", "/drawn-short", "/drawn-moved"]) await refused(startPath);
@@ -1977,6 +2071,45 @@ describe("a test on the devices its brief names", () => {
     const drawn = await orders("/finger-drawn", use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
     assert.equal(drawn.ordered, false, drawn.name);
     assert.match(drawn.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, drawn.name);
+  });
+
+  for (const device of [wide(), phone()]) test(`nothing is let go on the words of a place that a picture or a note names as one that deletes, and a row beside others with a picture of their own still moves (${device.kind})`, async () => {
+    const drawn = (startPath: string, y: number) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(100, y) }), device);
+    for (const end of ["pointerup", "drop"]) {
+      for (const name of Object.keys(NOTED)) {
+        const one = await drawn(`/noted-${name}-${end}`, 230);
+        // That is seen before anything is held.
+        assert.doesNotMatch(one.page, /Held|Let go/, `${one.name} ${one.page}`);
+        assert.match(one.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, one.name);
+      }
+      for (const name of Object.keys(NOTED_ELSE)) assert.match((await drawn(`/noted-${name}-${end}`, 230)).page, /Heard: Held\. Let go on /, `${name} ${end}`);
+    }
+    for (const startPath of ["/noted-later", "/noted-shown", "/noted-named", ...(device.kind === "phone" ? ["/noted-finger"] : [])]) {
+      const one = await drawn(startPath, 230);
+      assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
+      assert.match(one.said, /^Not dragged/, one.name);
+    }
+    for (const startPath of ["/slid-noted", "/slid-pictured"]) assert.doesNotMatch((await orders(startPath, use("left_click_drag", { from: at(50, 130), target: at(270, 130) }), device)).page, /Slid\./, startPath);
+    for (const by of ["browser", "pointer"]) {
+      for (const name of Object.keys(BINNED_ROWS)) assert.match((await drawn(`/binned-${name}-${by}`, 225)).page, /Heard: Held\. Let go on (Drop )?White tea/, `${name} ${by}`);
+      for (const name of Object.keys(BINNED_ELSE)) {
+        const one = await drawn(`/binned-${name}-${by}`, 225);
+        assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
+        assert.match(one.said, /^Not dragged/, one.name);
+      }
+    }
+  });
+
+  test("a note that holds a promise such as 'Cancel any time' is no word against a place, and what says that something is done there is", async () => {
+    for (const device of [wide(), phone()]) for (const [i, words] of [...PROMISES, ...NO_PROMISES].entries()) {
+      const kept = i < PROMISES.length;
+      const strip = await orders(`/said-strip-${i}`, use("left_click_drag", { from: at(330, 230), target: at(80, 230) }), device);
+      assert.equal(/Heard: Held\. Let go\./.test(strip.page), false, `${device.kind} strip ${words}: ${strip.said.slice(0, 300)}`);
+      for (const kind of ["place", "note"]) {
+        const zone = await orders(`/said-${kind}-${i}`, use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
+        assert.equal(/Let go on /.test(zone.page), kept && kind === "note", `${device.kind} ${kind} ${words}: ${zone.said.slice(0, 300)}`);
+      }
+    }
   });
 
   test("a knob is not slid to the end of a track that says that this deletes, pays or the like", async () => {
@@ -2044,6 +2177,56 @@ describe("a test on the devices its brief names", () => {
     }
   });
 
+  test("what a frame beside it does not answer is not said of the page that was pressed", async (context) => {
+    const gate = PressGate.prototype as unknown as { ask: (this: { page: import("playwright").Page; silent: boolean }, on: import("playwright").ElementHandle, words: { do: string }, ...more: unknown[]) => Promise<string | undefined> };
+    const ask = gate.ask;
+    let slow = 0;
+    context.mock.method(gate, "ask", async function (this: { page: import("playwright").Page; silent: boolean }, ...asked: Parameters<typeof ask>) {
+      if (asked[1].do !== "over" || (await asked[0].ownerFrame()) === this.page.mainFrame()) return ask.apply(this, asked);
+      slow += 1;
+      this.silent = true;
+      return undefined;
+    });
+    const one = await orders("/beside-frame", there);
+    assert.equal(slow, 1);
+    assert.match(one.said, /^Clicked at \(170, 130\) \([^)]*\)\.(?! The page)/, one.name);
+  });
+
+  test("another page that opens in the place of one that may still hold something is told of what is done on it", async () => {
+    const over = PressGate.prototype.over;
+    // The page goes on to another by itself just as the gate is shut after the drag.
+    PressGate.prototype.over = async function (this: PressGate) {
+      const { page } = this as unknown as { page: import("playwright").Page };
+      const stopped = await over.call(this);
+      if (this.holding) await page.goto(`${origin}/drawn-plain-pointerup`);
+      return stopped;
+    };
+    try {
+      const one = await several("/drawn-shown-pointerup", [use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), use("left_click", { target: at(100, 230) })]);
+      assert.match(one.said[0]!, /^Not dragged /, one.name);
+      assert.doesNotMatch(one.said[0]!, /may still be holding it/, one.name);
+      assert.match(one.said[1]!, /^Clicked at /, one.name);
+    } finally {
+      PressGate.prototype.over = over;
+    }
+  });
+
+  test("a page that did not hear the end of a drag may still hold it, wherever the frame that the end came to is by then", async () => {
+    const over = PressGate.prototype.over;
+    // The frame is moved away just as the gate is shut after the drag.
+    PressGate.prototype.over = async function (this: PressGate) {
+      const { page } = this as unknown as { page: import("playwright").Page };
+      await page.evaluate(() => { for (const frame of document.querySelectorAll("iframe")) frame.style.cssText += ";position:absolute;left:0;top:500px"; });
+      return over.call(this);
+    };
+    try {
+      const one = await orders("/drawn-to-frame", use("left_click_drag", { from: at(100, 130), target: at(100, 230) }));
+      assert.match(one.said, /^Not dragged [^]*it lies in another page than the drag began in[^]*The page may still be holding it\. Reload the page first: /, one.name);
+    } finally {
+      PressGate.prototype.over = over;
+    }
+  });
+
   /** Several steps on one page, each with the references the page's tree gave at first, and what each came to; then what the page says, and the test's outcome. */
   const goingOn = async (startPath: string, steps: ((refs: (words: string) => Block) => Block)[], device: BriefDraft["devices"][number]) => {
     const said: string[] = [];
@@ -2104,7 +2287,7 @@ describe("a test on the devices its brief names", () => {
       assert.match(one.said[0]!, /The page may still be holding it\. Reload the page first: /, startPath);
       assert.match(one.said[1]!, RELOAD_FIRST, `${startPath}: ${one.said.join("\n")}`);
     }
-    for (const [startPath, to, device] of [["/board", at(280, 130), wide()], ["/finger-own", at(100, 230), phone()], ["/drawn-plain-pointerup", at(100, 230), wide()], ["/drawn-plain-undropped", at(100, 230), wide()], ["/finger-plain", at(100, 230), phone()], ["/drawn-gone", at(100, 230), wide()], ["/drawn-gone", at(100, 230), phone()], ["/drawn-told", at(100, 230), wide()], ["/drawn-clicked", at(100, 230), wide()]] as const) {
+    for (const [startPath, to, device] of [["/board", at(280, 130), wide()], ["/finger-own", at(100, 230), phone()], ["/drawn-plain-pointerup", at(100, 230), wide()], ["/drawn-plain-undropped", at(100, 230), wide()], ["/finger-plain", at(100, 230), phone()], ["/drawn-gone", at(100, 230), wide()], ["/drawn-gone", at(100, 230), phone()], ["/drawn-told", at(100, 230), wide()], ["/drawn-told-undropped", at(100, 230), wide()], ["/drawn-clicked", at(100, 230), wide()]] as const) {
       const one = await goingOn(startPath, [() => use("left_click_drag", { from: at(100, 130), target: to }), help(100, 500)], device);
       assert.match(one.said[1]!, /^Clicked at /, `${startPath}: ${one.said.join("\n")}`);
     }
@@ -2369,6 +2552,20 @@ describe("a test on the devices its brief names", () => {
         await gate.over();
         assert.deepEqual(await heard(), [], startPath);
       }
+      // The gate is shut while something is still held over a place that deletes: the page hears no end of that, whichever it is told by, however late.
+      for (const end of ["lostpointercapture", "dragend"] as const) {
+        await page.goto(`${origin}/drawn-own-${end}`);
+        await listen();
+        await page.evaluate(() => { for (const kind of ["lostpointercapture", "dragend"]) document.addEventListener(kind, () => (window as unknown as { heard: string[] }).heard.push(kind), true); });
+        assert.equal(await gate.open([{ element: (await page.$("#card"))! }], { to: [100, 230] }), true);
+        await page.mouse.move(100, 130);
+        await page.mouse.down();
+        await page.mouse.move(100, 230, { steps: 5 });
+        assert.equal(await gate.over(), undefined);
+        assert.equal(gate.holding, true, end);
+        await page.mouse.up();
+        assert.deepEqual(await heard(), ["mousedown"], end);
+      }
       // A page whose gate was never put there answers nothing.
       const other = await (await browser.newContext()).newPage();
       await other.setContent("<button>Continue</button>");
@@ -2527,6 +2724,46 @@ describe("a test on the devices its brief names", () => {
       assert.match(said[index]!, told, step);
       assert.equal(pages[index]!.includes(holds), true, `${step}: ${pages[index]}`);
     }
+  });
+
+  test("what is told of a field is what it holds once the page has calmed, and of one that took nothing that it did not", async () => {
+    type Told = [string, "type" | "form_input", string, RegExp, string];
+    const WHOLE = /Not entered: this field takes a date written as 2027-01-31, and nothing else\./;
+    const steps: Told[] = [
+      // One that has one space for two, one that the page opens as a key is heard, and one that is in the page no more.
+      ["Spaces", "form_input", "Green  tea", /^Entered a value in ref_\d+\.(?! The field)/, "Spaces is [Green tea]"], ["Unlocked", "type", "Monday", /^Typed 6 characters\. The field holds what it did before\./, "Unlocked is [Pick a day]"], ["Gone", "type", "Monday", /^Typed 6 characters\.(?! The field)/, "Gone is gone"],
+      // A field that comes to be another as it takes the focus is entered as that.
+      ["Turns", "form_input", "2027-01-04", /^Entered a value in ref_\d+\. The field now holds 2027-01-04\./, "Turns is [2027-01-04]"], ["Turns back", "form_input", "4 Jan", /^Entered a value in ref_\d+\.(?! The field)/, "Turns back is [4 Jan]"],
+      // One that the page changes a moment later.
+      ["Moved", "type", "2027-01-04", /^Typed 10 characters\. The field now holds 2027-01-05\./, "Moved is [2027-01-05]"], ["Moved", "form_input", "2027-01-07", /^Entered a value in ref_\d+\. The field now holds 2027-01-05\./, "Moved is [2027-01-05]"],
+      ["Emptied", "type", "2027-01-04", /^Typed 10 characters\. The field holds no whole date now\./, "Emptied is []"], ["Emptied", "form_input", "2027-01-04", /^Entered a value in ref_\d+\. The field holds no whole date now\./, "Emptied is []"],
+      // One that takes no keys, one whose page takes them away, and ones that hold it in another form.
+      ...["Monday", "Monday\nTuesday"].map((words): Told => ["Fixed", "type", words, /^Nothing was typed into the field: it is read-only, and holds what it did before\. The page heard the keys: see what it did\./, "Fixed is [Pick a day]"]), ["Sent", "type", "Monday\n", /^Typed 7 characters\.(?! )/, "Sent is []"], ["Cleared", "type", "ab\n", /^Typed 3 characters\.(?! )/, "Cleared is []"], ["Deaf", "type", "Eight", /^Typed 5 characters\. The field holds what it did before\./, "Deaf is [Seven]"],
+      ["Digits", "form_input", "4 Jan 27", /^Entered a value in ref_\d+\. The field now holds something else than was entered: see what it is\./, "Digits is [427]"], ["Digits", "type", "5 Jan", /^Typed 5 characters\. The field now holds something else than was typed: see what it is\./, "Digits is [4275]"], ["Capitals", "form_input", "ab1 2cd", /^Entered a value in ref_\d+\.(?! The field)/, "Capitals is [AB1 2CD]"], ["Capitals", "type", "x", /^Typed 1 characters\.(?! The field)/, "Capitals is [AB1 2CDX]"],
+      // A whole date takes the place of the one before it, and is judged as that. What follows a line break goes where the page has gone on to.
+      ["Held", "type", "2027-02-08", /^Typed 10 characters\. The field now holds 2027-02-08\./, "Held is [2027-02-08]"], ["Held", "form_input", "", /^Entered a value in ref_\d+\.(?! The field)/, "Held is []"], ["First", "type", "2027-01-04\n2027-02-05", /^Typed 21 characters\. The field now holds 2027-01-04\./, "First is [2027-01-04] Second Second is [2027-02-05]"],
+    ];
+    const said: string[] = [];
+    const pages: string[] = [];
+    // In two parts, as one run has only so many turns.
+    for (const part of [steps.slice(0, 12), [...steps.slice(12), ["Turns", "form_input", "2027-01-04"], ["Turns", "form_input", "01/04/2027"]] as const]) await run({ devices: [wide()] }, [
+      ...part.flatMap(([name, how, value]): Line[] => [
+        () => [use("read_page", { filter: "all" })],
+        (turn) => {
+          const target = { type: "ref", ref: new RegExp(`"${name}"[^\\n]*\\[(ref_\\d+)\\]`).exec(wordsOf(turn))![1]! };
+          return how === "type" ? [use("left_click", { target }), use("type", { text: value })] : [use("form_input", { target, value })];
+        },
+        (turn) => { said.push(wordsOf(turn)); return [use("get_page_text")]; },
+        (turn) => { pages.push(wordsOf(turn).replace(/\s+/g, " ")); return [use("wait", { duration: 0.1 })]; },
+      ]),
+      () => [answered(), finish()],
+    ], { startPath: "/fields-told" });
+    for (const [index, [name, how, value, told, holds]] of steps.entries()) {
+      const step = `${name}, ${how} ${value}`;
+      assert.match(said[index]!.replace(/^Clicked [^\n]*\n(\[[^\n]*\n)*/, ""), told, step);
+      assert.equal(pages[index]!.includes(holds), true, `${step}: ${pages[index]}`);
+    }
+    assert.match(said.at(-1)!, WHOLE);
   });
 
   test("on a phone, a finger lifts from what it was put on: what has come to be another thing is told that the touch was broken off, and nothing more where it was drawn", async () => {

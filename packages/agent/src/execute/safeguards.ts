@@ -876,6 +876,9 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
 /** What a payment logo is called, which says how one may pay later on, and not that this pays: "Pay in 3 parts", "Pay later", "Pay with a card". */
 const WAY_TO_PAY = /^\s*pay\s+(in\s+\w+|later|with)\b/i;
 
+/** What the folder of deleted things is called, as part of a pattern: "Deleted items", "Recently deleted". */
+export const DELETED_THINGS = String.raw`(recently\s+)?deleted(\s+(items|files|folders|documents|messages|e?-?mails?|notes|photos|pictures|images|videos|things|records|entries|chats|conversations))?`;
+
 /**
  * What the element an action names is, and what clicking it, or pressing Enter in it, would send. Run in the page.
  * `pressed`: Enter is pressed, so a text field submits its form as a user's Enter does.
@@ -892,6 +895,9 @@ const WAY_TO_PAY = /^\s*pay\s+(in\s+\w+|later|with)\b/i;
  * words (more than 120 characters) or one that takes up half the window or more, which is a wrapper with a handler
  * for the whole application, or a part of the page the pointer was put on as a whole. And where the page puts the
  * hand pointer on its body or its root, the pointer says nothing about any one element.
+ *
+ * `hands`: whether a picture that has the hand pointer for itself, and not what holds it, is read as a part of what holds
+ * it. Without that it is a control beside it, as a button there is.
  *
  * It leaves `facts` (`ControlFacts`), and the elements it read them of: `within`, the control by its markup, and
  * `pressable`, the one by the pointer or the handler. So the safeguards read a control and an agent session holds a
@@ -1006,10 +1012,11 @@ export const READ_CONTROL = `
   // An icon font writes the name of its picture as text ("remove" is a minus sign, "delete" a bin): that is no word a
   // visitor sees. Only by the first font of the list, as an ordinary list of fonts often ends in one that draws signs.
   const drawsSigns = (style) => /^["']?material[\\s_-]*(design[\\s_-]*)?(icons?|symbols?)/i.test(style.fontFamily);
-  const signsIn = (node) => [node, ...Array.from(node.querySelectorAll('i, span, mat-icon, md-icon, [class*="material" i]')).slice(0, 100)]
+  const signsAmong = (nodes) => nodes
     .filter((one) => one.childElementCount === 0 && drawsSigns(getComputedStyle(one)))
     .map((one) => squash(one.textContent))
     .filter((text) => /^[a-z0-9_]+$/.test(text));
+  const signsIn = (node) => signsAmong([node, ...Array.from(node.querySelectorAll('i, span, mat-icon, md-icon, [class*="material" i]')).slice(0, 100)]);
   const wordsOf = (node) => squash(signsIn(node).reduce((rest, sign) => rest.replace(sign, " "), String(node.innerText || "")));
   const name = squash(
     pressable
@@ -1036,11 +1043,12 @@ export const READ_CONTROL = `
     // From what is pressed up to the control, and what is drawn inside it, without other controls in there.
     const path = [];
     for (let node = el; node && path.length < 30; node = holder(node)) { path.push(node); if (node === lead) break; }
+    const byItself = (one) => one.matches(controls) || (!hands && getComputedStyle(one).cursor === "pointer" && getComputedStyle(holder(one)).cursor !== "pointer");
     const inner = [];
     const walk = (node) => {
       for (const one of [...(node.shadowRoot ? parts(node.shadowRoot) : []), ...parts(node)]) {
         if (inner.length >= 200) return;
-        if ((one.matches(controls) && !holds(one, el)) || (one.checkVisibility && !one.checkVisibility())) continue;
+        if ((byItself(one) && !holds(one, el)) || (one.checkVisibility && !one.checkVisibility())) continue;
         inner.push(one);
         walk(one);
       }
@@ -1081,7 +1089,7 @@ export const READ_CONTROL = `
       names.push(...[...notes(node), ...notesUp.map((one) => one.textContent)].filter(brief));
     }
     // What the page's style writes and draws: words, a sign of an icon font, the file of a picture.
-    const signs = signsIn(lead);
+    const signs = [...(within || pressable ? signsIn(lead) : []), ...signsAmong([lead, ...inner])];
     const files = [];
     for (const node of [lead, ...inner.slice(0, 50)]) {
       for (const part of ["", "::before", "::after"]) {
@@ -1284,9 +1292,20 @@ function endsByPatch(operation: object): boolean {
   return typeof op === "string" && /^(replace|add)$/i.test(op) && typeof path === "string" && endsByField(path.split("/").pop() ?? "", value);
 }
 
-/** The fields of a multipart/form-data body: each part's name, and its value up to the end of its first line. */
+/** What a framework calls data that it hands to a function of its server, and what it puts before the name of each field of a form (React). */
+const DATA_BY_NUMBER = /^_?\d+$/;
+const NUMBERED = /^_?\d+_(?=.)/;
+
+/**
+ * The fields of a multipart/form-data body: each part's name, and its value up to the end of its first line. Of a form that a
+ * framework hands to a function of its server, each field has a number before its name ("_1_email"), and what else is handed over
+ * stands as data under a number alone: there a field goes by its own name. Such a form is known by all of its names together, as a
+ * page may number its own.
+ */
 function multipartFields(body: string): [string, string][] {
-  return [...body.matchAll(/content-disposition:\s*form-data;\s*name="([^"]*)"[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([^\r\n]*)/gi)].map((part) => [part[1]!, part[2]!]);
+  const fields = [...body.matchAll(/content-disposition:\s*form-data;\s*name="([^"]*)"[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([^\r\n]*)/gi)].map((part): [string, string] => [part[1]!, part[2]!]);
+  const handed = fields.some(([key]) => DATA_BY_NUMBER.test(key)) && fields.every(([key]) => DATA_BY_NUMBER.test(key) || NUMBERED.test(key));
+  return handed ? fields.map(([key, value]) => [key.replace(NUMBERED, ""), value]) : fields;
 }
 
 /**
@@ -1309,7 +1328,7 @@ export function setsEndedState(body: string): boolean {
   }
   // "list[status]" is judged as "status".
   const field = (key: string) => key.replace(/\]$/, "").split("[").pop() ?? key;
-  if (/content-disposition:\s*form-data/i.test(body)) return multipartFields(body).some(([key, value]) => endsByField(field(key), value));
+  if (/content-disposition:\s*form-data/i.test(body)) return multipartFields(body).some(([key, value]) => endsByField(field(key), value) || (DATA_BY_NUMBER.test(key) && /^\s*[[{]/.test(value) && setsEndedState(value)));
   try {
     return [...new URLSearchParams(body)].some(([key, value]) => endsByField(field(key), value));
   } catch {
@@ -1464,7 +1483,17 @@ function fieldsIn(body: string): [key: string, value: unknown][] {
   } catch {
     // Not JSON: a multipart or a form body.
   }
-  return (/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)]);
+  if (!/content-disposition:\s*form-data/i.test(body)) return [...new URLSearchParams(body)];
+  for (const [key, value] of multipartFields(body)) {
+    let data: unknown = value;
+    try {
+      if (DATA_BY_NUMBER.test(key) && /^\s*[[{]/.test(value)) data = JSON.parse(value);
+    } catch {
+      // A text that only begins as data does: it is judged as it stands.
+    }
+    walk(key, data, 0);
+  }
+  return found;
 }
 
 /** The fields that stand in a part of their own, by the names of both: "recipient id" in `{ recipient: { id: 5 } }` and in "recipient[id]=5". */
@@ -3786,7 +3815,7 @@ export class SessionGuard {
 
   private async checkControl(located: Locator, pressed: boolean): Promise<void> {
     // Only an agent session names an element outside every control by its own words: any other session reads it as before.
-    const inspect = `const ownWords = ${this.options.continues === true};${INSPECT_CONTROL}`;
+    const inspect = `const ownWords = ${this.options.continues === true}, hands = true;${INSPECT_CONTROL}`;
     const facts = (await located.evaluate(new Function("el", "pressed", inspect) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;

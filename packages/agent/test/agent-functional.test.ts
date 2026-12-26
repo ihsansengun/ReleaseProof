@@ -825,6 +825,28 @@ test("a page that sends the window on to an address that deletes is not followed
   }
 });
 
+test("the fields a framework numbers as it calls a function of its server are read by their own names, and by what stands beside them as data", () => {
+  // React writes the fields of a form it hands to such a function as "1_name" or "_1_name", and what else it hands over as data under a number.
+  const sent = (fields: Record<string, string>) => `${Object.entries(fields).map(([name, value]) => `--x\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`).join("")}--x--\r\n`;
+  const asks = (fields: Record<string, string>, address = "http://x/basket") => asksToDelete(new URL(address), sent(fields));
+  for (const pre of ["_1_", "1_", "_12_"]) {
+    const data = pre.startsWith("_") ? "_0" : "0";
+    for (const [name, value] of [["intent", "delete"], ["_action", "remove"], ["delete_item", "5"]] as const) assert.equal(asks({ [`${pre}$ACTION_ID_40ff`]: "", [`${pre}${name}`]: value, [`${pre}id`]: "5", 0: '["$K1"]' }), true, `${pre}${name}=${value}`);
+    assert.equal(asks({ [`${pre}productId`]: "5", [`${pre}quantity`]: "0", 0: '["$K1"]' }), true, `${pre}quantity=0`);
+    assert.equal(asks({ [`${pre}productId`]: "5", [`${pre}quantity`]: "0", [data]: '[{"ok":true},"$K1"]' }), true, `${data} and ${pre}quantity=0`);
+    // The same with nothing that is taken away.
+    for (const fields of [{ productId: "5", quantity: "2" }, { intent: "save", id: "5" }, { note: "delete" }]) assert.equal(asks({ ...Object.fromEntries(Object.entries(fields).map(([name, value]) => [`${pre}${name}`, value])), 0: '["$K1"]' }), false, `${pre}${JSON.stringify(fields)}`);
+  }
+  assert.equal(asks({ 0: '[{"intent":"delete","id":5}]' }), true);
+  assert.equal(asks({ 0: '[{"intent":"save","id":5}]' }), false);
+  // An address and a user's name are found in such a form as in any other.
+  assert.deepEqual(addressesIn(new URL("http://x/"), sent({ _1_to: "anna@company.com", 0: '["$K1"]' })), ["anna@company.com"]);
+  assert.equal(writesToStranger(new URL("http://x/"), sent({ _1_to: "anna@company.com", 0: '["$K1"]' }), () => false, []), true);
+  // A form whose own fields only begin with a number is read as it is written.
+  assert.equal(asks({ "1_intent": "delete", name: "Tea" }), asks({ "1_intent": "delete", name: "Tea", other: "" }));
+  assert.equal(asks({ "2_quantity": "0", "2_productId": "5", name: "Tea" }), false);
+});
+
 // ---- nobody's address but the test's own --------------------------------------------------------------------------
 
 test("the addresses a write carries are read out of it as they are written there, and a general mailbox of the website's own is told from a person's", () => {

@@ -326,6 +326,10 @@ const PERSONAL_NAME = /(?:^|[^a-z])(?:e ?mail|mail|correo|courriel|phone|tel|mob
 const PERSONAL_WORDS = /\b(?:e-?mail|correo|courriel|(?:tele)?phone|mobile number|pass ?(?:word|code|phrase)|pin|one-time code|(?:your|first|last|full|user) ?name|surname|street|(?:your|home|postal|billing|delivery) address|post ?code|postal code|zip code|date of birth|birthday|card number|(?:credit|debit) card|security code|secret|token)\b/i;
 /** Kinds of field a visitor fills in or chooses: a form that looks something up has one, and is more than hidden fields and a button. */
 const FILL_KINDS = ["text", "search", "number", "range", "date", "month", "week", "time", "datetime-local", "checkbox", "radio", "select"];
+/** What a field holds as it is compared with what was entered: a page may write it in capitals, or with other spaces. */
+const flat = (words: string): string => words.replace(/\s+/g, " ").trim().toLowerCase();
+/** What a field takes that the browser divides into parts of its own, and how that is written. */
+type Parts = { what: string; example: string };
 /**
  * Kinds of field the browser divides into parts of its own, placed as the machine's language has them: what each takes as a
  * whole, by an example, and what that is called. Typed key by key a date lands in other parts than was meant.
@@ -2415,11 +2419,18 @@ export class AgentBrowser {
         await guard?.before("fill", { element, text: entered.text });
         this.hold(element);
         this.session.acting = "fill";
-        const parted = await this.parted(element, entered.text);
-        if (parted && !parted.takes && entered.text !== "") throw new Failed(`Not entered: this field takes a ${parted.what} written as ${parted.example}, and nothing else. What it holds was left as it was.`, "form");
-        if (entered.password) await this.password(element, entered.text);
-        else await field.fill(entered.text, { timeout: 4_000 });
-        return this.acted("fill", `Entered a value in ${target.ref}.`, await this.describe(element));
+        // A field may come to be of another kind as it takes the focus: it is entered as what it is by then, and held to what it may then take.
+        await element.focus().catch(() => undefined);
+        const { text, password } = await this.entered(element, String(value));
+        const parted = await this.parted(element, text);
+        if (parted && !parted.takes && text !== "") throw new Failed(`Not entered: this field takes a ${parted.what} written as ${parted.example}, and nothing else. What it holds was left as it was.`, "form");
+        if (password) await this.password(element, text);
+        else await field.fill(text, { timeout: 4_000 });
+        return this.acted("fill", `Entered a value in ${target.ref}.`, await this.describe(element), async (done) => {
+          const holds = await this.heldBy(element);
+          if (holds?.parted) return text === "" && holds.value === "" ? done : done + this.partsOf(holds.parted, holds.value);
+          return holds && flat(holds.value) !== flat(text) ? `${done} The field now holds something else than was entered: see what it is.` : done;
+        });
       }
       case "read_page": {
         const { filter, depth, ref } = input as z.infer<typeof inputs.read_page>;
@@ -2524,7 +2535,7 @@ export class AgentBrowser {
       .catch(() => pieces.join(" "));
     await guard?.before("fill", { element, text: parted?.takes ? pieces.join(" ") : whole.slice(0, 20_000) });
     this.hold(element);
-    let holds = "";
+    const before = await this.heldBy(element);
     for (const [index, piece] of pieces.entries()) {
       // A line break is the Enter key: it goes through the same checks as a press of it (`press`).
       if (index > 0) await this.press(ENTER);
@@ -2536,7 +2547,6 @@ export class AgentBrowser {
       }
       if (index === 0 && parted?.takes) {
         await element.fill(piece, { timeout: 4_000 });
-        holds = await this.heldNow(element, parted);
         continue;
       }
       await this.gate.openForKeys([(await element.ownerFrame().catch(() => null)) ?? this.page.mainFrame()]);
@@ -2544,13 +2554,20 @@ export class AgentBrowser {
       // A space presses what has come to have the focus meanwhile, where that is no field.
       const stopped = await this.gate.over();
       if (stopped) throw new Failed(`Not all of it was typed: something else came to have the focus meanwhile. ${await this.instead(stopped)} See what the field holds, then go on from there.`, "browser");
-      if (index === 0 && parted) holds = await this.heldNow(element, parted);
     }
-    return this.acted("fill", `${done}${holds}`, await this.describe(element));
+    return this.acted("fill", done, await this.describe(element), async (done) => {
+      const holds = await this.heldBy(element);
+      if (holds?.parted) return done + this.partsOf(holds.parted, holds.value);
+      if (!holds || !before) return done;
+      if (holds.value !== before.value) return pieces.length > 1 || flat(holds.value).includes(flat(typed)) ? done : `${done} The field now holds something else than was typed: see what it is.`;
+      if (before.fixed && holds.fixed) return "Nothing was typed into the field: it is read-only, and holds what it did before. The page heard the keys: see what it did.";
+      // What a line break set off may have emptied the field again: then nothing is said of it.
+      return pieces.length > 1 ? done : `${done} The field holds what it did before.`;
+    });
   }
 
   /** Of a field that the browser divides into parts (`PARTED`): what it takes, and whether it takes this as a whole. */
-  private async parted(element: ElementHandle<Element>, text: string): Promise<{ what: string; example: string; takes: boolean } | undefined> {
+  private async parted(element: ElementHandle<Element>, text: string): Promise<(Parts & { takes: boolean }) | undefined> {
     const seen = await element
       .evaluate((node, given) => {
         if (!(node instanceof HTMLInputElement)) return undefined;
@@ -2564,10 +2581,17 @@ export class AgentBrowser {
     return kind && { what: kind[0], example: kind[1], takes: seen.takes };
   }
 
-  /** What such a field holds once something was typed into it: said with the step, as a picture shows its parts otherwise placed. */
-  private async heldNow(element: ElementHandle<Element>, { what, example }: { what: string; example: string }): Promise<string> {
-    const value = await element.evaluate((node) => String((node as HTMLInputElement).value)).catch(() => undefined);
-    if (value === undefined) return "";
+  /** What a field holds, whether it is read-only, and what it takes where the browser divides it into parts. Undefined where it is no such field, or is in the page no more. */
+  private async heldBy(element: ElementHandle<Element>): Promise<{ value: string; fixed: boolean; parted?: Parts } | undefined> {
+    const seen = await element
+      .evaluate((node) => ((node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && node.isConnected ? { type: node.type, value: String(node.value), fixed: node.readOnly } : undefined))
+      .catch(() => undefined);
+    const kind = seen && PARTED.get(seen.type as "date");
+    return seen && { value: seen.value, fixed: seen.fixed, ...(kind ? { parted: { what: kind[0], example: kind[1] } } : {}) };
+  }
+
+  /** What a field of parts holds, in words: said with the step, as a picture shows its parts otherwise placed. */
+  private partsOf({ what, example }: Parts, value: string): string {
     return /^[\dTW:.-]{1,40}$/.test(value) ? ` The field now holds ${value}.` : ` The field holds no whole ${what} now. It takes one written as ${example}.`;
   }
 
@@ -2613,11 +2637,13 @@ export class AgentBrowser {
   /**
    * After an action ran: what it started is let calm, the safeguards look at the result, and the window is brought
    * back from another website, or from another page when the instructions say to stay on one. What a limit stopped while
-   * the action was under way (`stopped`) is part of its result: the step is then a refused one.
+   * the action was under way (`stopped`) is part of its result: the step is then a refused one. `then`: what is said of
+   * it once the page has calmed, where that is to be seen only by then.
    */
-  private async acted(as: string, done: string, what?: string): Promise<Outcome> {
+  private async acted(as: string, done: string, what?: string, then?: (done: string) => Promise<string>): Promise<Outcome> {
     await this.calm();
-    const said = (await this.session.guard?.after(as, done)) ?? done;
+    const words = then ? await then(done) : done;
+    const said = (await this.session.guard?.after(as, words)) ?? words;
     return this.resultOf(said, what ? asTarget(what) : undefined);
   }
 

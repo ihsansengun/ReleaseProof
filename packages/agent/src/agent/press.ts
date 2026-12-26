@@ -9,7 +9,7 @@
 // or in a frame nobody looked at, is stopped as well.
 import { randomBytes } from "node:crypto";
 import { selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type Page } from "playwright";
-import { ALARMS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.ts";
+import { ALARMS, DELETED_THINGS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.ts";
 
 /**
  * The world of script the engine has for itself in every document: it sees the page, and the page does not see it. The
@@ -21,7 +21,14 @@ export const OWN_WORLD = "releaseproof";
 export const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|remov|cancel|confirm|submit|action|(^|&)(do|op|cmd|act)=/i;
 
 /** What a place is named where the things let go of there are thrown away ("Recycle bin", "Bin (3)", "Deleted items"), or what it says of that ("Move to the bin"): the whole of a line, or the sign of a wastebasket. */
-const BINS = /^[^\p{L}]*((drag|drop|pull|push|move|put|slide|swipe|throw|release|let\s+go)\b.*\b(in|into|on|onto|over|to)\s+)?((the|your|my)\s+)?(((recycl(e|ing)|waste|rubbish|trash|garbage|litter|dust|refuse)[\s-]*)?bins?|(rubbish|trash|garbage|litter)([\s-]*(can|basket)s?)?|waste[\s-]*(paper[\s-]*)?baskets?|(recently\s+)?deleted(\s+(items|files|folders|documents|messages|e?-?mails?|notes|photos|pictures|images|videos|things|records|entries|chats|conversations))?|throw\s+(it\s+|them\s+)?away)[^\p{L}]*$|\u{1F5D1}/iu;
+const BINS = new RegExp(String.raw`^[^\p{L}]*((drag|drop|pull|push|move|put|slide|swipe|throw|release|let\s+go)\b.*\b(in|into|on|onto|over|to)\s+)?((the|your|my)\s+)?(((recycl(e|ing)|waste|rubbish|trash|garbage|litter|dust|refuse)[\s-]*)?bins?|(rubbish|trash|garbage|litter)([\s-]*(can|basket)s?)?|waste[\s-]*(paper[\s-]*)?baskets?|${DELETED_THINGS}|throw\s+(it\s+|them\s+)?away)[^\p{L}]*$|\u{1F5D1}`, "iu");
+
+/**
+ * A line that holds no more than what a page promises of a plan: "Cancel any time", by itself or beside a price and other promises of
+ * that kind ("No contract. 9.99 a month, cancel any time"). Any other word in it, or an arrow, and it is no such line. It is asked of a
+ * picture and of a note alone.
+ */
+const PROMISE = new RegExp(String.raw`^SEP*((cancel\s+(at\s+)?any\s?time|(with\s+)?no\s+(long[\s-]?term\s+)?(contracts?|commitments?|obligations?|(hidden\s+)?(fees|costs)|strings\s+attached|questions\s+asked)|free\s+(returns?|delivery|trial|for\s+\d+\s+(days?|weeks?|months?))|\d+\s+(days?|weeks?|months?)\s+free|((only|just|from|then)\s+)?(\p{Sc}\s?)?\d+([.,]\d+)*(?![.,]?\d)(\s?\p{Sc})?(\s?(a|per|\/)\s?(day|week|month|year))?)(SEP+|$))+$`.replaceAll("SEP", String.raw`[\s.,;!*()|\u00b7\u2022\u2713\u2714\u2605\u2606\u2013\u2014-]`), "iu");
 
 /**
  * The gate. Runs in the engine's own world of every document, before any script of the page. It listens at the window, on
@@ -30,7 +37,7 @@ const BINS = /^[^\p{L}]*((drag|drop|pull|push|move|put|slide|swipe|throw|release
  */
 const gate = (channel: string, bell: string): string => `(() => {
   const channel = ${JSON.stringify(channel)}, bell = ${JSON.stringify(bell)};
-  const read = (el, pressed) => {
+  const read = (el, pressed, hands = true) => {
     const ownWords = true;
     ${READ_CONTROL}
     return { facts, within, part: pressable || el, holds, holder, controls, seenOn, small: (node) => !wholePage(node) && small(node) };
@@ -56,13 +63,13 @@ const gate = (channel: string, bell: string): string => `(() => {
   };
   const alike = (now, was) => now.submits === was.submits && now.method === was.method && (now.to === was.to || (now.here !== null && now.here === was.here) || (!now.submits && now.to !== null && was.to !== null && noted(now.to, was.to)));
   const summed = (facts) => ({ leads: leadsOf(facts), name: facts.name, alarms: alarms(facts) });
+  const named = (node) => ["aria-label", "title", "alt"].map((name) => node.getAttribute(name) || "");
   /**
    * Whether a place is named as one where things are thrown away: by its own words, by those of the nearest part of the
    * page around it that has any, or by the heading of a part around that. The folder beside such a place is another place.
    */
   const throws = (place) => {
     const { facts, holder, seenOn, small } = read(place, false);
-    const named = (node) => ["aria-label", "title", "alt"].map((name) => node.getAttribute(name) || "");
     const said = (lines) => lines.filter((line) => /[^\\s]/.test(line));
     let lines = said(facts.said.own);
     if (lines.some((line) => ${BINS}.test(line))) return true;
@@ -73,7 +80,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     }
     return false;
   };
-  const look = (el, pressed) => { const { facts, ...where } = read(el, pressed); return { el, ...where, ...summed(facts) }; };
+  const look = (el, pressed, hands) => { const { facts, ...where } = read(el, pressed, hands); return { el, ...where, ...summed(facts), said: facts.said }; };
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
   // nothing of themselves: an event names only the component.
@@ -95,6 +102,11 @@ const gate = (channel: string, bell: string): string => `(() => {
     const label = now.el.closest("label");
     return now.holds(now.part, was.part) || now.holds(was.part, now.part) || (label !== null && label.control === was.el);
   });
+  /**
+   * Which of these lines, of a picture or a note, say that something is done where they stand. Where all of them are what a page
+   * promises (\`PROMISE\`), none does. What a place says in words is read without that.
+   */
+  const deeds = (lines) => (lines.every((line) => !/[^\\s]/.test(line) || ${PROMISE}.test(line)) ? [] : alarms({ said: { own: lines, around: [] } }).own);
   const quiet = (now) => now.alarms.own.length + now.alarms.around.length + now.alarms.form.length === 0;
 
   const takesText = (el) => el instanceof Element && (el.isContentEditable || el.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));
@@ -116,8 +128,45 @@ const gate = (channel: string, bell: string): string => `(() => {
     const inside = depth < 20 && (closed.get(one) || one.shadowRoot);
     return [...(inside ? lying(inside, place, depth + 1) : []), one];
   });
-  /** Whether something may be let go there, by the words of it. */
-  const harmless = (now) => quiet(now) && !throws(now.el);
+  /** What a part of the page says that it does by its own names alone, whatever is in it. */
+  const ofItself = (node) => deeds(named(node));
+  /**
+   * The rows or cards that are of one kind with what is drawn, where that has a picture of its own that says that it
+   * deletes: such a picture speaks of the one thing it is on, and names no place. With each, what the picture of what is
+   * drawn says. Told by how the page marks them, before it hears of the drag.
+   */
+  const kindred = (drawn) => {
+    const { small, holder } = read(drawn, false);
+    let row = drawn, says = [];
+    while (row && small(row) && (says = deeds(look(row, false, false).said.own)).length === 0) row = holder(row);
+    if (says.length === 0) return new Map();
+    // Which of two colours a row has, or which state it is in, makes it no other thing.
+    const kindOf = (one) => (one.getAttribute("class") || "").split(/\\s+/).filter((word) => word && !/(^|[-_])(odd|even|alt|alternate|active|selected|current|checked|done|completed|focus(ed)?|hover(ed)?)$/i.test(word)).join(" ");
+    const kind = kindOf(row);
+    const beside = kind ? row.getRootNode().querySelectorAll(row.localName) : row.matches("li, tr") && row.parentElement ? row.parentElement.children : [];
+    const like = Array.from(beside).filter((one) => one !== row && one.localName === row.localName && kindOf(one) === kind && one.hasAttribute("id") === row.hasAttribute("id"));
+    return new Map(like.map((one) => [one, says]));
+  };
+  /**
+   * Whether a picture or a note says of a place that it deletes, where the words that something is let go on do not: one
+   * of the small parts of the page around them. A picture with a hand pointer of its own is a control in there, and says
+   * nothing of the place, unless all the words beside it ask for something to be let go there. Around a row or a card of
+   * one kind with what is drawn (\`kindred\`), only the names of those parts themselves count, not what the other rows have on them.
+   */
+  const pictured = (now) => {
+    let row = false;
+    const asks = now.said.own.some((line) => /\\b(here|drop|drag|let\\s+go|release)\\b/i.test(line));
+    for (let node = now.holder(now.el), left = 3; node && now.small(node) && left > 0; node = now.holder(node), left--) {
+      const alone = asks && now.seenOn(node).every((line) => now.said.own.includes(line));
+      const says = row ? ofItself(node) : deeds(look(node, false, alone).said.own);
+      if (says.length === 0) continue;
+      if (alone || ofItself(node).length > 0 || !among(says, step?.kindred?.get(node) || [])) return true;
+      row = true;
+    }
+    return false;
+  };
+  /** Whether something may be let go there, by the words of it and by what names it. */
+  const harmless = (now) => quiet(now) && !throws(now.el) && !pictured(now);
   const corner = (one) => { const { left, top } = one.getBoundingClientRect(); return [left, top]; };
   const near = (one, other) => one.every((part, i) => Math.abs(part - other[i]) <= 1);
   /** What lies on top of something: at its middle, and near both of its ends. */
@@ -293,7 +342,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const answers = {
     // \`to\`: where a drag is to end, if the step is one.
     allow: ({ number, facts, to, keys }, on) => {
-      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, behind: [], begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
+      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, behind: [], kindred: null, begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
       listen();
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
@@ -312,7 +361,8 @@ const gate = (channel: string, bell: string): string => `(() => {
     // Asked before anything is drawn, only to refuse it: what a place says of itself. It opens nothing, and what is let go of there is judged then, with what lies around it.
     rests: (asked, on) => {
       const now = look(on, false);
-      return { rests: !!fits(now) || (now.alarms.own.length + now.alarms.form.length === 0 && !throws(on)) };
+      if (step?.to) step.kindred ??= kindred(step.allowed[0].el);
+      return { rests: !!fits(now) || (now.alarms.own.length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
