@@ -33,6 +33,7 @@
  * plan's.
  */
 import type { ElementHandle, Locator, Page } from "playwright";
+import { ask, askAll, askElement, askPage, NATIVE } from "./apart.ts";
 
 export type SuppliedState = {
   /** The elements the executor put something into. */
@@ -63,10 +64,7 @@ export async function noteInput(state: SuppliedState, field?: Locator | ElementH
     const takes = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLElement && el.isContentEditable);
     return takes ? el : (el.closest("label")?.control ?? el);
   };
-  const handle = await (field as Locator)
-    .evaluateHandle(resolve)
-    .then((found) => found.asElement() as ElementHandle | null)
-    .catch(() => null);
+  const handle = await askElement(field as Locator, resolve).catch(() => undefined);
   if (handle) state.fields.push(handle);
 }
 
@@ -92,7 +90,7 @@ export function noteOpened(state: SuppliedState, asked: string, answer: { method
 export async function ownField(state: SuppliedState | undefined, locator: Locator | undefined): Promise<string | undefined> {
   if (!state || !locator) return undefined;
   for (const handle of state.fields) {
-    if (await locator.evaluate((el, other) => el === other, handle).catch(() => false)) {
+    if (await ask(locator, (el, _, other) => el === other, undefined, { beside: handle }).catch(() => false)) {
       return "the target is a field the executor itself put a value into, in the page now shown. It holds what was entered, which shows nothing about the application. Save the change, open the page again, and read the value where the application shows it.";
     }
   }
@@ -108,13 +106,17 @@ export async function ownField(state: SuppliedState | undefined, locator: Locato
 export async function foundInOwnText(state: SuppliedState | undefined, found: Locator): Promise<boolean> {
   if (!state) return false;
   for (const handle of state.fields) {
-    const inside = await found
-      .evaluateAll((els, own) => {
+    const inside = await askAll(
+      found,
+      (els, _, own) => {
         // Only a text edited in place shows what was typed as its content: not a form field, and not a button clicked to choose a file.
         if (!(own instanceof HTMLElement) || !own.isContentEditable) return false;
-        return els.some((el) => el === own || own.contains(el));
-      }, handle)
-      .catch(() => false);
+        // The browser's own function.
+        return els.some((el) => Node.prototype.contains.call(own, el));
+      },
+      undefined,
+      { beside: handle },
+    ).catch(() => false);
     if (inside) return true;
   }
   return false;
@@ -122,7 +124,7 @@ export async function foundInOwnText(state: SuppliedState | undefined, found: Lo
 
 /** How the page now shown was reached, as the browser records it: "navigate" for a request made for it. */
 export const arrival = (page: Page): Promise<string> =>
-  page.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "unknown").catch(() => "unknown");
+  askPage(page, () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "unknown").catch(() => "unknown");
 
 /**
  * For a run whose plan is not the engine's own: says why a field is not read
@@ -132,8 +134,9 @@ export const arrival = (page: Page): Promise<string> =>
  */
 export async function restoredField(locator: Locator | undefined): Promise<string | undefined> {
   if (!locator) return undefined;
-  const state = await locator
-    .evaluate((el) => {
+  const state = await ask(
+    locator,
+    (el) => {
       const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
       const select = el instanceof HTMLSelectElement;
       const dirty = input
@@ -145,9 +148,9 @@ export async function restoredField(locator: Locator | undefined): Promise<strin
         : select
           ? el.selectedIndex !== Math.max(0, Array.from(el.options).findIndex((option) => option.defaultSelected))
           : false;
-      return { editable: el instanceof HTMLElement && (el.isContentEditable || el.querySelector("[contenteditable]:not([contenteditable=false])") !== null), dirty };
-    })
-    .catch(() => undefined);
+      return { editable: el instanceof HTMLElement && (el.isContentEditable || Element.prototype.querySelector.call(el, "[contenteditable]:not([contenteditable=false])") !== null), dirty };
+    },
+  ).catch(() => undefined);
   if (!state) return undefined;
   if (state.editable) return "the target is, or contains, a text the page lets a user edit. In this run a value is not read from one: read it where the application shows it.";
   if (state.dirty) return "the target is a field that holds something other than what the application served this page with. In this run a value is not read from one: read it where the application shows it.";
@@ -177,6 +180,19 @@ export function answerNotEvidence(request: { method: string; path: string; statu
   return undefined;
 }
 
+/** The position of an element in its page: the elements it lies in, each with how many stand before it. Run in the page. */
+const POSITION = new Function(
+  "el",
+  `${NATIVE}
+  const parts = [];
+  for (let node = el, outer; (outer = native(node, "parentElement")); node = outer) {
+    let index = 0;
+    for (let before = native(node, "previousElementSibling"); before; before = native(before, "previousElementSibling")) index += 1;
+    parts.unshift(native(node, "tagName").toLowerCase() + "[" + index + "]");
+  }
+  return parts.join("/");`,
+) as (el: Element) => string;
+
 /**
  * Where exactly a value was read, in a form that does not depend on how the
  * plan chose to point at it: the element's position in its page, or the
@@ -190,18 +206,6 @@ export async function placeOf(
     const request = state.requests[from.responseId];
     return `api ${request ? `${request.method.toUpperCase()} ${request.path}` : from.responseId} ${from.field}`;
   }
-  const position = from.locator
-    ? await from.locator
-        .evaluate((el) => {
-          const parts: string[] = [];
-          for (let node: Element | null = el; node && node.parentElement; node = node.parentElement) {
-            let index = 0;
-            for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) index += 1;
-            parts.unshift(`${node.tagName.toLowerCase()}[${index}]`);
-          }
-          return parts.join("/");
-        })
-        .catch(() => undefined)
-    : undefined;
+  const position = from.locator ? await ask(from.locator, POSITION).catch(() => undefined) : undefined;
   return `page ${from.page} ${position ?? from.fallback}`;
 }

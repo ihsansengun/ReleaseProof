@@ -30,6 +30,7 @@
  */
 import path from "node:path";
 import type { ConsoleMessage, Locator, Page, Request, Response, ElementHandle } from "playwright";
+import { ask, askAll, askPage } from "./apart.ts";
 import { endpointOf, MOST_COUNTED, type EvidenceRoute } from "./kept.ts";
 import type { Session } from "./tools.ts";
 
@@ -336,7 +337,7 @@ const fieldsOf = (elements: Element[]): [string, number, number, number, number]
   // reading in part: more than 2,000,000 characters in one document's fields, and no picture is kept.
   let read = 0;
   return elements.map((element) => {
-    const value = "value" in element && typeof (element as { value: unknown }).value === "string" ? (element as { value: string }).value : (element.textContent ?? "");
+    const value = "value" in element && typeof (element as { value: unknown }).value === "string" ? (element as { value: string }).value : (Object.getOwnPropertyDescriptor(Node.prototype, "textContent")!.get!.call(element) ?? "");
     read += value.length;
     if (read > 2_000_000) throw new Error("too much in the fields to read");
     const box = element.getBoundingClientRect();
@@ -358,7 +359,7 @@ const changingView = (): boolean =>
  */
 export async function viewSettled(page: Page, most: number): Promise<boolean> {
   const until = Date.now() + most;
-  while (await within(page.evaluate(changingView), COVER_TIMEOUT_MS)) {
+  while (await within(askPage(page, changingView), COVER_TIMEOUT_MS)) {
     if (Date.now() >= until) return false;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -384,7 +385,7 @@ async function secretAreas(session: Session, collector: Collector, settled = fal
 async function findSecretAreas(session: Session, collector: Collector, settled: boolean): Promise<Area[]> {
   const page = session.page;
   if (page.frames().length > MOST_FRAMES + 1) throw new Error("too many frames to look into");
-  const areas: Area[] = await page.locator(SECRET_FIELDS).evaluateAll(rectsOf);
+  const areas: Area[] = await askAll(page.locator(SECRET_FIELDS), rectsOf);
   if (collector.uncoverable) throw new Error("a field that holds a secret could not be taken hold of");
   // A held element is let go only when the browser has reported a new document since it was noted. In the same
   // document it is asked where it is, and a failure to ask, whatever the cause, is a failure to cover: no
@@ -393,16 +394,16 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   // While one view is changing into another the browser may still show the view before, with a field in it that
   // no document holds any more. Once a secret has been typed, no picture is kept of such a moment.
   const secretTyped = collector.typed.length > 0 || collector.secretFields.length > 0;
-  if ((secretTyped || settled) && (await page.evaluate(changingView))) throw new Error("the view before may still be showing");
+  if ((secretTyped || settled) && (await askPage(page, changingView))) throw new Error("the view before may still be showing");
   const gone = new Set<ElementHandle>();
   for (const { handle, document } of [...collector.secretFields]) {
     if (document !== undefined && collector.documents !== undefined && document !== collector.documents) {
       gone.add(handle);
       continue;
     }
-    const area = await handle.evaluate((element) => {
+    const area = await ask(handle as ElementHandle<Element>, (element) => {
       if (!element.isConnected) return null;
-      const box = (element as Element).getBoundingClientRect();
+      const box = element.getBoundingClientRect();
       return [box.x, box.y, box.width, box.height] as [number, number, number, number];
     });
     if (area) areas.push(area);
@@ -416,15 +417,15 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   const typed = collector.typed;
   const holdsTyped = (held: string) => typed.some((value) => held.includes(value));
   if (typed.length > 0) {
-    for (const [held, x, y, width, height] of await page.locator(FIELDS).evaluateAll(fieldsOf)) {
+    for (const [held, x, y, width, height] of await askAll(page.locator(FIELDS), fieldsOf)) {
       if (typeof held === "string" && holdsTyped(held)) areas.push([x, y, width, height]);
     }
   }
   for (const frame of page.frames()) {
     if (frame === page.mainFrame()) continue;
     // A frame changes its view like a page does, and is asked the same.
-    if ((secretTyped || settled) && (await frame.evaluate(changingView))) throw new Error("the view before may still be showing in a frame");
-    const inside = (await frame.locator(SECRET_FIELDS).count()) + (typed.length > 0 ? (await frame.locator(FIELDS).evaluateAll(fieldsOf)).filter(([held]) => typeof held === "string" && holdsTyped(held)).length : 0);
+    if ((secretTyped || settled) && (await askPage(frame, changingView))) throw new Error("the view before may still be showing in a frame");
+    const inside = (await frame.locator(SECRET_FIELDS).count()) + (typed.length > 0 ? (await askAll(frame.locator(FIELDS), fieldsOf)).filter(([held]) => typeof held === "string" && holdsTyped(held)).length : 0);
     if (inside === 0) continue;
     // A field in a frame is somewhere inside the frame's own box. The whole box is covered.
     const box = await (await frame.frameElement()).boundingBox();
@@ -619,7 +620,7 @@ export async function modelPicture(session: Session, region?: readonly [number, 
     const height = bottom - top;
     if (![left, top, right, bottom].every((side) => Number.isFinite(side)) || width < 1 || height < 1) throw new Error("not a region");
     const scale = Math.max(1, Math.min(MOST_MAGNIFIED, fit.width / width, fit.height / height));
-    const scrolled = await session.page.evaluate(() => [window.scrollX, window.scrollY] as [number, number]);
+    const scrolled = await askPage(session.page, () => [window.scrollX, window.scrollY] as [number, number]);
     const cdp = await session.context.newCDPSession(session.page);
     let raw: Buffer;
     try {

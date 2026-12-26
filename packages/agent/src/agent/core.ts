@@ -25,6 +25,7 @@ import type { ElementHandle, Page } from "playwright";
 import { z } from "zod";
 import { BudgetExceeded, type Budget } from "../budget.ts";
 import { describeApiError, type Driver } from "../drivers/driver.ts";
+import { ask } from "../execute/apart.ts";
 import { endCapture, evidencePicture, keptPicture, liveFrame, viewSettled, type Area } from "../execute/capture.ts";
 import { manifestPolicy, openSession, type AppAccess } from "../execute/run.ts";
 import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards, type SafeguardStop, WRITE_LIMITS } from "../execute/safeguards.ts";
@@ -313,7 +314,7 @@ async function shortly<T>(work: Promise<T>, ms: number): Promise<T | undefined> 
 async function placeOf(element: ElementHandle<Element>, page: Page): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
   const box = await shortly(
     (async () => {
-      const whole = await element.evaluate((node) => node === node.ownerDocument.documentElement || node === node.ownerDocument.body);
+      const whole = await ask(element, (node) => node === node.ownerDocument.documentElement || node === node.ownerDocument.body);
       if (whole || !(await element.isVisible())) return null;
       return element.boundingBox();
     })(),

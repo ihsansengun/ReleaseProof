@@ -2,6 +2,7 @@
 // browser can sign in in the next. The agent is given their placeholders, and never a value: the real one is put in as
 // something is entered into a field, before the safeguards read what the field would hold.
 import type { ElementHandle } from "playwright";
+import { ask } from "../execute/apart.ts";
 import { WRITE_LIMITS } from "../execute/safeguards.ts";
 import type { Session } from "../execute/tools.ts";
 import { newIdentity, type NewIdentity } from "../test-accounts.ts";
@@ -113,7 +114,8 @@ export function passwordNotEntered(text: string, { accounts, instructions }: Fun
  * False where it is no such field by then, and nothing was put anywhere.
  */
 export const putPassword = (element: ElementHandle<Element>, value: string, origin: string): Promise<boolean> =>
-  element.evaluate(
+  ask(
+    element,
     (node, { value, origin }) => {
       const key = { key: "Unidentified", keyCode: 229, bubbles: true, cancelable: true, composed: true };
       // Looked at before each: entering a field, and a key in it, is where a page may turn it into another.
