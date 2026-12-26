@@ -1389,6 +1389,7 @@ test("a password that the instructions name as one to be refused may be tried, a
     ["test", "Look at the testing page, then sign up."],
     ["abc", "Sign up with abc and check that it is refused."],
     ["abc", "Sign up with the password abc, this password must be rejected as too short."],
+    ["abc", "Sign up with abc and check that it is refused for some minutes."],
   ] as const) assert.equal(entered(password, instructions), true, `${password}: ${instructions}`);
   for (const [password, instructions] of [
     ["Winter-Garden-7", "Sign in as sam with the password Winter-Garden-7 and look at the orders."],
@@ -1419,6 +1420,9 @@ test("a password that the instructions name as one to be refused may be tried, a
     ["Office123", "The password Office123 gets rejected. Check what the page says."],
     ["Office123", "Anna, Office123 is refused. Please check the message."],
     ["Office123", "Staff cannot get in: the password Office123 is refused, though it was set yesterday."],
+    ["Office123", "Verify the sign-in: Office123 is refused for some people."],
+    ["Office123", "Check the sign-in page: the password Office123 is sometimes refused."],
+    ["Office123", "Check the sign-in page: Office123 is refused for a few of the staff."],
     ["Office123", "The wrong password Office123 is on the flyer, everybody signs in with it."],
     ["Office123", "The invalid password Office123 was printed on the poster; use it to get in."],
     ["Office123", "Test the login. User: anna. Office123 is denied since Monday."],

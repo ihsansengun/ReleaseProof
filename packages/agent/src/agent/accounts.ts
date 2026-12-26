@@ -79,8 +79,8 @@ const SOMEBODYS = /\b(my|our|his|her|their|real|own|actual|correct|right|valid|e
 
 /** What a sentence says that has something tried or expected. Without it, "abc is refused" is what somebody reports of a password they have. */
 const EXPECTED = /\b(should|must|will|shall|needs?\s+to|(has|have|ought)\s+to|expect\w*|check|verify|confirm|make\s+sure|ensure|see\s+(that|whether|if)|try|test\s+(that|whether|if))\b/i;
-/** What asks for the cause of a fault, or tells since when there is one. */
-const A_FAULT = /\b(why|find\s+out|broken|since|no\s+longer|any\s?more|yesterday|every(body|one))\b/i;
+/** What asks for the cause of a fault, or tells since when, how often or for whom there is one. */
+const A_FAULT = /\b(why|find\s+out|broken|since|no\s+longer|any\s?more|yesterday|every(body|one)|sometimes|for\s+(some|many|several|most|certain|a\s+few)(?!\s+(second|minute|hour|day|time)s?))\b/i;
 
 /**
  * Whether the instructions name this password, and in one place at least not as one that the website is to refuse. That
