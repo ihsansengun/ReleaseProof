@@ -1390,7 +1390,7 @@ const ABOUT_DELETING = /^(on|auto|can|may|set|get|show|hide|list|count|enable|di
 /** Whether a word is one for deleting, alone or joined to what follows it without a mark ("deletepost"). */
 const takesAway = (word = ""): boolean => DESTRUCTIVE_VERBS.has(word) || IN_ONE_WORD.test(word);
 /** Such a word with what it is done to, written as one: "deletepost", "removeitem", "cancelbooking". Not "remover" or "cancelled". */
-const IN_ONE_WORD = /^(?:delete(?!d)|remove(?!d|r$|rs$|able)|cancel(?!l|ed|s$|able|ing)|deactivate(?!d$|s$))[a-z]{3,}$/;
+const IN_ONE_WORD = /^(?:delete(?!d)|remove(?!d|able)|cancel(?!l|ed|able|ing)|deactivate(?!d))[a-z]{3,}$/;
 /** Whether the name of a doing, as code calls it, says that something is deleted: "delete", "itemDelete", "BULK_DELETE". Never a text: a name has no spaces. */
 const saysDeletes = (name: string): boolean => {
   const words = wordsIn(name);
