@@ -2810,11 +2810,10 @@ export class AgentBrowser {
   }
 
   /** What is at a place in the window, where what it says of itself is against something being drawn to it (`press.ts`). What cannot be told now is judged as it is let go. */
-  private async against({ x, y }: { x: number; y: number }): Promise<{ on: ElementHandle<Element>; by: "words" | "picture" | "unread" } | undefined> {
+  private async against({ x, y }: { x: number; y: number }): Promise<ElementHandle<Element> | undefined> {
     const found = await this.at(x, y).catch(() => undefined);
     const on = found?.slot ?? found?.element;
-    const by = on ? await this.gate.rests(on) : true;
-    return on && by !== true ? { on, by } : undefined;
+    return on && !(await this.gate.rests(on)) ? on : undefined;
   }
 
   /** An element in brackets, as the page names it. Empty where it has no name. */
@@ -2888,12 +2887,7 @@ export class AgentBrowser {
       const against = await this.against(to);
       if (!against) return;
       await this.gate.over();
-      const why = {
-        words: "says that it deletes, cancels, pays or sends something to someone, and this run does none of that.",
-        picture: "has a picture or a note on it, or on a part of the page around it, that stands for deleting, cancelling, paying or sending something to someone. This run does none of that, and cannot tell whether that is done there.",
-        unread: "could not be read, so this run cannot tell what is done there.",
-      }[against.by];
-      throw new Failed(`Not dragged: the place it was to be let go at${await this.asNamed(against.on)} ${why}${told} ${NOT_DRAGGED}`, "refused", DECLINED.drop);
+      throw new Failed(`Not dragged: the place it was to be let go at${await this.asNamed(against)} says that it deletes, cancels, pays or sends something to someone, and this run does none of that.${told} ${NOT_DRAGGED}`, "refused", DECLINED.drop);
     };
     if (this.session.phone) {
       await mayEnd("");

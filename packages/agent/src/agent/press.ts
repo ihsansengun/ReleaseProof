@@ -79,7 +79,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     }
     return false;
   };
-  const look = (el, pressed, hands) => { const { facts, ...where } = read(el, pressed, hands); return { el, ...where, ...summed(facts), said: facts.said, also: facts.also }; };
+  const look = (el, pressed, hands) => { const { facts, ...where } = read(el, pressed, hands); return { el, ...where, ...summed(facts), said: facts.said }; };
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
   // nothing of themselves: an event names only the component.
@@ -362,10 +362,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     rests: (asked, on) => {
       const now = look(on, false);
       if (step?.to) step.kindred ??= kindred(step.allowed[0].el);
-      if (fits(now)) return { rests: true };
-      const worded = now.said.own.filter((line) => !now.also.includes(line));
-      if (deeds(worded, written(now)).length + now.alarms.form.length > 0 || throws(on)) return { rests: false, by: "words" };
-      return deeds(now.said.own, written(now)).length > 0 || pictured(now) ? { rests: false, by: "picture" } : { rests: true };
+      return { rests: !!fits(now) || (deeds(now.said.own, written(now)).length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
@@ -495,7 +492,7 @@ function voiced(): Promise<void> {
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element>; readonly led?: Led };
 type Led = { readonly submits: boolean; readonly to: string | null };
 type Passed = { readonly element: ElementHandle<Element>; readonly facts?: ControlFacts };
-type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean; by?: "words" | "picture"; holding?: boolean; drawing?: boolean };
+type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean; holding?: boolean; drawing?: boolean };
 
 /** The run's side of the gate. */
 export class PressGate {
@@ -567,13 +564,9 @@ export class PressGate {
     return told === "told" || told === "taken" ? told : "changed";
   }
 
-  /**
-   * Whether this says nothing of itself against something being drawn to it, or what does: its words, or a picture or a note on it
-   * or around it. No answer is a no, and a yes opens nothing: what is let go of there is judged as that is done.
-   */
-  async rests(on: ElementHandle<Element>): Promise<true | "words" | "picture" | "unread"> {
-    const said = await this.say(on, { do: "rests" });
-    return said?.rests === true || (said?.by ?? "unread");
+  /** Whether this says nothing of itself against something being drawn to it. No answer is a no, and a yes opens nothing: what is let go of there is judged as that is done. */
+  async rests(on: ElementHandle<Element>): Promise<boolean> {
+    return (await this.say(on, { do: "rests" }))?.rests === true;
   }
 
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */

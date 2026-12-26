@@ -2080,8 +2080,7 @@ describe("a test on the devices its brief names", () => {
         const one = await drawn(`/noted-${name}-${end}`, 230);
         // That is seen before anything is held.
         assert.doesNotMatch(one.page, /Held|Let go/, `${one.name} ${one.page}`);
-        // The words of the place say no such thing, and the agent is not told that they do.
-        assert.match(one.said, /^Not dragged: the place [^]*\) has a picture or a note on it, or on a part of the page around it, that stands for deleting/, one.name);
+        assert.match(one.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, one.name);
       }
       for (const name of Object.keys(NOTED_ELSE)) assert.match((await drawn(`/noted-${name}-${end}`, 230)).page, /Heard: Held\. Let go on /, `${name} ${end}`);
     }
