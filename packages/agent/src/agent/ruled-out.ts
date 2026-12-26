@@ -9,7 +9,7 @@
 // mug"). A case ("if the page asks for real money, do not pay"), what the website lets nobody do and what a page says are
 // the model's to read. Where code sees a ban and cannot tell whether a case or the whole test is meant, one on ordering
 // and paying is held, and any other is told of (`perhapsRuledOut`).
-import { mutationsIn } from "../execute/safeguards.ts";
+import { isFile, mutationsIn } from "../execute/safeguards.ts";
 import { clausesOf, END, NARROWS, RULES_OUT, STARTS, TESTER, unmarked, type BansAsked } from "./brief.ts";
 
 export const RULED_OUT = ["basket", "account", "sign-in", "checkout", "purchase", "message", "newsletter"] as const;
@@ -378,6 +378,22 @@ export function sentFor(method: string, address: string, body: string, out: read
 export function fillsBasket(address: string, body: string): boolean {
   const asked = [...[...body.matchAll(OPERATION)].map((found) => found.slice(1).find((one) => one !== undefined)!), ...mutationsIn(body)].map(spaced);
   return [pathWords(address), ...asked].some((says) => ON_A_SITE.basket.sent.test(says));
+}
+
+const THE_BASKET = String.raw`(?:shopping )?(?:basket|cart|bag|trolley)`;
+/** Whether opening an address empties the basket: "/cart/clear", "/clear-cart", "/basket?empty=1". */
+export function emptiesBasket(address: string): boolean {
+  if (!URL.canParse(address) || isFile(address.replace(/\.js(?=$|[?#])/, ""))) return false;
+  const url = new URL(address);
+  const path = pathWords(address.replace(/\.[a-z]{2,5}(?=$|[?#])/, ""));
+  if (new RegExp(`\\b(?:clear|empty) (?:the |my |your )?${THE_BASKET}(?: \\d+)?$|\\b${THE_BASKET} (?:clear|empty)(?: \\d+)?$`, "i").test(path)) return true;
+  const isBasket = new RegExp(`\\b${THE_BASKET}$`, "i").test(path);
+  return [...url.searchParams].some(([key, value]) => {
+    const [field, said] = [spaced(key), spaced(value)];
+    if (/^(?:false|0|no|off)$/i.test(said)) return false;
+    if (new RegExp(`^(?:clear|empty) ${THE_BASKET}$|^${THE_BASKET} (?:clear|empty)$`, "i").test(field)) return true;
+    return isBasket && (/^(?:clear|empty)$/i.test(field) || (/^(?:action|do|op|task|cmd)$/i.test(field) && /^(?:clear|empty)\b/i.test(said)));
+  });
 }
 
 /** Whether opening an address does something, by its own words ("/?add-to-basket=12"): what it did is then in no record of what was sent. */

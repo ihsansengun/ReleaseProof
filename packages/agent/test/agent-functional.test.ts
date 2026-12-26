@@ -17,7 +17,7 @@ import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/bro
 import { changedNothing, changedOf, doesSomething, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
+import { emptiesBasket, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
@@ -467,8 +467,48 @@ test("a write that says it deletes is told from one that only speaks of it: by i
     ["/graphql", JSON_BODY({ query: "mutation { itemDelete(id: 5) { id } }" })],
     ["/graphql", JSON_BODY({ operationName: "LinesRemove", query: "mutation LinesRemove { ok }" })],
     ["/graphql", JSON_BODY({ operationName: "ItemRemove", extensions: { persistedQuery: { sha256Hash: "x" } } })],
+    ["/api/me", JSON_BODY({ action: "close_account" })],
+    ["/graphql", JSON_BODY({ query: "mutation { accountClose(id: 5) { ok } }" })],
+    // A field for what has happened, and a function by its name.
+    ["/api/actions", JSON_BODY({ event: "delete" })],
+    ["/api/actions", JSON_BODY({ event: "remove_item", id: 5 })],
+    ["/api/mutation", JSON_BODY({ path: "items:remove", args: { id: 5 } })],
+    // All of it at once.
+    ["/cart/clear", ""],
+    ["/cart/clear.js", ""],
+    ["/api/trpc/basket.clear", ""],
+    ["/api/trpc/item.purge", ""],
+    ["/api/trash/empty", ""],
+    ["/api/clearCart", ""],
+    ["/basket/empty-basket", ""],
+    ["/api/basket", "action=clear"],
+    ["/api/basket", "do=empty_basket"],
+    ["/basket", "clear_basket=1"],
+    ["/graphql", JSON_BODY({ query: "mutation { cartClear { ok } }" })],
+    // A line of which none is left.
+    ["/cart/change", "line=1&quantity=0"],
+    ["/cart/change", JSON_BODY({ id: "55:a", quantity: 0 })],
+    ["/lines/55", "quantity=0"],
+    ["/basket", "updates[]=1&updates[]=0"],
+    ["/basket", JSON_BODY({ updates: { 55: 0 } })],
+    ["/basket", "lines[55][qty]=0&lines[56][qty]=1&update_basket=Update"],
+    ["/graphql", JSON_BODY({ query: "mutation { linesUpdate(lines: [{ id: 5, quantity: 0 }]) { ok } }" })],
+    ["/graphql", JSON_BODY({ query: "mutation Set($lines: [L!]!) { linesUpdate(lines: $lines) { ok } }", variables: { lines: [{ id: "5", quantity: 0 }] } })],
   ] as const) assert.equal(asks(address, body), true, `${address} ${body}`);
   for (const [address, body] of [
+    ["/collect", JSON_BODY({ event: "cancel_clicked" })],
+    ["/collect", JSON_BODY({ event: "delete_account_view" })],
+    ["/collect", JSON_BODY({ event: "page_view", path: "/help/remove" })],
+    ["/api/query", JSON_BODY({ path: "items:list", args: {} })],
+    ["/search", JSON_BODY({ action: "clear" })],
+    ["/filters/clear", ""],
+    ["/basket/add/clear-case", "quantity=1"],
+    ["/basket/add", "colour=clear&quantity=1"],
+    ["/vans", "empty_weight=900"],
+    ["/cart/change", JSON_BODY({ line: 1, quantity: 2 })],
+    ["/tickets/book", "adult[quantity]=2&child[quantity]=0&day=5"],
+    ["/api/state", JSON_BODY({ basket: { lines: [], quantity: 0 } })],
+    ["/items/5", "stock=0&price=0"],
     ["/projects/5", "action=save&note=please+delete+the+old+one"],
     ["/projects/5", JSON_BODY({ action: "add", text: "How do I delete my photos?" })],
     ["/projects/5", JSON_BODY({ removed: false, deletedAt: null, delete: false, deleteIds: [], remove: {} })],
@@ -506,12 +546,40 @@ test("an address that deletes when it is opened says so by a word for it and by 
     "/delete-post.php?id=5", "/deletepost.php?id=5", "/delete_post.php?id=5", "/remove-from-list/5", "/my-list/remove-item/5", "/lines/delete/id/55/", "/list/index/remove/item/55/", "/list/?tool-remove=123", "/list/?remove_from_list=123", "/index.php?route=account/list&remove=5", "/index.php?route=account/list/remove&key=5", "/list-remove-item/5",
     // So may a title be called: nobody can tell the two, and neither is opened.
     "/questions/12345/python-list-remove", "/t/cannot-delete/1234", "/movie/158015/the-purge", "/p/10391882/purge-tee", "/items/8842/magic-erase", "/tools/remove-pages?id=7", "/items/remove-stains?colour=5", "/help/remove-stains/5", "/recipes/115/remove-pin-bones", "/2024/12/remove-stains", "/items?trash=1", "/items/5?status=trash",
+    // All of it at once, and a line of which none is left.
+    "/trash/empty", "/lines/change?line=1&quantity=0", "/lines/55?qty=0",
   ]) assert.equal(deletesWhenOpened(address), true, address);
   for (const address of [
     "/blog/how-to-delete-photos", "/help/delete-account", "/how-to/delete-account", "/docs/api/delete", "/remove-background", "/blog/remove-stains?page=2", "/items/stain-remover", "/deleted-items", "/deleted-items/5", "/items/5/cancel", "/search?q=delete", "/search?q=how+to+remove+a+stain", "/items?remove_filter=red", "/icons/delete.svg", "/js/deleteItem.js", "/removed", "/items/5?delete=0", "/items/remove-stains-500ml", "/list/removeFilter/12", "/list/remove-filter?filter_id=12", "/p/12345/trash-can-50l", "/tools/remove-background-2026", "/blog/2024/delete-cookies",
+    "/cases/clear", "/items?quantity=0", "/lines/change?line=1&quantity=2",
     // A list called trash, a status, and what is looked for.
     "/collections/trash", "/mail/trash", "/drive/trash/", "/trash", "/trash?page=2", "/api/trash", "/items?status=trash", "/items?view=trash", "/items?status=trash&page=2", "/search?name=remove", "/search?search[term]=delete", "/tags/delete", "/reference/users/delete", "/glossary/purge",
   ]) assert.equal(deletesWhenOpened(address), false, address);
+});
+
+test("a basket is not emptied by an address that is opened, and a question that also says it deletes is none", async () => {
+  for (const address of ["/cart/clear", "/cart/empty", "/basket/clear.js", "/clear-cart", "/basket?empty=1", "/?empty-cart", "/?clear_basket=yes", "/basket?action=clear"]) assert.equal(emptiesBasket(`http://x${address}`), true, address);
+  for (const address of ["/cart", "/cart/add/clear-case", "/cases/clear", "/basket?empty=0", "/basket?message=empty", "/help/empty-basket-error", "/clear-bags/5"]) assert.equal(emptiesBasket(`http://x${address}`), false, address);
+  const ask = (name: string, body: object) => `<button onclick="fetch('/graphql', { method: 'POST', body: '${JSON.stringify(body).replace(/"/g, "&quot;")}' })">${name}</button>`;
+  const shop = await site((hit, response) => page(response, hit.path === "/bounce" ? "" : hit.path !== "/" ? "<h1>Done</h1>" : `<h1>Basket</h1><button onclick="fetch('/cart/clear')">Yes A</button><button onclick="location.href = '/cart/empty'">Yes B</button><a href="/cart/clear">Yes C</a>
+    ${ask("Yes D", { query: "query Lines { lines { id } }", action: "delete", id: 5 })}${ask("Yes E", { query: "{ lines { id } }", _method: "DELETE" })}${ask("List", { query: "query Lines { lines { id } }", variables: { action: "delete" } })}`));
+  const at = await browserOn(shop.baseUrl, { limits: functional() });
+  const reached = () => shop.hits.filter(({ path }) => path !== "/" && path !== "/favicon.ico").map(({ method, path }) => `${method} ${path}`);
+  try {
+    for (const [name, role] of [["Yes A", "button"], ["Yes B", "button"], ["Yes C", "link"], ["Yes D", "button"], ["Yes E", "button"]] as const) {
+      await at.click(name, role);
+      await at.session.page.waitForTimeout(100);
+      assert.deepEqual(reached(), [], name);
+      await at.browser.run("navigate", { url: "/" });
+    }
+    assert.match(wordsOf(await at.browser.run("navigate", { url: "/cart/clear" })), /^Refused by a safeguard: this address says that opening it deletes or removes something/m);
+    await at.click("List");
+    await at.session.page.waitForTimeout(100);
+    assert.deepEqual(reached(), ["POST /graphql"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
 });
 
 test("nothing is deleted behind a harmless word, by a write or by an address that is opened, and a page about it opens", async () => {

@@ -14,7 +14,7 @@ import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/
 import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
 import { doesSomething, type NotKnown } from "./changed.ts";
-import { actsAsOpened, doneBy, fillsBasket, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
+import { actsAsOpened, doneBy, emptiesBasket, fillsBasket, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, askedByNumber, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
@@ -1536,7 +1536,7 @@ export class AgentBrowser {
     this.lastAddress = this.page.url();
     // Every picture of this session (for the model, for a finding, for the live view) also covers what this finds.
     session.moreSecretAreas = () => this.secretAreas();
-    if (limits.functional && session.guard) session.guard.fillsBasket = fillsBasket;
+    if (limits.functional && session.guard) session.guard.basket = { fills: fillsBasket, emptied: emptiesBasket };
     // A dialog of the browser is answered by the run itself, at once: a page waits on it and nothing else moves.
     this.page.on("dialog", (dialog) => void this.answer(dialog));
     // References are the browser's for one document: in a new one they name nothing.
@@ -1734,7 +1734,7 @@ export class AgentBrowser {
       this.stopped("The site answered with a redirect to an address that acts when it is opened (it unsubscribes, or confirms a deletion). The run did not follow it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.acts);
       return true;
     }
-    if (this.limits.functional && to.origin === this.origin && deletesWhenOpened(to.href)) {
+    if (this.limits.functional && to.origin === this.origin && (deletesWhenOpened(to.href) || emptiesBasket(to.href))) {
       this.stopped("The site answered with a redirect to an address that says it deletes or removes something. The run did not follow it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.deletes);
       return true;
     }
@@ -2089,7 +2089,7 @@ export class AgentBrowser {
         this.stopped("The page was about to open an address that acts when it is opened (it unsubscribes, or confirms a deletion). The run stopped it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.acts);
         return route.abort("aborted").catch(() => undefined);
       }
-      if (this.limits.functional && to !== undefined && to.origin === this.origin && deletesWhenOpened(to.href)) {
+      if (this.limits.functional && to !== undefined && to.origin === this.origin && (deletesWhenOpened(to.href) || emptiesBasket(to.href))) {
         this.stopped("The page was about to open an address that says it deletes or removes something. The run stopped it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.deletes);
         return route.abort("aborted").catch(() => undefined);
       }

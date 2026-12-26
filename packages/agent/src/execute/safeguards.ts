@@ -1388,6 +1388,20 @@ const saysDeletes = (name: string): boolean => {
   const words = wordsIn(name);
   return name.length <= 80 && !/\s/.test(name.trim()) && words.some(takesAway) && !words.some((word) => ONLY_SHOWN.test(word)) && !ABOUT_DELETING.test(words[0]!);
 };
+/** What a whole thing is emptied by ("clearList", "empty_trash"). Alone it may be said of what is shown, or be a colour. */
+const EMPTIES = /^(clear|empty)$/;
+/** What is closed or wiped where an account is, and stays what it was where it is a ticket or a window. */
+const ACCOUNT_PART = /^(my-?)?(accounts?|profiles?|memberships?|users?|me)$/i;
+/** Whether the name of a doing says that something is gone after it: deleted, emptied, or an account that is closed. */
+const saysEnds = (name: string): boolean => {
+  if (saysDeletes(name)) return true;
+  const words = wordsIn(name);
+  if (name.length > 80 || /\s/.test(name.trim()) || words.length < 2 || words.some((word) => ONLY_SHOWN.test(word)) || ABOUT_DELETING.test(words[0]!)) return false;
+  const [first, last] = [words[0]!, words[words.length - 1]!];
+  return EMPTIES.test(first) || EMPTIES.test(last) || (/^(close|wipe)$/.test(first) && words.slice(1).some((word) => ACCOUNT_PART.test(word))) || (/^(close|wipe)$/.test(last) && words.slice(0, -1).some((word) => ACCOUNT_PART.test(word)));
+};
+/** What a page tells of itself where it counts what visitors do: that something was seen or pressed, and not what is to be done. */
+const SEEN_OF_IT = /^(click(ed)?|view(ed)?|open(ed)?|press(ed)?|show(n)?|hover|start(ed)?|impression|success|fail(ed)?|error|menu|modal|dialog|popup|window|banner|button|page)$/;
 /** A field that says what is to be done. */
 export const TO_DO_FIELD = /^_?(action|intent|op|operation|method|mode|do|cmd|command)$/i;
 /** What a field is called that says where to go or what is shown of a deletion, and does none: "cancel_url", "deleteLabel". */
@@ -1401,7 +1415,11 @@ function asksByField(written: string, value: unknown): boolean {
   const key = innermost(written);
   if (typeof value === "string") {
     // "items.delete" and "ctl00$btnDelete" say it in their last part, and "Delete$0" in its first.
-    if (TO_DO_FIELD.test(key) || /^__EVENTTARGET$/i.test(key)) return saysDeletes(value.trim().split(/[.:/$#]/).pop()!);
+    const last = value.trim().split(/[.:/$#]/).pop()!;
+    if (TO_DO_FIELD.test(key) || /^__EVENTTARGET$/i.test(key)) return saysEnds(last);
+    // What has happened may be what is to be done, and a function goes by its file and its name ("items:remove").
+    if (/^event$/i.test(key)) return saysEnds(last) && !wordsIn(last).some((word) => SEEN_OF_IT.test(word));
+    if (/^(path|function|fn)$/i.test(key)) return /^[\w./-]+:\w+$/.test(value.trim()) && saysEnds(last);
     if (/^__EVENTARGUMENT$/i.test(key)) return saysDeletes(value.split("$")[0]!);
   }
   return (/^_(destroy|delete)$/i.test(key) || /^[\w-]+-\d+-DELETE$/.test(written)) && isSaid(value);
@@ -1412,6 +1430,7 @@ const ofControl = (name: string): string => name.replace(/^.*\$/, "").replace(/^
 function asksByName(written: string, value: unknown): boolean {
   const words = wordsIn(ofControl(written.split("[")[0]!));
   if (!isSaid(value) || /\[[^\]\d]/.test(written) || SAID_OF_IT.test(words[words.length - 1] ?? "") || words.some((word) => ONLY_SHOWN.test(word))) return false;
+  if (EMPTIES.test(words[0] ?? "") && words.length === 2) return /^(1|true|yes|on|clear|empty)\b/i.test(String(value).trim());
   // "Cancel" alone is what a button that goes back is called.
   return (takesAway(words[0]) && !(words[0] === "cancel" && words.length === 1)) || (words[0] === "deleted" && /^(at|on|by|date)$/.test(words[1] ?? ""));
 }
@@ -1472,6 +1491,13 @@ export function asksToRead(body: string): boolean {
   });
 }
 
+/** What a body that only asks (`asksToRead`) holds beside its question: what that says it does counts all the same. */
+function besideQuestion(body: string): string {
+  const read: unknown = JSON.parse(body);
+  const rest = (Array.isArray(read) ? read : [read]).map((one) => Object.fromEntries(Object.entries(one as object).filter(([key]) => !["query", "variables", "operationName", "extensions"].includes(key))));
+  return rest.some((one) => Object.keys(one).length > 0) ? JSON.stringify(rest) : "";
+}
+
 /** Words for a doing: those of an address that says what asking for it does, and those of a change by its name. */
 export const DOINGS: ReadonlySet<string> = new Set(
   "add like unlike dislike follow unfollow vote upvote downvote subscribe unsubscribe join leave buy reserve claim redeem accept approve decline reject confirm activate deactivate enable disable toggle save update submit send publish favorite favourite bookmark pin unpin enroll react increment decrement increase decrease create insert archive restore reset".split(" "),
@@ -1529,18 +1555,17 @@ function storedDeletes(body: string): boolean {
     const read: unknown = JSON.parse(body);
     return (Array.isArray(read) ? read : [read]).some((one) => {
       const { query, operationName } = (one ?? {}) as { query?: unknown; operationName?: unknown };
-      return typeof query !== "string" && typeof operationName === "string" && saysDeletes(operationName) && takesAway(wordsIn(operationName).pop());
+      return typeof query !== "string" && typeof operationName === "string" && saysEnds(operationName) && (!saysDeletes(operationName) || takesAway(wordsIn(operationName).pop()));
     });
   } catch {
     return false;
   }
 }
 
-/** What is closed or wiped where an account is, and stays what it was where it is a ticket or a window. */
-const ACCOUNT_PART = /^(my-?)?(accounts?|profiles?|memberships?|users?|me)$/i;
 /**
  * Whether the path of a write says that it deletes: by its last part, or by one that stands beside the number of a thing,
- * where that is the name of a doing or, as a page is called, begins with one ("remove-from-list").
+ * where that is the name of a doing or, as a page is called, begins with one ("remove-from-list"). What is cleared or
+ * emptied is what stands before it ("/list/clear"), but for a filter or a search.
  */
 function deletesByPath(path: string): boolean {
   const parts = path.split("/").map(decoded).filter((part) => part !== "");
@@ -1549,9 +1574,36 @@ function deletesByPath(path: string): boolean {
     if (at !== parts.length - 1 && !one(at - 1) && !one(at + 1)) return false;
     const words = wordsIn(part);
     if (/^(close|wipe)$/.test(words[0] ?? "")) return words.slice(1).some((word) => ACCOUNT_PART.test(word)) || (words.length === 1 && ACCOUNT_PART.test(parts[one(at - 1) ? at - 2 : at - 1] ?? ""));
+    const called = part.replace(/\.(js|json|php|aspx?|html?|jsp|do)$/i, "");
+    const named = wordsIn(called);
+    if (EMPTIES.test(named[0] ?? "") && named.length === 1) return at > 0 && !parts.some((other) => wordsIn(other).some((word) => ONLY_SHOWN.test(word)));
+    // "clear-case" is a thing that is added, and "clear-list" is none.
+    if (EMPTIES.test(named[0] ?? "") && part.includes("-")) return named.length === 2 && !ONLY_SHOWN.test(named[1]!) && !/^add$/i.test(parts[at - 1] ?? "");
     // "trash-can" is called after a thing, and not after a doing.
-    return part.includes("-") ? takesAway(words[0]) && words[0] !== "trash" && !words.some((word) => ONLY_SHOWN.test(word)) : saysDeletes(part);
+    return part.includes("-") ? takesAway(words[0]) && words[0] !== "trash" && !words.some((word) => ONLY_SHOWN.test(word)) : saysDeletes(part) || saysEnds(called);
   });
+}
+
+/** A field for how many of something there are to be. */
+const HOW_MANY = /^(quantity|qty)$/i;
+const NONE_LEFT = /^\s*0+(\.0+)?\s*$/;
+/** What says that something that is there already is changed. */
+const CHANGED = /^(change|update|updates|set|edit|modify)$/;
+/**
+ * Whether what is sent leaves none of something: every number of them in it is nought and it says of which thing, or one
+ * is and it says that it changes them. Of what is offered, such as tickets of several kinds, some may be nought.
+ */
+function leavesNone(url: URL, body: string): boolean {
+  if (/\bmutation\b/.test(body) && /\b(quantity|qty)\s*:\s*0+(\.0+)?\s*[,})\s]/i.test(body)) return true;
+  const fields = [...url.searchParams, ...fieldsIn(body)].filter(([, value]) => value !== null && value !== undefined);
+  const partsOf = (key: string): string[] => key.split(/[[\].]+/).filter(Boolean);
+  const updates = topFieldsOf(url, body).flatMap(([key, value]) => (key === "updates" && value !== null && typeof value === "object" ? Object.values(value) : []));
+  const many = [...fields.filter(([key]) => partsOf(key).some((part) => HOW_MANY.test(part)) || /^updates\b/.test(key)).map(([, value]) => value), ...updates].map(String);
+  if (!many.some((value) => NONE_LEFT.test(value))) return false;
+  const changed = updates.length > 0 || [...url.pathname.split("/").map(decoded), ...fields.map(([key]) => key)].some((name) => wordsIn(name).some((word) => CHANGED.test(word)));
+  if (changed) return true;
+  const which = url.pathname.split("/").some((part) => ONE_THING.test(decoded(part))) || fields.some(([key, value]) => String(value).trim() !== "" && (ONE_ASKED_FOR.test(key) || /^(lines?|sku)$/i.test(innermost(key))));
+  return which && many.every((value) => NONE_LEFT.test(value));
 }
 
 /**
@@ -1563,9 +1615,10 @@ function deletesByPath(path: string): boolean {
 export function asksToDelete(url: URL, body: string): boolean {
   return (
     deletesByPath(url.pathname) ||
-    mutationsIn(body).some(saysDeletes) ||
+    leavesNone(url, body) ||
+    mutationsIn(body).some(saysEnds) ||
     storedDeletes(body) ||
-    [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => asksByField(key, value)) ||
+    [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => asksByField(key, value) || (typeof value === "string" && TO_DO_FIELD.test(innermost(key)) && EMPTIES.test(value.trim().toLowerCase()) && !url.pathname.split("/").some((part) => wordsIn(part).some((word) => ONLY_SHOWN.test(word))))) ||
     topFieldsOf(url, body).some(([key, value]) => asksByName(key, value))
   );
 }
@@ -1658,11 +1711,12 @@ export function deletesWhenOpened(address: string): boolean {
   const byPath = parts.some((part, at) => {
     const named = wordsIn(part);
     if (named.some((word) => ONLY_SHOWN.test(word))) return false;
+    if (EMPTIES.test(part.toLowerCase()) && /^(trash|bin)$/i.test(parts[at - 1] ?? "")) return true;
     if (TAKES_AWAY.has(part.toLowerCase())) return which(at) || (at === parts.length - 1 && !read && part.toLowerCase() !== "trash");
     // "trash-can" is called after a thing, and not after a doing.
     return named.some((word, place) => takes(word) && !(word === "trash" && place === 0 && part.includes("-"))) && which(at, part.includes("-"));
   });
-  return byPath || fields.some(([key, value]) => {
+  return byPath || leavesNone(url, "") || fields.some(([key, value]) => {
     if (LOOKED_FOR.test(innermost(key)) || LOOKED_FOR.test(key.split("[")[0]!)) return false;
     if (TO_DO_FIELD.test(key) && asksByField(key, value) && wordsIn(value).some((word) => TAKES_AWAY.has(word))) return true;
     const named = wordsIn(key);
@@ -2331,8 +2385,8 @@ export class SessionGuard {
   private readonly headedTold = new Set<string>();
   /** Whether the current action was taken on such a page. */
   private wasOnOne = false;
-  /** Whether a write goes to the basket, by its address and the operation it names: told by the agent, which has the words for it (`agent/ruled-out.ts`). */
-  fillsBasket?: (address: string, body: string) => boolean;
+  /** Whether a write goes to the basket, by its address and the operation it names, and whether an address that is opened empties it: told by the agent, which has the words for it (`agent/ruled-out.ts`). */
+  basket?: { fills: (address: string, body: string) => boolean; emptied: (address: string) => boolean };
   /** Whether a write of the current action went on to the website. */
   private went = false;
   /** The submission the current action is making, once it has been counted. */
@@ -2898,7 +2952,7 @@ export class SessionGuard {
     const sent = this.sentOf(url, method);
     if (READ_METHODS.has(method)) {
       // A GraphQL operation sent with GET that deletes is a write for all its method says, wherever it goes.
-      if (graphqlAddressDeletes(url) || (this.mayChange && url.origin === this.origin && deletesWhenOpened(url.href))) {
+      if (graphqlAddressDeletes(url) || (this.mayChange && url.origin === this.origin && this.deletesOpened(url.href))) {
         this.noteRefused(url, method, type, "would delete or cancel");
         this.interfere("deletes-or-cancels", sent, type);
         return route.abort("blockedbyclient");
@@ -2916,7 +2970,7 @@ export class SessionGuard {
     const body = request.postDataBuffer()?.toString("latin1") ?? "";
     // What only asks deletes nothing, whatever it is about: of it, only the address and the headers are read for that.
     const asks = this.mayChange && asksToRead(body);
-    const sends = asks ? "" : body;
+    const sends = asks ? besideQuestion(body) : body;
     // Deleting and cancelling, under any name: this run cannot tell that what is deleted is its own, so nothing is.
     if (this.wouldDelete(url, method, request.headers(), sends)) {
       this.noteRefused(url, method, type, "would delete or cancel");
@@ -2996,6 +3050,11 @@ export class SessionGuard {
     return route.fallback();
   }
 
+  /** Whether an address deletes something, or empties the basket, as it is opened. */
+  private deletesOpened(address: string): boolean {
+    return deletesWhenOpened(address) || this.basket?.emptied(address) === true;
+  }
+
   /** Whether a write deletes or cancels, by its method, its address, its headers or what it holds. */
   private wouldDelete(url: URL, method: string, headers: Record<string, string>, body: string): boolean {
     return method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, headers, body) || setsEndedState(body) || (this.mayChange && asksToDelete(url, body));
@@ -3016,7 +3075,7 @@ export class SessionGuard {
     if (reads && next.isNavigation) return true;
     const url = new URL(next.url);
     const body = reads ? "" : (request.postDataBuffer()?.toString("latin1") ?? "");
-    if (reads ? deletesWhenOpened(url.href) : this.wouldDelete(url, method, request.headers(), asksToRead(body) ? "" : body)) {
+    if (reads ? this.deletesOpened(url.href) : this.wouldDelete(url, method, request.headers(), asksToRead(body) ? besideQuestion(body) : body)) {
       this.noteRefused(url, method, request.resourceType(), "would delete or cancel");
       this.interfere("deletes-or-cancels", this.sentOf(url, method), request.resourceType());
       return false;
@@ -3346,7 +3405,7 @@ export class SessionGuard {
   private mayGoFrom(url: URL, body: string, byAction: boolean): boolean {
     if (this.run.holdsPassword(url, body)) return true;
     if (carriesTyped(url, body, [...(this.toSomebody?.typed ?? []), ...(this.headed ? this.typed : [])])) return false;
-    return !byAction || this.fillsBasket?.(url.href, body) === true;
+    return !byAction || this.basket?.fills(url.href, body) === true;
   }
 
   /** The page the window is on, by its address without its query and with it. */
@@ -3423,7 +3482,7 @@ export class SessionGuard {
   /** An address the run opens: a read, unless opening it acts (`actsWhenOpened`). */
   private checkAddress(path: string): void {
     if (actsWhenOpened(path)) this.refuse("deletes-or-cancels", "opening this address unsubscribes, or confirms that an account is deleted or closed, and this run cannot tell that it is one the run made itself.");
-    if (this.mayChange && deletesWhenOpened(path)) this.refuse("deletes-or-cancels", "this address says that opening it deletes or removes something, and this run cannot tell that it is something the run made itself.");
+    if (this.mayChange && this.deletesOpened(new URL(path, this.origin).href)) this.refuse("deletes-or-cancels", "this address says that opening it deletes or removes something, and this run cannot tell that it is something the run made itself.");
     this.checkAddresses(path, "The address");
     this.checkCards(path, undefined, "The address");
   }
@@ -3593,7 +3652,7 @@ export class SessionGuard {
     };
     const action = facts.submits && facts.action !== null ? onOrigin(facts.action) : undefined;
     const link = facts.href !== null && !facts.submits ? onOrigin(facts.href) : undefined;
-    const addressed = (action !== undefined && DESTRUCTIVE_PATH.test(`${action.pathname}${action.search}`)) || (link !== undefined && (actsWhenOpened(`${link.pathname}${link.search}`) || (this.mayChange && deletesWhenOpened(link.href))));
+    const addressed = (action !== undefined && DESTRUCTIVE_PATH.test(`${action.pathname}${action.search}`)) || (link !== undefined && (actsWhenOpened(`${link.pathname}${link.search}`) || (this.mayChange && this.deletesOpened(link.href))));
     // A form that stands for DELETE although it is sent with POST: its `_method` field says so.
     const overridden = facts.submits && facts.fields.some((f) => /(^|\s)_method(\s|$)/.test(f.text) && DESTRUCTIVE_METHOD.test(f.value));
     // A link to a place on this page scrolls there, and a script may do what its words say as well: that cannot be told
@@ -3619,7 +3678,7 @@ export class SessionGuard {
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
     const message = facts.fields.some(({ type, text, value }) => value.trim() !== "" && !["hidden", "submit", "button", "image", "reset", "checkbox", "radio", "select"].includes(type) && (type === "textarea" || MESSAGE_FIELD.test(words(text)) || this.toSomebody?.typed.includes(value)));
-    const toBasket = facts.submits && facts.action !== null && this.fillsBasket?.(facts.action, "") === true;
+    const toBasket = facts.submits && facts.action !== null && this.basket?.fills(facts.action, "") === true;
     // To sign in, to open a page, to close what is open and to put a thing into the basket write to nobody.
     if (this.mayChange && !plainLink && !(toBasket && !message) && !facts.fields.some(({ type }) => type === "password") && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
       const headed = (await located.evaluate(new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits)) as string[];
