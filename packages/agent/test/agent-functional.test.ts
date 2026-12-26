@@ -22,7 +22,7 @@ import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
-import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, holdsMessage, ofTheSite, Pacer, Safeguards, userNameIn, WRITE_LIMITS, writesToOne, writesToSomebody, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
+import { addressesIn, askedByNumber, asksToDelete, asksToRead, deletesWhenOpened, holdsMessage, ofTheSite, Pacer, Safeguards, setsEndedState, userNameIn, WRITE_LIMITS, writesToOne, writesToSomebody, writesToStranger, type RunSafeguards } from "../src/execute/safeguards.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -847,6 +847,8 @@ test("the fields a framework numbers as it calls a function of its server are re
     assert.deepEqual(addressesIn(url, handed({ to: "anna@company.com" }, data)), ["anna@company.com"]);
   }
   assert.equal(writesToSomebody(url, handed({ to: "London" }, [{ message: "No trains found" }]), () => false), false, "what the page says of the last search is no message");
+  assert.equal(setsEndedState(handed({ productId: "5" }, [{ ok: true, status: "removed" }])), false, "what was done last is not done again");
+  assert.equal(setsEndedState(handed({ status: "removed" }, [{ status: "open" }])), true);
   // A form that only has some names of that kind is the page's own, and is read as it is written.
   const own = { "1_intent": "delete", 0: "x" };
   assert.equal(asksToDelete(url, sent(own)), true);

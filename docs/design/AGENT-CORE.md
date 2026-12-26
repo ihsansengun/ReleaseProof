@@ -1094,9 +1094,9 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   - *A deletion* is read where a request says what it does: the button that sends a form, a field for a deed
     (`action=delete`), a field at the top whose name begins with one, a part of the address, a list or a basket that is
     cleared, a line that is set to nought (`asksToDelete`); not in a text or a title. Where a framework numbers the
-    fields of a form as it calls a function of its server ("_1_quantity"), each is read by its own name, here and in
-    every rule below; what is handed over beside the form is one text, and no field of it. An address is not opened where it
-    has a word for deleting, or for calling off, closing or making void, and says of which thing, by a number or a key
+    fields of a form as it calls a function of its server ("_1_quantity"), each is read by its own name, here and
+    where a rule below reads fields; what is handed over beside the form is one text, and no field of it. An address
+    is not opened where it has a word for deleting, or for calling off, closing or making void, and says of which thing, by a number or a key
     (`deletesWhenOpened`). A page whose title is
     about removing something and whose address has a number reads the same, and is not opened either.
   - *A control* is read by the words on it and by what every picture in it is called: a bin beside a word says that it
