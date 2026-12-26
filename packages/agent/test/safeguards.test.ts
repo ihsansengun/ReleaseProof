@@ -1457,9 +1457,6 @@ test("the body rules: a JSON Patch, an ended value as a word of a longer one, a 
     ["a multipart body", `------b\r\nContent-Disposition: form-data; name="status"\r\n\r\ncancelled\r\n------b--\r\n`],
     ["a multipart body with a nested name", `--x\r\ncontent-disposition: form-data; name="list[state]"\r\n\r\nDeleted\r\n--x--\r\n`],
     ["a form body", "status=cancelled"],
-    ["a form handed to a function of the server, its fields numbered", `--x\r\nContent-Disposition: form-data; name="_1_status"\r\n\r\ndeleted\r\n--x\r\nContent-Disposition: form-data; name="0"\r\n\r\n["$K1"]\r\n--x--\r\n`],
-    ["a flag in such a form", `--x\r\nContent-Disposition: form-data; name="1_isDeleted"\r\n\r\ntrue\r\n--x\r\nContent-Disposition: form-data; name="0"\r\n\r\n["$K1"]\r\n--x--\r\n`],
-    ["the data that is handed over beside one", `--x\r\nContent-Disposition: form-data; name="1_id"\r\n\r\n5\r\n--x\r\nContent-Disposition: form-data; name="0"\r\n\r\n[{"status":"deleted"},"$K1"]\r\n--x--\r\n`],
   ] as const) {
     assert.equal(setsEndedState(body), true, what);
   }
@@ -1471,7 +1468,6 @@ test("the body rules: a JSON Patch, an ended value as a word of a longer one, a 
     ["a JSON Patch that only tests", JSON.stringify([{ op: "test", path: "/status", value: "cancelled" }])],
     ["a field that holds no state", JSON.stringify({ note: "cancelled" })],
     ["a multipart body with an open status", `--x\r\nContent-Disposition: form-data; name="status"\r\n\r\nopen\r\n--x--\r\n`],
-    ["a numbered form with an open status", `--x\r\nContent-Disposition: form-data; name="_1_status"\r\n\r\nopen\r\n--x\r\nContent-Disposition: form-data; name="0"\r\n\r\n[{"status":"open"},"$K1"]\r\n--x--\r\n`],
   ] as const) {
     assert.equal(setsEndedState(body), false, what);
   }

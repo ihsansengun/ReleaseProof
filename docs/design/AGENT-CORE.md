@@ -1074,11 +1074,12 @@ holds for it, and a read-only test is told and does exactly what it did before. 
 
 - *Accounts* (`agent/accounts.ts`). Three made-up people at `example.com` are made once for the run, where the
   manifest says `testAccounts: "sign-up"`, and are known to every browser session of it. The agent is given
-  placeholders (`{{secret:account1.email}}`) and never a value. The value is put in before the safeguards read what a
-  field would hold. A password goes only into a password field of the website itself, in one step with nothing of the
-  page running in between; the page hears that a key was pressed, and not which. A password that stands in the
-  instructions is not entered, for it may be a real person's, unless its own sentence has it tried and refused ("check
-  that abc is refused"). That one is refused is not enough: people report that of their own.
+  placeholders (`{{secret:account1.email}}`) and never a value. The value is put in before the safeguards read what
+  a field would hold. A field takes the focus first, and what goes in is then held to what the field has become. A
+  password goes only into a password field of the website itself, in one step with nothing of the page running in
+  between; the page hears that a key was pressed, and not which. A password that stands in the instructions is not
+  entered, for it may be a real person's, unless its own sentence has it tried and refused ("check that abc is
+  refused"). That one is refused is not enough: people report that of their own.
 - *Limits.* 3 accounts and 20 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
   the agent is told in one sentence, and the test goes on. So is a request too large to be read. The bound on what a page sends by itself (200) still ends
   the run. An account is one the website was given, by a made-up address or by a user name with a password, and counts
@@ -1092,7 +1093,9 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   this kind of test that code reads more, and where it cannot tell, it refuses and the test goes on.
   - *A deletion* is read where a request says what it does: the button that sends a form, a field for a deed
     (`action=delete`), a field at the top whose name begins with one, a part of the address, a list or a basket that is
-    cleared, a line that is set to nought (`asksToDelete`); not in a text or a title. An address is not opened where it
+    cleared, a line that is set to nought (`asksToDelete`); not in a text or a title. Where a framework numbers the
+    fields of a form as it calls a function of its server ("_1_quantity"), each is read by its own name, here and in
+    every rule below; what is handed over beside the form is one text, and no field of it. An address is not opened where it
     has a word for deleting, or for calling off, closing or making void, and says of which thing, by a number or a key
     (`deletesWhenOpened`). A page whose title is
     about removing something and whose address has a number reads the same, and is not opened either.

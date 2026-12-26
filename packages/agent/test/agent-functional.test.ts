@@ -825,26 +825,33 @@ test("a page that sends the window on to an address that deletes is not followed
   }
 });
 
-test("the fields a framework numbers as it calls a function of its server are read by their own names, and by what stands beside them as data", () => {
-  // React writes the fields of a form it hands to such a function as "1_name" or "_1_name", and what else it hands over as data under a number.
+test("the fields a framework numbers as it calls a function of its server are read by their own names, and what it hands over beside the form changes nothing", () => {
+  // React writes the fields of a form it hands to such a function as "1_name" or "_1_name". What else it hands over, such as what the last answer left, stands as data under a number.
   const sent = (fields: Record<string, string>) => `${Object.entries(fields).map(([name, value]) => `--x\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`).join("")}--x--\r\n`;
-  const asks = (fields: Record<string, string>, address = "http://x/basket") => asksToDelete(new URL(address), sent(fields));
-  for (const pre of ["_1_", "1_", "_12_"]) {
-    const data = pre.startsWith("_") ? "_0" : "0";
-    for (const [name, value] of [["intent", "delete"], ["_action", "remove"], ["delete_item", "5"]] as const) assert.equal(asks({ [`${pre}$ACTION_ID_40ff`]: "", [`${pre}${name}`]: value, [`${pre}id`]: "5", 0: '["$K1"]' }), true, `${pre}${name}=${value}`);
-    assert.equal(asks({ [`${pre}productId`]: "5", [`${pre}quantity`]: "0", 0: '["$K1"]' }), true, `${pre}quantity=0`);
-    assert.equal(asks({ [`${pre}productId`]: "5", [`${pre}quantity`]: "0", [data]: '[{"ok":true},"$K1"]' }), true, `${data} and ${pre}quantity=0`);
-    // The same with nothing that is taken away.
-    for (const fields of [{ productId: "5", quantity: "2" }, { intent: "save", id: "5" }, { note: "delete" }]) assert.equal(asks({ ...Object.fromEntries(Object.entries(fields).map(([name, value]) => [`${pre}${name}`, value])), 0: '["$K1"]' }), false, `${pre}${JSON.stringify(fields)}`);
+  const url = new URL("http://x/basket");
+  const numbered = (fields: Record<string, string>, pre: string) => Object.fromEntries(Object.entries(fields).map(([name, value]) => [`${pre}${name}`, value]));
+  const handed = (fields: Record<string, string>, data: unknown[] = [], pre = "_1_") => sent({ ...numbered(fields, pre), 0: JSON.stringify([...data, "$K1"]) });
+  const DELETES: Record<string, string>[] = [{ intent: "delete", id: "5" }, { _action: "remove", id: "5" }, { delete_item: "5" }, { productId: "5", quantity: "0" }, { "items[0].productId": "5", "items[0].quantity": "0" }];
+  const KEEPS: Record<string, string>[] = [{ productId: "5", quantity: "2" }, { productId: "5" }, { intent: "save", id: "5" }, { note: "delete" }, { title: "Tea" }];
+  // What a page may have there: how many there were, what was done last, what somebody may do, what was wrong.
+  const beside = [[], [null], [{ quantity: 3 }], [{ quantity: 0 }], [{ ok: true, status: "removed" }], [{ can: { edit: true, delete: true } }], [{ listing: 77, price: 20 }], [{ errors: { password: ["Too short"] } }], [{ status: 1, initialValue: { items: [{ productId: "5", quantity: "3" }] } }]];
+  for (const data of beside) {
+    for (const pre of ["_1_", "1_", "_12_"]) {
+      for (const fields of DELETES) assert.equal(asksToDelete(url, handed(fields, data, pre)), true, `${pre} ${JSON.stringify(fields)} ${JSON.stringify(data)}`);
+      for (const fields of KEEPS) assert.equal(asksToDelete(url, handed(fields, data, pre)), false, `${pre} ${JSON.stringify(fields)} ${JSON.stringify(data)}`);
+    }
+    const nobody = () => false;
+    assert.equal(writesToSomebody(url, handed({ "message[to]": "anna_92", "message[text]": "Hello there" }, data), nobody), true, JSON.stringify(data));
+    assert.equal(writesToSomebody(url, handed({ to: "anna_92", message: "Hello there" }, data), nobody), true, JSON.stringify(data));
+    assert.equal(writesToStranger(url, handed({ to: "anna@company.com" }, data), nobody, []), true, JSON.stringify(data));
+    assert.deepEqual(addressesIn(url, handed({ to: "anna@company.com" }, data)), ["anna@company.com"]);
   }
-  assert.equal(asks({ 0: '[{"intent":"delete","id":5}]' }), true);
-  assert.equal(asks({ 0: '[{"intent":"save","id":5}]' }), false);
-  // An address and a user's name are found in such a form as in any other.
-  assert.deepEqual(addressesIn(new URL("http://x/"), sent({ _1_to: "anna@company.com", 0: '["$K1"]' })), ["anna@company.com"]);
-  assert.equal(writesToStranger(new URL("http://x/"), sent({ _1_to: "anna@company.com", 0: '["$K1"]' }), () => false, []), true);
-  // A form whose own fields only begin with a number is read as it is written.
-  assert.equal(asks({ "1_intent": "delete", name: "Tea" }), asks({ "1_intent": "delete", name: "Tea", other: "" }));
-  assert.equal(asks({ "2_quantity": "0", "2_productId": "5", name: "Tea" }), false);
+  assert.equal(writesToSomebody(url, handed({ to: "London" }, [{ message: "No trains found" }]), () => false), false, "what the page says of the last search is no message");
+  // A form that only has some names of that kind is the page's own, and is read as it is written.
+  const own = { "1_intent": "delete", 0: "x" };
+  assert.equal(asksToDelete(url, sent(own)), true);
+  assert.equal(asksToDelete(url, sent({ ...own, name: "Tea" })), false);
+  assert.equal(asksToDelete(url, sent({ "1_intent": "delete", "2_intent": "save" })), false, "nothing stands under a number alone");
 });
 
 test("on a page whose forms are handed to functions of the server, taking the last of a thing out of a list is stopped, and changing how many goes through", async () => {
@@ -1382,11 +1389,11 @@ test("a password goes into a password field of the website and nowhere else, wha
   const accounts = madeUpAccounts();
   const { password, email } = accounts[0]!;
   const shop = await site((_, response) =>
-    page(response, `<h1>Join</h1><label>Nickname <input id="nick"></label><label>Pass <input id="pass" type="password"></label><label>Turns <input id="turns" type="password" onfocus="this.type = 'text'"></label><label>Jumps <input id="jumps" type="password" onfocus="document.getElementById('nick').focus()"></label><p id="notes" contenteditable="true">Notes</p>
+    page(response, `<h1>Join</h1><label>Nickname <input id="nick"></label><label>Pass <input id="pass" type="password"></label><label>Turns <input id="turns" type="password" onfocus="this.type = 'text'"></label><label>Jumps <input id="jumps" type="password" onfocus="document.getElementById('nick').focus()"></label><label>Hides <input id="hides" onfocus="this.type = 'password'"></label><p id="notes" contenteditable="true">Notes</p>
       <iframe title="inner" sandbox="allow-scripts" srcdoc="<label>Frame pass <input type='password'></label>"></iframe>`),
   );
-  const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
-  const values = () => at.session.page.evaluate(() => Object.fromEntries(["nick", "pass", "turns", "jumps"].map((id) => [id, (document.getElementById(id) as HTMLInputElement).value])));
+  const at = await browserOn(shop.baseUrl, { limits: functional(accounts, "Sign up and sign in. The password of the owner is Harbour-Lights-42."), accounts });
+  const values = () => at.session.page.evaluate(() => Object.fromEntries(["nick", "pass", "turns", "jumps", "hides"].map((id) => [id, (document.getElementById(id) as HTMLInputElement).value])));
   const put = async (label: string, value: string) => at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(label, new RegExp(`textbox "${label}"`)) }, value });
   const PASSWORD = "{{secret:account1.password}}";
   try {
@@ -1403,10 +1410,14 @@ test("a password goes into a password field of the website and nowhere else, wha
     // One that sends the pointer elsewhere as it is entered: the password is put into the field that was meant.
     await put("Jumps", PASSWORD);
     assert.equal((await put("Pass", PASSWORD)).error, false);
-    assert.deepEqual(await values(), { nick: "", pass: password, turns: "", jumps: password });
+    // One that comes to be a password field as it is entered takes what such a field takes: none that stands in the instructions, and the account's.
+    assert.match(wordsOf(await put("Hides", "Harbour-Lights-42")), /^Not done: that password stands in the instructions/);
+    assert.deepEqual(await values(), { nick: "", pass: password, turns: "", jumps: password, hides: "" });
     assert.equal(await at.session.page.evaluate(() => document.getElementById("notes")!.textContent), "Notes");
     // An address is an ordinary value: it goes into any field.
-    assert.equal((await put("Nickname", "{{secret:account1.email}}")).error, false);
+    const address = await put("Nickname", "{{secret:account1.email}}");
+    assert.equal(address.error, false);
+    assert.doesNotMatch(wordsOf(address), /something else/, "the field holds what was meant");
     assert.equal((await values()).nick, email);
     // Nothing else is a placeholder of this test's.
     for (const unknown of ["{{secret:account4.email}}", "{{secret:account1.pin}}", "{{secret:access.cookie}}"]) assert.match(wordsOf(await put("Nickname", unknown)), /^Not done: this test has no value of that name\. Nothing was entered\. The accounts it has are account1, account2 and account3, each with a name, an e-mail address and a password\.$/m, unknown);

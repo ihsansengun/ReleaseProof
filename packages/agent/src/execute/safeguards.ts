@@ -1300,7 +1300,8 @@ const NUMBERED = /^_?\d+_(?=.)/;
  * The fields of a multipart/form-data body: each part's name, and its value up to the end of its first line. Of a form that a
  * framework hands to a function of its server, each field has a number before its name ("_1_email"), and what else is handed over
  * stands as data under a number alone: there a field goes by its own name. Such a form is known by all of its names together, as a
- * page may number its own.
+ * page may number its own. The data is left as the one text it is: it may be what the last answer left, or what somebody may do, and
+ * is no field of the form, neither one that is judged nor one that says what the form is for.
  */
 function multipartFields(body: string): [string, string][] {
   const fields = [...body.matchAll(/content-disposition:\s*form-data;\s*name="([^"]*)"[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([^\r\n]*)/gi)].map((part): [string, string] => [part[1]!, part[2]!]);
@@ -1328,7 +1329,7 @@ export function setsEndedState(body: string): boolean {
   }
   // "list[status]" is judged as "status".
   const field = (key: string) => key.replace(/\]$/, "").split("[").pop() ?? key;
-  if (/content-disposition:\s*form-data/i.test(body)) return multipartFields(body).some(([key, value]) => endsByField(field(key), value) || (DATA_BY_NUMBER.test(key) && /^\s*[[{]/.test(value) && setsEndedState(value)));
+  if (/content-disposition:\s*form-data/i.test(body)) return multipartFields(body).some(([key, value]) => endsByField(field(key), value));
   try {
     return [...new URLSearchParams(body)].some(([key, value]) => endsByField(field(key), value));
   } catch {
@@ -1483,17 +1484,7 @@ function fieldsIn(body: string): [key: string, value: unknown][] {
   } catch {
     // Not JSON: a multipart or a form body.
   }
-  if (!/content-disposition:\s*form-data/i.test(body)) return [...new URLSearchParams(body)];
-  for (const [key, value] of multipartFields(body)) {
-    let data: unknown = value;
-    try {
-      if (DATA_BY_NUMBER.test(key) && /^\s*[[{]/.test(value)) data = JSON.parse(value);
-    } catch {
-      // A text that only begins as data does: it is judged as it stands.
-    }
-    walk(key, data, 0);
-  }
-  return found;
+  return (/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)]);
 }
 
 /** The fields that stand in a part of their own, by the names of both: "recipient id" in `{ recipient: { id: 5 } }` and in "recipient[id]=5". */
