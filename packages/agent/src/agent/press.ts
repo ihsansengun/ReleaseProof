@@ -36,7 +36,7 @@ const PROMISE = new RegExp(String.raw`^SEP*((cancel\s+(at\s+)?any\s?time|(with\s
  */
 const gate = (channel: string, bell: string): string => `(() => {
   const channel = ${JSON.stringify(channel)}, bell = ${JSON.stringify(bell)};
-  const read = (el, pressed) => {
+  const read = (el, pressed, hands = true) => {
     const ownWords = true;
     ${READ_CONTROL}
     return { facts, within, part: pressable || el, holds, holder, controls, seenOn, small: (node) => !wholePage(node) && small(node) };
@@ -79,7 +79,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     }
     return false;
   };
-  const look = (el, pressed) => { const { facts, ...where } = read(el, pressed); return { el, ...where, ...summed(facts), said: facts.said }; };
+  const look = (el, pressed, hands) => { const { facts, ...where } = read(el, pressed, hands); return { el, ...where, ...summed(facts), said: facts.said, also: facts.also }; };
 
   // What the step under way was let through on, what of its press was stopped, and what is in the components that show
   // nothing of themselves: an event names only the component.
@@ -141,7 +141,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const kindred = (drawn) => {
     const { small, holder } = read(drawn, false);
     let row = drawn, says = [];
-    while (row && small(row) && (says = deeds(look(row, false).said.own)).length === 0) row = holder(row);
+    while (row && small(row) && (says = deeds(look(row, false, false).said.own)).length === 0) row = holder(row);
     if (says.length === 0) return new Map();
     // Which of two colours a row has, or which state it is in, makes it no other thing.
     const kindOf = (one) => (one.getAttribute("class") || "").split(/\\s+/).filter((word) => word && !/(^|[-_])(odd|even|alt|alternate|active|selected|current|checked|done|completed|focus(ed)?|hover(ed)?)$/i.test(word)).join(" ");
@@ -152,15 +152,18 @@ const gate = (channel: string, bell: string): string => `(() => {
   };
   /**
    * Whether a picture or a note says of a place that it deletes, where the words that something is let go on do not: one
-   * of the small parts of the page around them. Around a row or a card of one kind with what is drawn (\`kindred\`), only the
-   * names of those parts themselves count, not what the other rows have on them.
+   * of the small parts of the page around them. A picture with a hand pointer of its own is a control in there, and says
+   * nothing of the place, unless all the words beside it ask for something to be let go there. Around a row or a card of
+   * one kind with what is drawn (\`kindred\`), only the names of those parts themselves count, not what the other rows have on them.
    */
   const pictured = (now) => {
     let row = false;
+    const asks = now.said.own.some((line) => /\\b(here|drop|drag|let\\s+go|release)\\b/i.test(line));
     for (let node = now.holder(now.el), left = 3; node && now.small(node) && left > 0; node = now.holder(node), left--) {
-      const says = row ? ofItself(node) : deeds(look(node, false).said.own);
+      const alone = asks && now.seenOn(node).every((line) => now.said.own.includes(line));
+      const says = row ? ofItself(node) : deeds(look(node, false, alone).said.own);
       if (says.length === 0) continue;
-      if (ofItself(node).length > 0 || !among(says, step?.kindred?.get(node) || [])) return true;
+      if (alone || ofItself(node).length > 0 || !among(says, step?.kindred?.get(node) || [])) return true;
       row = true;
     }
     return false;
@@ -363,7 +366,10 @@ const gate = (channel: string, bell: string): string => `(() => {
     rests: (asked, on) => {
       const now = look(on, false);
       if (step?.to) step.kindred ??= kindred(step.allowed[0].el);
-      return { rests: !!fits(now) || (deeds(now.said.own, written(now)).length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
+      if (fits(now)) return { rests: true };
+      const worded = now.said.own.filter((line) => !now.also.includes(line));
+      if (deeds(worded, written(now)).length + now.alarms.form.length > 0 || throws(on)) return { rests: false, by: "words" };
+      return deeds(now.said.own, written(now)).length > 0 || pictured(now) ? { rests: false, by: "picture" } : { rests: true };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
@@ -493,7 +499,7 @@ function voiced(): Promise<void> {
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element>; readonly led?: Led };
 type Led = { readonly submits: boolean; readonly to: string | null };
 type Passed = { readonly element: ElementHandle<Element>; readonly facts?: ControlFacts };
-type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean; holding?: boolean; drawing?: boolean };
+type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean; by?: "words" | "picture"; holding?: boolean; drawing?: boolean };
 
 /** The run's side of the gate. */
 export class PressGate {
@@ -565,9 +571,13 @@ export class PressGate {
     return told === "told" || told === "taken" ? told : "changed";
   }
 
-  /** Whether this says nothing of itself against something being drawn to it. No answer is a no, and a yes opens nothing: what is let go of there is judged as that is done. */
-  async rests(on: ElementHandle<Element>): Promise<boolean> {
-    return (await this.say(on, { do: "rests" }))?.rests === true;
+  /**
+   * Whether this says nothing of itself against something being drawn to it, or what does: its words, or a picture or a note on it
+   * or around it. No answer is a no, and a yes opens nothing: what is let go of there is judged as that is done.
+   */
+  async rests(on: ElementHandle<Element>): Promise<true | "words" | "picture" | "unread"> {
+    const said = await this.say(on, { do: "rests" });
+    return said?.rests === true || (said?.by ?? "unread");
   }
 
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */

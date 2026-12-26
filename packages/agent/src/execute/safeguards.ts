@@ -880,6 +880,9 @@ export const DELETED_THINGS = String.raw`(recently\s+)?deleted(\s+(items|files|f
  * for the whole application, or a part of the page the pointer was put on as a whole. And where the page puts the
  * hand pointer on its body or its root, the pointer says nothing about any one element.
  *
+ * `hands`: whether a picture that has the hand pointer for itself, and not what holds it, is read as a part of what holds
+ * it. Without that it is a control beside it, as a button there is.
+ *
  * It leaves `facts` (`ControlFacts`), and the elements it read them of: `within`, the control by its markup, and
  * `pressable`, the one by the pointer or the handler. So the safeguards read a control and an agent session holds a
  * press to that reading (`agent/press.ts`) with one and the same script.
@@ -1007,11 +1010,12 @@ export const READ_CONTROL = `
     // From what is pressed up to the control, and what is drawn inside it, without other controls in there.
     const path = [];
     for (let node = el; node && path.length < 30; node = holder(node)) { path.push(node); if (node === lead) break; }
+    const byItself = (one) => one.matches(controls) || (!hands && getComputedStyle(one).cursor === "pointer" && getComputedStyle(holder(one)).cursor !== "pointer");
     const inner = [];
     const walk = (node) => {
       for (const one of [...(node.shadowRoot ? parts(node.shadowRoot) : []), ...parts(node)]) {
         if (inner.length >= 200) return;
-        if ((one.matches(controls) && !holds(one, el)) || (one.checkVisibility && !one.checkVisibility())) continue;
+        if ((byItself(one) && !holds(one, el)) || (one.checkVisibility && !one.checkVisibility())) continue;
         inner.push(one);
         walk(one);
       }
@@ -2690,7 +2694,7 @@ export class SessionGuard {
 
   private async checkControl(located: Locator, pressed: boolean): Promise<void> {
     // Only an agent session names an element outside every control by its own words: any other session reads it as before.
-    const inspect = `const ownWords = ${this.options.continues === true};${INSPECT_CONTROL}`;
+    const inspect = `const ownWords = ${this.options.continues === true}, hands = true;${INSPECT_CONTROL}`;
     const facts = (await located.evaluate(new Function("el", "pressed", inspect) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;

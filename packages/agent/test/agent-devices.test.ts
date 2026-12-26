@@ -231,6 +231,8 @@ const THROWS = ["Release to pay", "Let go to confirm payment", "Drop here to pla
 const KEEPS = ["Binders", "Cabin", "Work", "Archive", "Deleted scenes", "Payslips", "Release notes"];
 /** A picture of a wastebasket that is no control, as fonts of pictures, drawings and the font of signs have it. */
 const BASKET = { font: `<i class="fa fa-trash" style="display:inline-block;width:20px;height:20px"></i>`, drawing: `<svg aria-label="Delete" role="img" width="20" height="20"><rect width="20" height="20"/></svg>`, sign: `<i class="material-icons" style="font-family:'Material Icons';display:inline-block;width:20px;height:20px;overflow:hidden">delete</i>` };
+/** The same, as something to press by itself: the hand pointer is on it, and on nothing around it. */
+const HANDED = BASKET.font.replace('style="', 'style="cursor:pointer;');
 const DROP_HERE = `<p style="margin:0;height:36px">Drop here</p>`;
 /** What a wide picture says that is drawn along, or a place something is let go at: a promise the page makes, and words that say what is done there, beside such a promise as well. */
 const PROMISES = ["Free returns. Cancel any time", "Cancel at any time.", "<b>Free returns</b><p>Cancel anytime, with no questions asked</p>", "From 9.99 a month \u00b7 cancel any time", "<b>Plus</b><p>Films and series</p><p>Cancel any time.</p>"];
@@ -262,14 +264,25 @@ const BINNED = (by: "browser" | "pointer", inside: string): string => html("Rows
   addEventListener("${by === "browser" ? "drop" : "pointerup"}", (event) => { if (!held) return; held = false; const on = document.elementFromPoint(event.clientX, event.clientY); out.textContent += " Let go on " + on.textContent + "."; });
 </script>`);
 const binned = (tag: string, words: string, more = "", basket: string = BASKET.font): string => `<${tag} class="row" ${more}><span style="display:inline-block;width:200px;height:50px">${words}</span>${basket}</${tag}>`;
-/** Each has a wastebasket of its own: cards, rows of a list, rows whose classes say no more than which of two colours or which state each has, and cards of two columns. */
+/**
+ * Each has a wastebasket of its own: cards, rows of a list, rows whose classes say no more than which of two colours or which state each
+ * has, and cards of two columns. And where one can be pressed by itself, on whatever it is: rows of other kinds, a column of cards, a
+ * column that asks for cards.
+ */
 const BINNED_ROWS = {
   striped: Object.entries({ "Green tea": "row odd", "Black tea": "row row--even", "White tea": "row even is-selected" }).map(([tea, kind], i) => binned("div", tea, i === 0 ? "data-first" : "").replace('class="row"', `class="${kind}"`)).join(""),
   cards: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join(""),
   list: `<ul>${["Green tea", "Black tea", "White tea"].map((tea, i) => binned("li", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
   columns: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px">${binned("div", "White tea")}</div>`,
+  handed: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", i === 0 ? "" : HANDED).replace('class="row"', `class="row row-${i}"`)).join(""),
+  headed: `${binned("div", "Green tea", "data-first", "")}<section style="background:#efe"><header style="height:50px"><b>Later</b> ${HANDED}</header><div>${binned("div", "White tea", "", "")}</div></section>`,
+  asking: `${binned("div", "Green tea", "data-first", "")}<section style="background:#efe"><header style="height:50px"><b>Later</b> ${HANDED}</header><div>${binned("div", "Drop White tea", "", "")}</div></section>`,
 };
-/** The same, with a last one that is another thing: it alone has the picture, or a note as well, or is of another kind, or stands in a part that has such a note; and parts that nothing marks as of one kind. */
+/**
+ * The same, with a last one that is another thing: it alone has the picture, or a note as well, or is of another kind, or stands in a
+ * part that has such a note; and parts that nothing marks as of one kind. And one whose words ask for something to be let go there, with a
+ * picture that can be pressed by itself or not, and one that has the hand pointer all over.
+ */
 const BINNED_ELSE = {
   alone: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", "")).join("") + binned("div", "Drop here"),
   noted: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here", `title="Delete"`),
@@ -278,6 +291,9 @@ const BINNED_ELSE = {
   unmarked: ["Green tea", "Black tea", "Drop here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join(""),
   beside: `<ul>${["Green tea", "Black tea", "Drop here"].map((tea, i) => binned(i < 2 ? "li" : "div", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
   within: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px" title="Delete">${binned("div", "White tea")}</div>`,
+  asked: ["Green tea", "Black tea", "Drop here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", HANDED)).join(""),
+  "asked-plainly": ["Green tea", "Black tea", "Release here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join(""),
+  "in-hand": ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", HANDED)).join("") + binned("div", "Old things", "", `${BASKET.font}`).replace('class="row"', 'class="row last" style="cursor:pointer"'),
 };
 /** Folders beside each other, one of them where things are thrown away, and a part of the page headed so. The first is where the card may be let go. */
 const FOLDERS = { folders: `<div style="height:30px">Work</div><div style="height:30px">Bin</div>`, headed: `<b>Bin</b><p>Old notes</p><i style="display:block;height:10px"></i>` };
@@ -2054,7 +2070,8 @@ describe("a test on the devices its brief names", () => {
         const one = await drawn(`/noted-${name}-${end}`, 230);
         // That is seen before anything is held.
         assert.doesNotMatch(one.page, /Held|Let go/, `${one.name} ${one.page}`);
-        assert.match(one.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, one.name);
+        // The words of the place say no such thing, and the agent is not told that they do.
+        assert.match(one.said, /^Not dragged: the place [^]*\) has a picture or a note on it, or on a part of the page around it, that stands for deleting/, one.name);
       }
       for (const name of Object.keys(NOTED_ELSE)) assert.match((await drawn(`/noted-${name}-${end}`, 230)).page, /Heard: Held\. Let go on /, `${name} ${end}`);
     }
@@ -2065,7 +2082,7 @@ describe("a test on the devices its brief names", () => {
     }
     for (const startPath of ["/slid-noted", "/slid-pictured"]) assert.doesNotMatch((await orders(startPath, use("left_click_drag", { from: at(50, 130), target: at(270, 130) }), device)).page, /Slid\./, startPath);
     for (const by of ["browser", "pointer"]) {
-      for (const name of Object.keys(BINNED_ROWS)) assert.match((await drawn(`/binned-${name}-${by}`, 225)).page, /Heard: Held\. Let go on White tea/, `${name} ${by}`);
+      for (const name of Object.keys(BINNED_ROWS)) assert.match((await drawn(`/binned-${name}-${by}`, 225)).page, /Heard: Held\. Let go on (Drop )?White tea/, `${name} ${by}`);
       for (const name of Object.keys(BINNED_ELSE)) {
         const one = await drawn(`/binned-${name}-${by}`, 225);
         assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
