@@ -2010,7 +2010,7 @@ export class AgentBrowser {
     };
     const what = sentFor(request.method(), request.url(), body, out, from);
     if (what === undefined) return false;
-    this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what)}. It was not sent. Do not try that again.`, DECLINED.ruledOut);
+    this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what, from.gives)}. It was not sent. Do not try that again.`, DECLINED.ruledOut);
     return true;
   }
 

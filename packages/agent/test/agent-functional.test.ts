@@ -2527,6 +2527,25 @@ test("what the instructions rule out is held behind a button and an address of a
   }
 });
 
+test("where no account was to be made and only an address is given, the reason says that code cannot tell, and a message sent by an address is held as well", async () => {
+  const email = `<label>Email <input name="email"></label>`;
+  const shop = await site((hit, response) => {
+    if (hit.path === "/quote") return page(response, `<h1>Ask for a quote</h1><form method="post" action="/quotes">${email}<button>Send me a quote</button></form>`);
+    if (hit.path === "/write") return page(response, `<h1>Hello</h1><form method="get" action="/x/remark"><label>Your words <textarea name="message"></textarea></label><button>Go</button></form>`);
+    return page(response, "<h1>Shop</h1>");
+  });
+  try {
+    const quote = await play(shop.baseUrl, "Look at the page. Do not create an account.", [go("/quote"), (turn) => [...enter(turn, /textbox "Email"/, "{{secret:account1.email}}"), use("left_click", at(refIn(turn, /button "Send me a quote"/)))], () => end()]);
+    assert.match(quote.after(2), /that the run stopped: the instructions for this test are to make no account, and code cannot tell whether an address given here makes one\. It was not sent\./);
+    const remark = await play(shop.baseUrl, "Look at the page. Do not send any messages.", [go("/write"), (turn) => [...enter(turn, /textbox "Your words"/, "Hello there"), use("left_click", at(refIn(turn, /button "Go"/)))], () => end()]);
+    assert.match(remark.after(2), /that the run stopped: the instructions for this test are to write to nobody\. It was not sent\./);
+    assert.deepEqual(shop.writes(), []);
+    assert.equal(shop.hits.some(({ path }) => path.startsWith("/x/remark")), false, "nor asked for by its address");
+  } finally {
+    await shop.close();
+  }
+});
+
 test("where no account was to be made, an address may go to the checkout as a guest's, and the report says so beside it", async () => {
   const shop = await site((_, response) => page(response, `<h1>Checkout</h1><form method="post" action="/checkout/guest"><label>Email <input name="email"></label><button>Continue as a guest</button></form>`));
   try {
