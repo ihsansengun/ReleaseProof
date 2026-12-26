@@ -1070,11 +1070,12 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   instructions is not entered, for it may be a real person's, unless its own sentence has it tried and refused ("check
   that abc is refused"). That one is refused is not enough: people report that of their own.
 - *Limits.* 3 accounts and 20 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
-  the agent is told in one sentence, and the test goes on. The bound on what a page sends by itself (200) still ends
+  the agent is told in one sentence, and the test goes on. So is a request too large to be read. The bound on what a page sends by itself (200) still ends
   the run. An account is one the website was given, by a made-up address or by a user name with a password, and counts
   once something was sent. A GraphQL query sent with POST is a read and counts for nothing. What one that is sent by a
-  number asks for cannot be read: it counts once for each number where an action set it off, and not where the page asks
-  it by itself, and it is told of as not known. A form the website sends on to a second address is one
+  number asks for cannot be read, and it is told of as not known. A form sent so counts each time. Any other counts once
+  for each number where an action set it off, and not where the page asks it by itself; the same number goes out on no
+  more than 20 presses, and the record says how often it went (`times`). A form the website sends on to a second address is one
   form, and both addresses are in the record.
 - *What is refused.* Deleting, removing, cancelling, sending to other people, a payment outside a provider's test
   mode, a card number no provider publishes and a foreign e-mail address, by the code that always refused them. In
@@ -1082,7 +1083,8 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   - *A deletion* is read where a request says what it does: the button that sends a form, a field for a deed
     (`action=delete`), a field at the top whose name begins with one, a part of the address, a list or a basket that is
     cleared, a line that is set to nought (`asksToDelete`); not in a text or a title. An address is not opened where it
-    has a word for deleting and says of which thing, by a number or a key (`deletesWhenOpened`). A page whose title is
+    has a word for deleting, or for calling off, closing or making void, and says of which thing, by a number or a key
+    (`deletesWhenOpened`). A page whose title is
     about removing something and whose address has a number reads the same, and is not opened either.
   - *A control* is read by the words on it and by what every picture in it is called: a bin beside a word says that it
     deletes. A payment logo is no deed.
@@ -1092,8 +1094,10 @@ holds for it, and a read-only test is told and does exactly what it did before. 
     another person's e-mail address where the test typed it, where its field says to whom something goes, or where words
     that the test typed go along (`writesToStranger`). A page for that is known by the link that led to it, by its own
     heading, or as the next step that its script drew. It may be looked at, and nothing is sent from it that an action
-    sets off, but to sign in or up, where no message goes along, and to fill the basket. A delivery is no message, and the website's own service, its support,
-    its general mailboxes and a guest's own address pass.
+    sets off, but to sign in or up, where no message goes along, and to fill the basket. A delivery is no message, and the
+    website's own service, its support, its general mailboxes and a guest's own address pass. Where only a heading, a
+    name or a field speaks of somebody, the agent and the report are told that code cannot tell whether that is the
+    company itself or a person.
   - *A link.* One that only runs a script is the button it is. One to a place on its own page is not pressed where its
     words speak of any of this or of what the instructions rule out: the agent is told to scroll there.
 - *Nothing is sent twice by the run.* One browser, whatever `--browsers` says. No second look from a clean browser,
@@ -1107,7 +1111,11 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   forms as well (`agent/ruled-out.ts`). Where it sees a ban and cannot tell whether a case or the whole test is meant,
   it holds one on ordering and paying, unless the same is asked for elsewhere; any other is not held, and the agent and
   the report are told of it. What either read is held at the control, by its words, and at the request, by its address
-  and the operation it names. The report says what was held, and on which words. With the order alone ruled
+  and the operation it names. Two are also held by what a request gives, whatever its button and its address are called.
+  With no account to be made, none gives the website one of the test's people, but to sign in, or where an address alone
+  is given for something else, such as an order as a guest: the report then says so beside it. With no message to be
+  sent, no step sends one that takes a message along. The agent and the report are told what was ruled out and on which words, and that code
+  holds the usual buttons and requests for it and cannot know every one. With the order alone ruled
   out ("go through the checkout, do not place the order") the way there is open and its last step is held.
 - *Live connections.* Where the run sees a page open a WebSocket it closes it, since what goes over one is in no
   record. The page works otherwise, and the agent and the report say so.
@@ -1115,7 +1123,8 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   (`safeguards.created`). `agent.changed` says it by step: each account by its placeholder, each form, each other
   change, and what the pages sent by themselves. Each has how the website took it: `answered`, `error` (a status of
   400 or more), or `tried`, where no answer was seen. The report has a section on it. Where the record is
-  empty it says that of the record, and where something may have been changed beside it, it says so (`notKnown`).
+  empty it says that of the record, and where something may have been changed beside it, it says so (`notKnown`). An
+  action the run declined is said at the top of the report as well: what would have followed is not tested.
 
 What it does not do yet: take anything out of a basket or remove what it made, confirm an e-mail address, pay in a
 provider's own frame, use an application whose data comes from another address, or answer the browser's own question
