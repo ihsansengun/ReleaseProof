@@ -313,8 +313,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    buttons. Where they have pictures, it is where the browser does the dragging, and not where the page moves the row
    itself, or a copy of it, along with the pointer: the picture on that lies at the place by then. To press a folder of
    such a name only opens it, and that is left as it was. "Cancel any time" is a promise of the page, and counts for
-   nothing in a line that holds only that, a price and other promises ("No contract, cancel any time"). With any other
-   word in the line it counts, and it does where a line beside it asks for something to be slid or dropped.
+   nothing where all that is written there is that, a price and other promises ("No contract, cancel any time"). With
+   any other word there it counts.
 
    Where any of what stands there deletes, pays or the like, the end is kept from the page
    from the moment the place says so. What the page did while the thing was being moved is done by then, and a place

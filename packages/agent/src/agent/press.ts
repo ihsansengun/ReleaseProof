@@ -102,13 +102,10 @@ const gate = (channel: string, bell: string): string => `(() => {
     return now.holds(now.part, was.part) || now.holds(was.part, now.part) || (label !== null && label.control === was.el);
   });
   /**
-   * Which of these lines say that something is done where they stand. A promise of the page (\`PROMISE\`) says no such thing, unless
-   * a line there asks for something to be slid or dropped (\`beside\`: all that is written there): then it may be what that does.
+   * Which of these lines say that something is done where they stand. Where all that is written there (\`beside\`) is what a page
+   * promises (\`PROMISE\`), none does. With any other word there, a promise may be of what is done by letting go, and is read as the rest is.
    */
-  const deeds = (lines, beside = lines) => {
-    const asked = beside.some((line) => /\\b(slid(e|ing)|swip(e|ing)|drag|pull|push|drop|release|let\\s+go)\\b/i.test(line));
-    return alarms({ said: { own: lines.filter((line) => asked || !${PROMISE}.test(line)), around: [] } }).own;
-  };
+  const deeds = (lines, beside = lines) => (beside.every((line) => !/[^\\s]/.test(line) || ${PROMISE}.test(line)) ? [] : alarms({ said: { own: lines, around: [] } }).own);
   const written = (now) => [...now.said.own, ...now.said.around];
   const quiet = (now) => deeds(written(now)).length + now.alarms.form.length === 0;
 
