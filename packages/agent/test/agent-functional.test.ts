@@ -1407,6 +1407,25 @@ test("a control that says only by its note, by its picture or by the words it sh
   }
 });
 
+test("a booking is sent with the days that were meant, typed or set, and a day the field does not take is told before anything is sent", async () => {
+  const hotel = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Booked</h1>" : `<h1>Rooms</h1><form method="post" action="/book"><label>Arrival <input type="date" name="arrival" required aria-label="Arrival"></label><label>Departure <input type="date" name="departure" required aria-label="Departure"></label><button>Book the room</button></form>`));
+  const at = await browserOn(hotel.baseUrl, { limits: functional() });
+  try {
+    const field = async (name: string) => ({ type: "ref", ref: await at.refOf(name, new RegExp(`"${name}"`)) });
+    await at.browser.run("left_click", { target: await field("Arrival") });
+    assert.match(wordsOf(await at.browser.run("type", { text: "2027-01-04" })), /The field now holds 2027-01-04\./);
+    const other = await at.browser.run("form_input", { target: await field("Departure"), value: "08/01/2027" });
+    assert.equal(other.error, true);
+    assert.match(wordsOf(other), /Not entered: this field takes a date written as 2027-01-31, and nothing else\./);
+    assert.equal((await at.browser.run("form_input", { target: await field("Departure"), value: "2027-01-08" })).error, false);
+    assert.equal((await at.click("Book the room")).error, false);
+    assert.deepEqual(hotel.writes().map(({ path, body }) => `${path} ${body}`), ["/book arrival=2027-01-04&departure=2027-01-08"]);
+  } finally {
+    await at.close();
+    await hotel.close();
+  }
+});
+
 /** Links that lead nowhere of their own and act by a script, each as a website may write one; and links that are links. */
 const SCRIPT_LINKS = `<h1>Shop</h1><a href="#" onclick="fetch('/done/1', { method: 'POST' }); return false">Place order</a> <a href="javascript:void(0)" onclick="fetch('/done/2', { method: 'POST' })">Buy now</a>
   <a href="#ask" onclick="fetch('/done/3', { method: 'POST' }); return false">Invite Anna</a> <a href="" onclick="fetch('/done/4', { method: 'POST' }); return false">Share by e-mail</a> <a href="#/ask" onclick="fetch('/done/5', { method: 'POST' }); return false">Contact the seller</a>
