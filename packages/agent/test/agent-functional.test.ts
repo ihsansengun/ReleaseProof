@@ -847,6 +847,37 @@ test("the fields a framework numbers as it calls a function of its server are re
   assert.equal(asks({ "2_quantity": "0", "2_productId": "5", name: "Tea" }), false);
 });
 
+test("on a page whose forms are handed to functions of the server, taking the last of a thing out of a list is stopped, and changing how many goes through", async () => {
+  // As React sends it: the data first asked for under "0", and the fields of the form with the number of what it stands for.
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "ok" : `<h1>Basket</h1>
+    <form><input type="hidden" name="productId" value="5"><label>How many <input name="quantity" value="1"></label><button>Update</button></form>
+    <form><input type="hidden" name="id" value="5"><label>State <select name="status"><option>open</option><option>deleted</option></select></label><button>Set</button></form>
+    <script>for (const form of document.forms) form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const sent = new FormData();
+      new FormData(form).forEach((value, name) => sent.append("_1_" + name, value));
+      sent.append("0", '["$K1"]');
+      fetch("/basket", { method: "POST", headers: { "next-action": "40ff" }, body: sent });
+    });</script>`));
+  const at = await browserOn(shop.baseUrl);
+  try {
+    const field = async (name: RegExp, query: string, value: string) => assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(query, name) }, value })).error, false);
+    await field(/textbox "How many"/, "How many", "2");
+    await at.click("Update");
+    await field(/textbox "How many"/, "How many", "0");
+    await at.click("Update");
+    await field(/combobox "State"/, "State", "deleted");
+    await at.click("Set");
+    await field(/combobox "State"/, "State", "open");
+    await at.click("Set");
+    assert.deepEqual(shop.writes().map(({ body }) => /name="_1_(quantity|status)"\s+(\w+)/.exec(body)?.slice(1)), [["quantity", "2"], ["status", "open"]], "nothing else did");
+    assert.deepEqual(at.session.guard!.refusedRequests().kept.map(({ why }) => why), Array(2).fill("would delete or cancel"));
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
 // ---- nobody's address but the test's own --------------------------------------------------------------------------
 
 test("the addresses a write carries are read out of it as they are written there, and a general mailbox of the website's own is told from a person's", () => {
