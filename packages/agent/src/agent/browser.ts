@@ -154,10 +154,10 @@ class Failed extends Error {
   }
 }
 
-/** Said once of a page that is there for writing to somebody, by the link that led to it or by its heading, in a functional test. */
+/** Said once of a page that is there for writing to somebody, by the link that led to it or by its heading, in a functional test. Of whom it is, it says no more than is known. */
 const TO_SOMEBODY = {
-  link: "That link is there for writing to somebody else. From the page it led to nothing is sent, but to sign in or to fill the basket, for as long as the window is on that page: look at it, and go on from there.",
-  heading: "This page is there for writing to somebody else, as its heading says. Nothing is sent from it, but to sign in or to fill the basket, for as long as the window is on it: look at it, and go on from there.",
+  link: "That link is there for writing to somebody, and code cannot tell whether that is the company itself or a person. From the page it led to nothing is sent, but to sign in or to fill the basket, for as long as the window is on that page: look at it, and go on from there.",
+  heading: "By its heading this page is there for writing to somebody, and code cannot tell whether that is the company itself or a person. Nothing is sent from it, but to sign in or to fill the basket, for as long as the window is on it: look at it, and go on from there.",
 };
 
 /** What a page that may still hold what was drawn on it (`AgentBrowser.heldIn`) hears nothing of. Every other step is refused until it is loaded again. */

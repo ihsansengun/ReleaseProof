@@ -861,7 +861,7 @@ test("a message to somebody by a user name or a number is known by its fields, a
   try {
     await go("anna_k");
     assert.deepEqual(shop.writes(), []);
-    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would send something to another person").length, 1);
+    assert.equal(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "writes to somebody, who may be the company itself or a person").length, 1);
     await go("support");
     assert.deepEqual(shop.writes().map(({ path }) => path), ["/api/threads"]);
   } finally {
@@ -927,7 +927,7 @@ test("a guest's own form is used; a control that names somebody to write to and 
     await fill("User name", "anna");
     await fill("Mobile number of your friend", "07700 900123");
     await fill("Recipient", "Anna");
-    for (const name of ["Bring one along", "Go ahead", "Go", "Text the link", "Pass it on"]) assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this form would send to (an address the run did not make|somebody else)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
+    for (const name of ["Bring one along", "Go ahead", "Go", "Text the link", "Pass it on"]) assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: (this form would send to somebody else\. This run sends nothing to anyone|by its fields this form says to whom it goes, and code cannot tell whether that is the company itself or a person\. This run writes to no person)\. Nothing was done\.$/m, name);
     // Whatever it does by itself: what is sent by the next press is not told from anything else that is sent there.
     for (const name of ["Invite the seller", "Message the seller", "Contact agent"]) assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this control would send something to another person \(an invitation, a share, a message to someone else\)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
     assert.equal(await at.session.page.locator("#box").isVisible(), false);
@@ -976,12 +976,12 @@ test("a form is read with its own heading and name, and one for writing to someb
   try {
     for (const name of Object.keys(HELD)) {
       await at.browser.run("navigate", { url: `/${name}` });
-      assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this form (is there for writing to somebody else, as its heading or its name says|would send to somebody else)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
+      assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: by its (heading or its name this form is there for writing to somebody|fields this form says to whom it goes), and code cannot tell whether that is the company itself or a person\. This run writes to no person\. Nothing was done\.$/m, name);
     }
     // A button by itself says it with its own words.
     for (const name of ["Ask Anna", "Ask the vendor"]) {
       await at.browser.run("navigate", { url: `/${name}` });
-      assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this control would send something to another person/m, name);
+      assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: by its words this control writes to somebody, and code cannot tell whether that is the company itself or a person\. This run writes to no person\. Nothing was done\.$/m, name);
     }
     assert.deepEqual(shop.writes(), []);
     // What is there to be written in can be looked at, and what is open can be closed.
@@ -1033,7 +1033,7 @@ test("a delivery, a journey, a leave request, a search, a quote and a profile ar
 });
 
 /** What a form is told on such a page. */
-const NOT_SENT = /^Refused by a safeguard: this page is there for writing to somebody else, as its heading or the link that led to it says, and nothing is sent from it but to sign in or to fill the basket\. Nothing was done\.$/m;
+const NOT_SENT = /^Refused by a safeguard: by its heading or the link that led to it this page is there for writing to somebody, and code cannot tell whether that is the company itself or a person\. Nothing is sent from it but to sign in or to fill the basket\. Nothing was done\.$/m;
 
 test("from a page that a link to write to somebody opened nothing is sent but to sign in and for the basket, until the window leaves it", async () => {
   const box = (rest: string) => `<label>Message <textarea name="message" id="m"></textarea></label>${rest}`;
@@ -1052,7 +1052,7 @@ test("from a page that a link to write to somebody opened nothing is sent but to
   const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
   const sent = () => shop.hits.filter(({ method }) => method === "POST").map(({ path }) => path);
   const fill = async (name: string, value: string) => assert.equal((await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(name, new RegExp(`textbox "${name}`)) }, value })).error, false, name);
-  const TOLD = /That link is there for writing to somebody else\. From the page it led to nothing is sent, but to sign in or to fill the basket, for as long as the window is on that page: look at it, and go on from there\./;
+  const TOLD = /That link is there for writing to somebody, and code cannot tell whether that is the company itself or a person\. From the page it led to nothing is sent, but to sign in or to fill the basket, for as long as the window is on that page: look at it, and go on from there\./;
   try {
     assert.match(wordsOf(await at.click("Contact seller", "link")), TOLD);
     await fill("Message", "Does it hold half a litre?");
@@ -1069,7 +1069,7 @@ test("from a page that a link to write to somebody opened nothing is sent but to
     await at.click("Is it still there");
     await at.session.page.waitForTimeout(150);
     assert.deepEqual(sent(), []);
-    assert.deepEqual(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "would send something to another person").map(({ address }) => new URL(address).pathname), ["/api/enquiry", "/api/basket", "/api/ready"]);
+    assert.deepEqual(at.session.guard!.refusedRequests().kept.filter(({ why }) => why === "writes to somebody, who may be the company itself or a person").map(({ address }) => new URL(address).pathname), ["/api/enquiry", "/api/basket", "/api/ready"]);
     // What carries nothing of it goes on, and so does everything once the page is left.
     await at.click("Add the mug");
     await at.session.page.waitForTimeout(150);
@@ -1112,7 +1112,7 @@ test("a page for writing to somebody is known by its heading as well, and the ne
   const accounts = madeUpAccounts();
   const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
   const sent = () => shop.writes().map(({ path }) => path);
-  const TOLD = /This page is there for writing to somebody else, as its heading says\. Nothing is sent from it, but to sign in or to fill the basket, for as long as the window is on it: look at it, and go on from there\./;
+  const TOLD = /By its heading this page is there for writing to somebody, and code cannot tell whether that is the company itself or a person\. Nothing is sent from it, but to sign in or to fill the basket, for as long as the window is on it: look at it, and go on from there\./;
   const click = async (name: string, role = "button") => {
     const done = await at.click(name, role);
     await at.session.page.waitForTimeout(120);
@@ -2493,6 +2493,34 @@ test("an action the run declined is said at the top of the report as well, and n
     const reads = await play(shop.baseUrl, "Look at the basket.", [look, press("Remove"), () => end()], { settings: { scope: "read_only", writes: "none", testAccounts: "none" } });
     assert.equal(reads.report.agent.declined.length > 0, true, "it declined one as well");
     assert.doesNotMatch(top(reads.text), /It declined/);
+  } finally {
+    await shop.close();
+  }
+});
+
+test("of a form that may go to the company itself or to a person the report says that, and of one that does go to a person what it always said", async () => {
+  const text = `<label>Your message <textarea name="text">Hello</textarea></label>`;
+  const shop = await site((hit, response) => page(response, hit.path === "/hr" ? `<h1>Jobs</h1><section><h2>Contact Anna</h2><form method="post" action="/a">${text}<button>Send it</button></form></section>`
+    : hit.path === "/to" ? `<h1>Write to us</h1><form method="post" action="/b"><label>To <input name="to_id" value="7"></label>${text}<button>Send it</button></form>`
+    : hit.path === "/script" ? `<h1>Write to us</h1><button onclick="fetch('/c', { method: 'POST', body: JSON.stringify({ recipient: 'anna', message: 'Hello there' }) })">Send it</button>`
+    : hit.path === "/mail" ? `<h1>Write to us</h1><form method="post" action="/d"><input type="hidden" name="_to" value="boss@mugs.example">${text}<button>Send it</button></form>`
+    : `<h1>Mugs</h1><form method="post" action="/e"><button>Invite a friend</button></form>`));
+  const refusedAt = async (path: string, button: string) => {
+    const { text: said, report } = await play(shop.baseUrl, "Look at the page.", [go(path), press(button), () => end()]);
+    return { said, declined: report.agent.declined.map(({ words }) => words) };
+  };
+  const EITHER = "A safeguard stopped one of the run's actions (it refused an action that writes to somebody, where code cannot tell whether that is the company itself or a person).";
+  try {
+    for (const path of ["/hr", "/to"]) {
+      const { said, declined } = await refusedAt(path, "Send it");
+      assert.deepEqual(declined, [EITHER], path);
+      assert.doesNotMatch(said, /another person/, path);
+    }
+    const script = await refusedAt("/script", "Send it");
+    assert.match(script.said, /^- POST .*\/c"? \(fetch\): writes to somebody, who may be the company itself or a person$/m);
+    assert.deepEqual((await refusedAt("/mail", "Send it")).declined, ["A safeguard stopped one of the run's actions (it refused an e-mail address the run did not make)."]);
+    assert.deepEqual((await refusedAt("/", "Invite a friend")).declined, ["A safeguard stopped one of the run's actions (it refused an action that sends something to another person)."]);
+    assert.deepEqual(shop.writes(), []);
   } finally {
     await shop.close();
   }

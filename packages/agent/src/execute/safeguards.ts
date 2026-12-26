@@ -184,6 +184,10 @@ export const INTERFERENCE = {
 } as const;
 export type InterferenceKind = keyof typeof INTERFERENCE;
 
+/** Whom something is written to where only a heading, a name or a field speaks of somebody: what is refused then is not said to go to another person, which code does not know. */
+const WHO = "whether that is the company itself or a person";
+const TO_WHOM = `an action that writes to somebody, where code cannot tell ${WHO}`;
+
 /** One interference, by its kind only: never a body, a typed value or a page's text. */
 export type Interference = {
   kind: InterferenceKind;
@@ -1768,6 +1772,8 @@ export const TO_OTHERS = /\b(invite|invitations?|refer(\s+a)?\s+friends?|tell\s+
 /** A field for someone else's address. */
 const OTHERS_ADDRESS = /\b(friends?|recipients?|invitees?|colleagues?|referr?als?|share\s+with|send\s+to|to\s+e-?mail|their\s+e-?mail|guests?)\b/i;
 const ADDRESS_FIELD = /\be-?mail\b/i;
+/** Of those, one that is somebody's whom the visitor knows, and no part of the website's own company. */
+const SOMEBODYS = /\b(friends?|invitees?|colleagues?|referr?als?|share\s+with|their\s+e-?mail|guests?)\b/i;
 
 // ---- to whom something goes: an agent's own test that may change the website (`SessionGuard.mayChange`) ------------
 
@@ -1862,7 +1868,7 @@ const asSent = (text: string): string[] => [text, Buffer.from(text, "utf8").toSt
 const GUEST = /\bguests?\b/i;
 const SOMEBODYS_GUEST = /\bguests\b|\b(your|their|other|additional|extra|each|every|another|invited?)\s+guest\b|\bguest'?s\s+(e-?mail|name|address|phone)\b/i;
 /** A field for the name of whoever a message goes to. */
-const TO_WHOM = /^(to|send\s*to|receivers?|addressee|user\s?name)\b|\brecipients?\b|\buser\s?name\b/i;
+const TO_WHOM_FIELD = /^(to|send\s*to|receivers?|addressee|user\s?name)\b|\brecipients?\b|\buser\s?name\b/i;
 /** The same, in a field that is not seen: a user name there is most often the visitor's own. */
 const TO_WHOM_UNSEEN = /^(to|recipients?|receivers?|addressees?)\b/i;
 /** A field for what a message says. */
@@ -1892,7 +1898,7 @@ function goesToSomebody(fields: ControlFacts["fields"], ours: (value: string) =>
   const writes = seen.some(({ type, text }) => MESSAGE_FIELD.test(text) || (type === "textarea" && !OF_ONESELF.test(text)));
   // Put there by the page: the member whose page the form was opened from.
   if (writes && fields.some(({ type, text, value }) => type === "hidden" && TO_WHOM_UNSEEN.test(words(text).trim()) && value.trim() !== "" && !ours(value))) return true;
-  return writes && seen.some(({ type, text, value }) => type !== "select" && type !== "textarea" && TO_WHOM.test(text) && value.trim() !== "" && !ours(value));
+  return writes && seen.some(({ type, text, value }) => type !== "select" && type !== "textarea" && TO_WHOM_FIELD.test(text) && value.trim() !== "" && !ours(value));
 }
 /** A control that pays, or a place that does, whatever is done for it: "Pay now", "Slide to pay", "Drop here to pay". */
 const PAYS = /^\s*((slide|swipe|drag|pull|push|move|drop|release|let\s+go)(\s+\S+){0,5}?\s+to\s+)?(pay(\s+now)?|pay\s+\S+|place\s+(your\s+|my\s+|the\s+)?order|complete\s+(your\s+|my\s+|the\s+)?(order|purchase|payment)|confirm\s+(and|&)\s+pay|confirm\s+(your\s+|my\s+|the\s+)?(order|payment|purchase)|submit\s+(your\s+|my\s+|the\s+)?(order|payment)|make\s+(a\s+)?payment|buy\s+now|purchase)\b/i;
@@ -2065,7 +2071,7 @@ export type RefusedRequest = {
   resourceType: string;
   ownSite: boolean;
   unread: boolean;
-  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "would send something to another person" | "holds an e-mail address this run did not make" | "a limit on writes was reached";
+  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "writes to somebody, who may be the company itself or a person" | "holds an e-mail address this run did not make" | "a limit on writes was reached";
   /** The window's address as the request was refused, whole: for telling the agent which page that was. In no report. */
   on: string;
 };
@@ -2697,13 +2703,14 @@ export class SessionGuard {
 
   /**
    * Refuses the action about to be taken: nothing is done, and the scenario ends as couldn't test. What the run would
-   * see after an action it meant to take and could not would say nothing about the requirement.
+   * see after an action it meant to take and could not would say nothing about the requirement. `what`: what an agent's
+   * report says was refused, where the kind alone would say more than is known.
    */
-  private refuse(kind: InterferenceKind, why: string): never {
+  private refuse(kind: InterferenceKind, why: string, what: string = INTERFERENCE[kind]): never {
     this.interference.push({ kind, ...this.where(), ...(this.tool ? { tool: this.tool } : {}) });
     if (this.options.continues) {
       // Kept for the report beside the actions refused for a human check or a payment: what was not done is said.
-      this.decline({ kind: "safeguard-interfered", detail: `it refused ${INTERFERENCE[kind]}` });
+      this.decline({ kind: "safeguard-interfered", detail: `it refused ${what}` });
       throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
     }
     const stop = this.end(this.stopOf("safeguard-interfered", `it refused ${INTERFERENCE[kind]}`));
@@ -3077,7 +3084,7 @@ export class SessionGuard {
     if (asks && !loads) return this.read(route, request, url, body, sent);
     // On a page for writing to somebody, whichever control or script sends it, and whoever wrote what it holds.
     if (this.onPageToSomebody() && !this.mayGoFrom(url, body, acted || loads)) {
-      this.noteRefused(url, method, type, "would send something to another person");
+      this.noteRefused(url, method, type, "writes to somebody, who may be the company itself or a person");
       this.interfere("sends-to-others", sent, type);
       return route.abort("blockedbyclient");
     }
@@ -3088,7 +3095,7 @@ export class SessionGuard {
       return route.abort("blockedbyclient");
     }
     if (this.mayChange && (acted || loads) && writesToSomebody(url, body, (value) => this.isOurs(value))) {
-      this.noteRefused(url, method, type, "would send something to another person");
+      this.noteRefused(url, method, type, "writes to somebody, who may be the company itself or a person");
       this.interfere("sends-to-others", sent, type);
       return route.abort("blockedbyclient");
     }
@@ -3744,7 +3751,8 @@ export class SessionGuard {
     const adds = this.mayChange ? facts.adds.map((text) => words(ofControl(text))) : [];
     const saysPays = says.some((name) => PAYS.test(name));
     const host = new URL(this.origin).hostname;
-    const namesSomebody = says.some((name) => (this.mayChange ? writesToOne(name, host) : TO_OTHERS.test(name)));
+    const toOthers = says.some((name) => TO_OTHERS.test(name));
+    const namesSomebody = toOthers || (this.mayChange && says.some((name) => writesToOne(name, host)));
     const named = [...says, ...adds].some((name) => DESTRUCTIVE.test(name) && !CLEARS_A_FILTER.test(name) && !(DISMISS.test(name) && !posts));
     // Where it sends: a form's action is judged as a write is, by its path; a link only opens a page, which is a read
     // unless opening it acts (`actsWhenOpened`).
@@ -3765,7 +3773,7 @@ export class SessionGuard {
     // before the press. The place can be seen without one.
     if (this.mayChange && facts.toAPlace && !facts.submits && (named || namesSomebody || saysPays)) {
       const why = "this link leads to a place on this page, and by its words it may also delete, pay or send something to somebody as it is pressed. To see that place, scroll there (scroll_to or scroll).";
-      if (named || namesSomebody) this.refuse(named ? "deletes-or-cancels" : "sends-to-others", why);
+      if (named || namesSomebody) this.refuse(named ? "deletes-or-cancels" : "sends-to-others", why, named || toOthers ? undefined : TO_WHOM);
       this.decline({ kind: "real-payment", detail: "the step would press a link to a place on its page that speaks of paying" });
       throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
     }
@@ -3781,6 +3789,7 @@ export class SessionGuard {
       this.leadsToSomebody = pageOf(facts.href!) === here ? { to: withQuery(facts.href!), from: exactly } : { to: pageOf(facts.href!), from: here };
     }
     if ((namesSomebody && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
+      if (!toOthers && !TO_OTHERS.test(words(facts.formName))) this.refuse("sends-to-others", `by its words this control writes to somebody, and code cannot tell ${WHO}. This run writes to no person.`, TO_WHOM);
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
     const message = facts.fields.some(({ type, text, value }) => value.trim() !== "" && !["hidden", "submit", "button", "image", "reset", "checkbox", "radio", "select"].includes(type) && (type === "textarea" || MESSAGE_FIELD.test(words(text)) || this.toSomebody?.typed.includes(value)));
@@ -3790,18 +3799,21 @@ export class SessionGuard {
     // To sign in, to open a page, to close what is open and to put a thing into the basket write to nobody.
     if (this.mayChange && !plainLink && !(toBasket && !message) && !signs && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
       const headed = (await located.evaluate(new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits)) as string[];
-      if (headed.some((line) => writesToOne(line, host))) this.refuse("sends-to-others", "this form is there for writing to somebody else, as its heading or its name says. This run sends nothing to anyone.");
+      if (headed.some((line) => writesToOne(line, host))) this.refuse("sends-to-others", `by its heading or its name this form is there for writing to somebody, and code cannot tell ${WHO}. This run writes to no person.`, TO_WHOM);
     }
     if (facts.submits) {
-      const toOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));
+      const forOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));
       const strange = facts.fields.filter((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.mayReceive(address)));
       // In an agent's functional test the address of whoever sells a thing may go along with it, where nobody is written to.
       const beside = ({ type, text }: ControlFacts["fields"][number]): boolean => this.mayChange && type === "hidden" && !RECIPIENT.test(words(text)) && !ONLY_AN_ADDRESS.test(words(text).trim()) && !facts.fields.some((f) => f.type === "textarea" || (f.type !== "hidden" && MESSAGE_FIELD.test(words(f.text))));
       const foreign = strange.some((f) => !beside(f));
-      if ((toOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
-      if (this.mayChange && goesToSomebody(facts.fields, (value) => this.isOurs(value))) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
+      if ((forOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.", this.mayChange ? INTERFERENCE["foreign-address"] : undefined);
+      if (this.mayChange && goesToSomebody(facts.fields, (value) => this.isOurs(value))) {
+        if (facts.fields.some(({ text }) => SOMEBODYS.test(words(text)))) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
+        this.refuse("sends-to-others", `by its fields this form says to whom it goes, and code cannot tell ${WHO}. This run writes to no person.`, TO_WHOM);
+      }
       if (this.onPageToSomebody() && (message || (posts && !toBasket)) && !signs) {
-        this.refuse("sends-to-others", "this page is there for writing to somebody else, as its heading or the link that led to it says, and nothing is sent from it but to sign in or to fill the basket.");
+        this.refuse("sends-to-others", `by its heading or the link that led to it this page is there for writing to somebody, and code cannot tell ${WHO}. Nothing is sent from it but to sign in or to fill the basket.`, TO_WHOM);
       }
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
