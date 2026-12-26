@@ -3,6 +3,7 @@
 // says it sent is held against what arrived. A scripted model, and one real browser at a time.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import dns from "node:dns";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -1002,7 +1003,10 @@ test("a message to somebody by a user name or a number is known by its fields, a
   }
 });
 
-test("an action sends nothing that holds a stranger's address, and the website's own general mailbox passes", async () => {
+test("an action sends nothing that holds a stranger's address, and the website's own general mailbox passes", async (context) => {
+  // A browser knows every name under localhost, and not every machine does: this website's is answered here.
+  const lookup = dns.promises.lookup as (name: string, options: object) => Promise<unknown>;
+  context.mock.method(dns.promises, "lookup", (name: string, options: object) => lookup(name === "shop.localhost" ? "127.0.0.1" : name, options));
   const script = (name: string, to: string) => `<button onclick="fetch('/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: '${to}', text: 'A test' }) })">${name}</button>`;
   const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Team</h1>${script("One", "anna.real@company.com")}${script("Two", "info@shop.localhost")}${script("Three", "anna@shop.localhost")}
     <button onclick="fetch('/notes/bob%40company.com', { method: 'POST' })">Four</button><button onclick="fetch('/basket', { method: 'POST', body: JSON.stringify({ id: 5, seller: { email: 'anna.real@company.com' } }) })">Eight</button>
