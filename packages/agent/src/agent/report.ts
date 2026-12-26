@@ -418,13 +418,17 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
   if (agent.reachCutShort) lines.push(`The agent had answered every item when finish was held for that look. It was then asked to look over the rest of the site within reach, and the test ended before that look was done: ${line(agent.reachCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
   const saidNo = agent.siteRefused ?? 0;
+  const functional = report.safeguards?.scope === "functional";
+  // In a test that may change the website: an answer beside a check may rest on a step that was refused, which the agent alone would say.
+  const notDone = functional ? agent.declined.length : 0;
   if (agent.evidenceMayBeAffected) {
     const count = may.length + agent.refusedNotListedMay;
     if (count > 0) lines.push(`**This run's own limits may have changed what the page showed.** It refused ${many(count, "request")} that the page may depend on (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
     else if ((agent.dialogs ?? 0) > 0 || (agent.removedFeatureErrors ?? 0) > 0) lines.push(`**This run itself may have changed what the page showed.** ${[(agent.dialogs ?? 0) > 0 ? `It answered ${many(agent.dialogs ?? 0, "dialog")} of the page itself` : "", (agent.removedFeatureErrors ?? 0) > 0 ? `${(agent.dialogs ?? 0) > 0 ? "its" : "Its"} browser lacks a feature the page's script used` : ""].filter(Boolean).join(", and ")} (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
-    else if (saidNo === 0) lines.push(`**This run's own limits may have changed what the page showed.** It stopped something the page did by itself (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
+    else if (saidNo === 0 && notDone === 0) lines.push(`**This run's own limits may have changed what the page showed.** It stopped something the page did by itself (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
     if (saidNo > 0) lines.push(`**The website refused part of what the page asked for.** It answered ${many(saidNo, "request")} for data with 403 Forbidden, as a website may answer an automated browser. What is reported below may differ from what a visitor sees, and is not definite.`, "");
   }
+  if (notDone > 0) lines.push(`**This run's own limits may have changed what the page showed.** It declined ${many(notDone, "action")} of the agent (under "Limits this run met"), and what would have followed is not tested. What is reported below may differ from what a visitor sees, and is not definite.`, "");
   lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
   // A device nothing was looked at on is said before the answers are read: they say nothing of it.
   for (const { short, why } of unseenWords(agent)) lines.push(`**${short}** ${why}`, "");
@@ -493,7 +497,6 @@ export function renderAgentReport(report: AgentRunReport): string {
     }
   }
 
-  const functional = report.safeguards?.scope === "functional";
   if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed, ruledOut.map(({ what }) => what)));
 
   lines.push("## Limits this run met", "");

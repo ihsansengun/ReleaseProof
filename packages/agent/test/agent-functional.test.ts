@@ -2475,6 +2475,29 @@ test("the report gives the number of requests that really went out, where one of
   }
 });
 
+test("an action the run declined is said at the top of the report as well, and nothing there reads as passed", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Basket</h1><form method="post" action="/line/5"><button>Remove</button></form><form method="post" action="/order"><button>Order now</button></form><form method="post" action="/save"><button>Save</button></form>`));
+  const line = (count: string): RegExp => new RegExp(`^\\*\\*This run's own limits may have changed what the page showed\\.\\*\\* It declined ${count} of the agent \\(under "Limits this run met"\\), and what would have followed is not tested\\. What is reported below may differ from what a visitor sees, and is not definite\\.$`, "m");
+  const top = (text: string): string => text.slice(0, text.indexOf("## What was asked"));
+  try {
+    const one = await play(shop.baseUrl, "Take the mug out of the basket.", [look, press("Remove"), () => end("The mug is gone.")]);
+    assert.match(top(one.text), line("1 action"));
+    assert.doesNotMatch(top(one.text), /\bpassed\b|page did by itself/i);
+    // Refused at the press or as it was sent, by a ban or by a rule: each counts, and none of them was the page's own doing.
+    const two = await play(shop.baseUrl, "Look at the basket. Do not place an order.", [look, press("Remove"), look, press("Order now"), () => end()]);
+    assert.match(top(two.text), line("2 actions"));
+    assert.doesNotMatch(top(two.text), /page did by itself/);
+    const none = await play(shop.baseUrl, "Look at the basket.", [look, press("Save"), () => end()]);
+    assert.doesNotMatch(top(none.text), /own limits/);
+    // A read-only report is what it was.
+    const reads = await play(shop.baseUrl, "Look at the basket.", [look, press("Remove"), () => end()], { settings: { scope: "read_only", writes: "none", testAccounts: "none" } });
+    assert.equal(reads.report.agent.declined.length > 0, true, "it declined one as well");
+    assert.doesNotMatch(top(reads.text), /It declined/);
+  } finally {
+    await shop.close();
+  }
+});
+
 // ---- how the website took it, and what is said of that ------------------------------------------------------------
 
 const JOIN = `<h1>Join</h1><form method="post" action="/join"><label>Email <input name="email"></label><label>Password <input name="p" type="password"></label><button>Sign up</button></form>`;
