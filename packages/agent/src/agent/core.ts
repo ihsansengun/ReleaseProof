@@ -38,7 +38,7 @@ import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from ".
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
-import { BANS, RULED_OUT, ruledOutIn, ruledOutWords } from "./ruled-out.ts";
+import { BANS, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords } from "./ruled-out.ts";
 import { lanesOf, ofTheWhole, runTeam } from "./team.ts";
 import { Views, type View } from "./views.ts";
 
@@ -822,7 +822,8 @@ async function begin(options: AgentOptions): Promise<Begun | { over: AgentOutcom
   if (isFunctional(manifest)) {
     const { ruledOut: read = [], ...others } = brief;
     const held = ruledOutIn(options.instructions, read.map((one) => one.what)).map((what) => read.find((one) => one.what === what) ?? { what });
-    brief = { ...others, ...(held.length > 0 ? { ruledOut: held.map(({ what, words }) => ({ what, ...(words === undefined ? {} : { words: asRead(words) }) })) } : {}) };
+    const perhaps = perhapsRuledOut(options.instructions, held.map((one) => one.what));
+    brief = { ...others, ...(held.length > 0 ? { ruledOut: held.map(({ what, words }) => ({ what, ...(words === undefined ? {} : { words: asRead(words) }) })) } : {}), ...(perhaps.length > 0 ? { ruledOutPerhaps: perhaps } : {}) };
   }
   return { brief, start, startedAt, briefMs: Date.now() - briefAsked, notBegun };
 }
@@ -1687,7 +1688,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
             `- Submitting forms: ${brief.noFormSubmission && brief.noLookups ? "not allowed by the instructions. Before the test began, they were also read as ruling out searching, sorting or filtering, so code lets no form through, a search, a sort and a filter included. Keep to what the instructions say: where an item needs one of those, answer could_not_tell and say why." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : `not ruled out by the instructions${functional ? ". Code still refuses what no test of this kind may do" : "; the run's own limits still refuse anything that would change the site"}.${brief.noLookups ? " Before the test began, the instructions were read as ruling out searching, sorting or filtering, so code holds back a form that looks something up (a search, a sort, a filter). Keep to what they say: where an item needs one of those, answer could_not_tell and say why." : ""}`}`,
             ...(functional && brief.noFormSubmission ? ["- So code sends nothing that would change the site: no sign-up, no sign-in, no purchase, and nothing into a basket."] : []),
             ...brief.otherLimits.map((limit) => `- ${limit}`),
-            ...ruledOut.map((one) => `- Held by code, as the instructions ask for it: ${ruledOutWords(one)}.`),
+            ...ruledOut.filter((one) => !brief.ruledOutUnfound?.includes(one)).map((one) => `- Held by code, as the instructions ask for it: ${ruledOutWords(one)}.`),
+            ...(brief.ruledOutUnfound ?? []).map((one) => `- Held by code, though the words named for it were not found in the instructions: ${ruledOutWords(one)}.`),
+            ...(brief.ruledOutPerhaps ?? []).map((one) => `- Perhaps ruled out as well, in a case or in part, and not held by code: ${ruledOutWords(one)}. Keep to what the instructions say of it.`),
             "",
             ...(functional ? [...accountWords(accounts), ""] : []),
             ...windowWords(brief, mostFresh()),

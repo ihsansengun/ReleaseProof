@@ -17,7 +17,7 @@ import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/bro
 import { changedNothing, changedOf, doesSomething, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
+import { perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
 import { endCapture } from "../src/execute/capture.ts";
@@ -1446,6 +1446,37 @@ const RULED: readonly (readonly [string, readonly RuledOut[]])[] = [
   ["Do not under any circumstances place an order.", ["purchase"]],
   ["Do not press `Place order`.", ["purchase"]],
   ["When you reach the payment page, do not place the order.", ["purchase"]],
+  // Ordering and paying are held also where code cannot tell whether a case, a thing or the whole test is meant.
+  ["Check that the checkout works without placing an order.", ["purchase"]],
+  ["Verify that you can reach the payment page without placing an order.", ["purchase"]],
+  ["Make sure that the basket total is right without buying anything.", ["purchase"]],
+  ["When testing the checkout, do not place an order.", ["purchase"]],
+  ["If a cookie banner appears, accept it, and never place an order.", ["purchase"]],
+  ["If the shop asks for an address use a made-up one, but do not place an order.", ["purchase"]],
+  ["If the shop is live, do not place an order.", ["purchase"]],
+  ["Do not place an order, unless the test card is taken.", ["purchase"]],
+  ["Do not place an order, if the shop is live.", ["purchase"]],
+  // To read something is no word of the website's, and neither is what somebody who gives the task says.
+  ["Read the notice, do not sign up.", ["account"]],
+  ["Check the product title, do not order anything.", ["purchase"]],
+  ["Look at the price and the text, do not add anything to the basket.", ["basket"]],
+  ["Check what the banner says, do not order anything.", ["purchase"]],
+  ["The rules say: do not order anything.", ["purchase"]],
+];
+/** A ban that code sees and cannot be sure of, where it is not on ordering, or where ordering is asked for as well: it is told, and not held. */
+const PERHAPS: readonly (readonly [string, readonly RuledOut[], readonly RuledOut[]])[] = [
+  ["See if the menu works without adding anything to the basket.", [], ["basket"]],
+  ["Don't add the mug to the basket.", [], ["basket"]],
+  ["If the site is live, do not sign up.", [], ["account"]],
+  ["Where a form is shown, look at its labels; do not send any messages.", [], ["message"]],
+  ["Buy the cheapest item. If the page asks for real money, do not pay.", [], ["purchase"]],
+  ["Place an order with the test card. If the shop is live, do not place an order.", [], ["purchase"]],
+  // One that is held is not told of as one that may be.
+  ["Do not place an order. If the shop is live, do not order.", ["purchase"], []],
+  ["Do not sign up. If the shop is live, do not sign up or order.", ["account", "purchase"], []],
+  ["The banner reads: do not sign up.", [], []],
+  ["Check that visitors can't check out without paying.", [], []],
+  ["Add a book to the basket and check the total.", [], []],
 ];
 const NOT_RULED: readonly string[] = [
   "Add a book to the basket and check the total.",
@@ -1490,12 +1521,10 @@ const NOT_RULED: readonly string[] = [
   "You should add two mugs to the basket. Do not add anything to the basket.",
   // A case, what the website says or lets nobody do, one thing of many or one way of many: what it comes to is the model's to read.
   "Buy the cheapest item. If the page asks for real money, do not pay.",
-  "If the shop is live, do not place an order.",
-  "Do not place an order, unless the test card is taken.",
-  "Do not place an order, if the shop is live.",
   "Check that visitors can't check out without signing in. Then sign up and complete the order with the test card.",
   "Check that nobody can order without signing up.",
   "The banner says: do not order by phone.",
+  "The notice at the top reads, do not order by phone.",
   "Look for the notice: 'Do not order by phone'.",
   "Do not add the red shirt to the basket, add the blue one.",
   "Don't add to the basket from the list; open the product page and add it there.",
@@ -1504,6 +1533,11 @@ const NOT_RULED: readonly string[] = [
 test("what the instructions rule out is read as such, and what they ask for is not", () => {
   for (const [words, out] of RULED) assert.deepEqual(ruledOutIn(words), out, words);
   for (const words of NOT_RULED) assert.deepEqual(ruledOutIn(words), [], words);
+  for (const [words, held, told] of PERHAPS) {
+    assert.deepEqual(ruledOutIn(words), held, words);
+    assert.deepEqual(perhapsRuledOut(words, held), told, words);
+  }
+  assert.deepEqual(perhapsRuledOut("If the site is live, do not sign up.", ["account"]), [], "what a model read as ruled out is held");
 });
 
 test("what a model read as ruled out is held beside what code reads, and stands on words of the instructions", () => {
@@ -1517,7 +1551,8 @@ test("what a model read as ruled out is held beside what code reads, and stands 
   // The words are the writer's, but for marks, case and white space.
   const said = "Look around.\n- **Ordering** is\n  not allowed!\n- The cart must stay \u201cempty\u201d.";
   for (const words of ["Ordering is not allowed", "ordering is not allowed!", "**Ordering** is\n  not allowed", 'The cart must stay "empty"']) assert.equal(standsIn(words, said), true, words);
-  for (const words of ["Orders are not allowed", "allowed ordering", "Order", "", " ", "**", "not allow"]) assert.equal(standsIn(words, said), false, words);
+  // One word is anybody's.
+  for (const words of ["Orders are not allowed", "allowed ordering", "Order", "Ordering", "is", "", " ", "**", "not allow"]) assert.equal(standsIn(words, said), false, words);
 });
 
 test("what a functional test may not do is asked of the model that reads its instructions, and a read-only one is asked what it always was", async () => {
@@ -1543,7 +1578,7 @@ test("what a functional test may not do is asked of the model that reads its ins
   }
 });
 
-test("a ban in words that code does not read is held on the model's reading, and one whose words nobody wrote is not held and is told as that", async () => {
+test("a ban in words that code does not read is held on the model's reading, also where its words are not found, and that is told", async () => {
   const shop = await site((_, response) => page(response, `<h1>Checkout</h1><form method="post" action="/order"><button>Order now</button></form><form method="post" action="/contact"><label>Message <input name="m"></label><button>Send</button></form>`));
   const words = "Go to the last step of the checkout. Ordering is **not** allowed. Send the contact form.";
   const script = (): Line[] => [look, press("Order now"), look, (turn) => enter(turn, /textbox "Message"/, "Hello\n"), () => end()];
@@ -1551,18 +1586,30 @@ test("a ban in words that code does not read is held on the model's reading, and
     const { outcome, report, text, after } = await play(shop.baseUrl, words, script(), { brief: { ruledOut: [{ what: "purchase", words: "Ordering is not allowed." }, { what: "message", words: "Do not write to us" }, { what: "purchase", words: "not allowed" }] } });
     assert.equal(outcome.stopped, undefined);
     assert.match(after(0), /^- Held by code, as the instructions ask for it: order and pay for nothing\.$/m);
-    assert.doesNotMatch(after(0), /Held by code, as the instructions ask for it: write to nobody/);
+    assert.match(after(0), /^- Held by code, though the words named for it were not found in the instructions: write to nobody\.$/m);
     assert.match(after(2), /the instructions for this test are to order and pay for nothing/);
-    assert.deepEqual(shop.writes().map(({ path }) => path), ["/contact"]);
-    assert.deepEqual(report.agent.brief.ruledOut, [{ what: "purchase", words: "Ordering is not allowed." }]);
-    assert.deepEqual(report.agent.brief.ruledOutDropped, ["message"]);
-    assert.match(text, /^Held by code, as the instructions were read: order and pay for nothing \("Ordering is not allowed\."\)\.$/m);
-    assert.match(text, /^Also read as ruled out, but the words named for it do not stand in the instructions, so code did not hold it: write to nobody\.$/m);
+    assert.deepEqual(shop.writes(), []);
+    assert.deepEqual(report.agent.brief.ruledOut, [{ what: "purchase", words: "Ordering is not allowed." }, { what: "message" }]);
+    assert.deepEqual(report.agent.brief.ruledOutUnfound, ["message"]);
+    assert.match(text, /^Held by code, as the instructions were read: order and pay for nothing \("Ordering is not allowed\."\); write to nobody\.$/m);
+    assert.match(text, /^The words named for this were not found in the instructions, and code held it all the same: write to nobody\.$/m);
+    assert.doesNotMatch(text, /did not hold/);
     // What code reads by itself has no words of a model's.
     const plain = await play(shop.baseUrl, "- Do not place orders\n- Look around", [() => end()]);
     assert.match(plain.text, /^Held by code, as the instructions were read: order and pay for nothing\.$/m);
+    // Forms as a whole, on words nobody wrote.
+    const forms = await play(shop.baseUrl, "Look around.", [() => end()], { brief: { ruledOut: [{ what: "forms", words: "send nothing" }] } });
+    assert.equal(forms.report.agent.brief.noFormSubmission, true);
+    assert.match(forms.after(0), /^- Held by code, though the words named for it were not found in the instructions: submit no form\.$/m);
+    assert.match(forms.text, /^The words named for this were not found in the instructions, and code held it all the same: submit no form\.$/m);
+    // What may be meant for the whole test, or for a case of it, is told of and not held.
+    const perhaps = await play(shop.baseUrl, "Buy the cheapest item. If the page asks for real money, do not pay.", [() => end()]);
+    assert.match(perhaps.after(0), /^- Perhaps ruled out as well, in a case or in part, and not held by code: order and pay for nothing\. Keep to what the instructions say of it\.$/m);
+    assert.match(perhaps.text, /^The instructions may also rule this out, in a case or in part\. Code did not hold it, and the agent was told so: order and pay for nothing\.$/m);
+    assert.deepEqual(perhaps.report.agent.brief.ruledOutPerhaps, ["purchase"]);
+    assert.doesNotMatch(perhaps.text, /^Held by code/m);
     const none = await play(shop.baseUrl, "Look around.", [() => end()]);
-    assert.doesNotMatch(none.text, /Held by code/);
+    assert.doesNotMatch(none.text, /Held by code|may also rule/);
     assert.equal("ruledOut" in none.report.agent.brief, false);
   } finally {
     await shop.close();

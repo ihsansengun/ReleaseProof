@@ -109,8 +109,10 @@ export type Brief = Omit<BriefDraft, "checks" | "noLookups" | "devices" | "cooki
    * (`ruled-out.ts`), each with the words it rests on where a model read it. Absent where there is nothing.
    */
   ruledOut?: { what: string; words?: string }[];
-  /** What a model read as ruled out by words that do not stand in the instructions: code does not hold it. Absent where there is none. */
-  ruledOutDropped?: string[];
+  /** What of it a model read by words that do not stand in the instructions, and code holds all the same. Absent where there is none. */
+  ruledOutUnfound?: string[];
+  /** What they may rule out as well, in a case or in part, and code does not hold. Absent where there is none. */
+  ruledOutPerhaps?: string[];
 };
 
 /**
@@ -254,11 +256,11 @@ export const unmarked = (instructions: string): string =>
     .replace(/(?<![\p{L}\p{N}])[*_~]+(?=[\p{L}\p{N}"'\u201c\u2018([])|(?<=[\p{L}\p{N}.,:;!?"'\u201d\u2019)\]])[*_~]+(?![\p{L}\p{N}])/gu, "")
     .replace(/([.!?]+)(?=[)\]])/g, "$1 ");
 
-/** Whether some words stand in the instructions as they are written there: marks, case and white space aside, and no word begun in the middle. */
+/** Whether some words, two of them or more, stand in the instructions as they are written there: marks, case and white space aside, and no word begun in the middle. */
 export function standsIn(words: string, instructions: string): boolean {
   const evened = (text: string): string => ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
   const said = evened(words);
-  return said.trim() !== "" && evened(instructions).includes(said);
+  return said.trim().includes(" ") && evened(instructions).includes(said);
 }
 
 /**
@@ -449,9 +451,10 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
   // search, a sort, a filter) is the model's reading alone: then code lets no form through as one that only looks
   // something up.
   const said = limitsInWords(bans ? unmarked(instructions) : instructions);
-  // Each once, on the first words given for it that stand in the instructions. What has none is held by nothing, and said.
-  const banned = ruledOut.filter((one, index) => standsIn(one.words, instructions) && !ruledOut.slice(0, index).some((other) => other.what === one.what && standsIn(other.words, instructions)));
-  const dropped = [...new Set(ruledOut.map((one) => one.what))].filter((what) => !banned.some((one) => one.what === what));
+  // Each once, with the first words given for it that stand in the instructions. What has none is held as well, and said:
+  // too much that is held can be put right, and an order that was sent cannot.
+  const banned = [...new Set(ruledOut.map((one) => one.what))].map((what) => ({ what, words: ruledOut.find((one) => one.what === what && standsIn(one.words, instructions))?.words }));
+  const unfound = banned.filter(({ words }) => words === undefined).map(({ what }) => what);
   const { noLookups, devices: asked, cookies, cleanEach, ...rest } = draft;
   const { devices, leftOut } = devicesOf(asked);
   const places = shared && placesIn(shared, shared.checks.filter(isNamed).slice(0, MOST_CHECKS), devices);
@@ -465,8 +468,8 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
     stayOnStartPage: draft.stayOnStartPage || said.stay,
     noFormSubmission: draft.noFormSubmission || said.noSubmit || banned.some((one) => one.what === bans?.forms),
     ...(noLookups ? { noLookups: true as const } : {}),
-    ...(banned.length > 0 ? { ruledOut: banned.map(({ what, words }) => ({ what, words: words.trim().slice(0, 300) })) } : {}),
-    ...(dropped.length > 0 ? { ruledOutDropped: dropped } : {}),
+    ...(banned.length > 0 ? { ruledOut: banned.map(({ what, words }) => ({ what, ...(words === undefined ? {} : { words: words.trim().slice(0, 300) }) })) } : {}),
+    ...(unfound.length > 0 ? { ruledOutUnfound: unfound } : {}),
     checks: checks.map((check, index) => ({ id: `c${index + 1}`, text: check.text.trim().slice(0, 600), kind: check.kind, ...(places?.only[index] ? { askedOnly: places.only[index] } : {}) })),
     ...(named.length > checks.length ? { checksLeftOut: named.length - checks.length } : {}),
   };

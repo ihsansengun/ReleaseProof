@@ -7,7 +7,8 @@
 // (`brief.ts`), it can only tighten a test, a plain instruction arms it, and where the same instructions ask for the thing
 // somewhere, code arms nothing. Looking at a thing is not asking for it to be done ("confirm the order summary shows the
 // mug"). A case ("if the page asks for real money, do not pay"), what the website lets nobody do and what a page says are
-// the model's to read.
+// the model's to read. Where code sees a ban and cannot tell whether a case or the whole test is meant, one on ordering
+// and paying is held, and any other is told of (`perhapsRuledOut`).
 import { mutationsIn } from "../execute/safeguards.ts";
 import { clausesOf, END, NARROWS, RULES_OUT, STARTS, TESTER, unmarked, type BansAsked } from "./brief.ts";
 
@@ -74,6 +75,8 @@ const BANNED = compiled({
 });
 
 /** What each is called as a thing, where it is left out or skipped: "everything except the payment", "skip the registration". */
+/** The same where one of them, by its own name, counts as well: for the reading that code is not sure of. */
+const PERHAPS_BANNED = Object.fromEntries(RULED_OUT.map((one) => [one, BANNED[one].map(({ source }) => new RegExp(source.split(NOT_ONE).join("")))])) as Record<RuledOut, RegExp[]>;
 const THINGS = compiled({
   basket: [String.raw`(?:the |any )?(?:shopping )?(?:basket|cart)${END}`],
   account: [String.raw`(?:the |any )?(?:registrations?|(?:account )?sign-?ups?|account creation)(?: form| step| page)?${END}`],
@@ -175,28 +178,40 @@ function ofNothing(part: string, opens: boolean): string | undefined {
 
 /**
  * What some instructions rule out: what a model read as that (`read`, by the names of `BANS`), and what code reads in them.
- * What code reads as asked for takes nothing from the model's reading, which has weighed it.
+ * What code reads as asked for takes nothing from the model's reading, which has weighed it. A ban on ordering and paying
+ * is held also where code cannot tell whether a case or the whole test is meant, unless the same is asked for elsewhere.
  */
 export function ruledOutIn(instructions: string, read: readonly string[] = []): RuledOut[] {
   const said = readOf(instructions);
   const out = new Set<string>([...said.out, ...read]);
+  const perhaps = readOf(instructions, true);
+  if ((perhaps.out.has("purchase") || perhaps.out.has("checkout")) && !said.buys && !perhaps.asked.has("purchase")) out.add("purchase");
   // Who is not to sign in is to make no account either, unless the instructions speak of signing up.
   if (out.has("sign-in") && !said.speaksOfSigningUp) out.add("account");
   if (out.has("checkout")) out.add("purchase");
   return RULED_OUT.filter((one) => read.includes(one) || (out.has(one) && !said.asked.has(one)));
 }
 
+/** What the instructions may rule out as well, in a case or in part, and code does not hold (`held`). */
+export function perhapsRuledOut(instructions: string, held: readonly string[]): RuledOut[] {
+  const { out } = readOf(instructions, true);
+  return RULED_OUT.filter((one) => out.has(one) && !held.includes(one));
+}
+
 /** A clause that says in which case the rest of its sentence holds. To have come to a page is no case of its own: "when you reach the payment page". */
 const CASE = /^(?:only )?(?:if|unless|in case|whenever|wherever|where|provided|assuming|as long as|should|when(?! (?:you|the test|the agent) (?:reach(?:es)?|gets? to|arrives? at|comes? to|(?:are|is) (?:at|on))\b))\b/;
-/** After it stand the words of the website, and nothing the tester is told. */
-const QUOTES = /\b(?:says?|reads?|saying|reading|states?|stating|shows?|displays?|text|words|message|notice|banner|label|heading|title|warning)$/;
-/** What a sentence says that the website lets nobody do, or what it is to be checked for: "visitors can't check out without signing in". */
-const OF_THE_SITE = /\b(?:that|whether|if|cannot|can't|could not|couldn't|not possible|impossible|unable|nobody|no one)\b/;
+/** After it stand the words of the website, and nothing the tester is told: something says or reads them ("the banner says"). Not where the tester is to look at what it says, nor where whoever gives the task says it. */
+const QUOTES = /^(?!.*\b(?:what|how|which|we|i|you|he|she|they|clients?|customers?|owners?|boss|managers?|team|rules?|brief|instructions?|tickets?|tasks?)\b).*\S (?:says?|reads?|saying|reading)$/;
+/** What a sentence says that the website lets nobody do: "visitors can't check out without signing in". */
+const OF_THE_SITE = /\b(?:cannot|can't|could not|couldn't|not possible|impossible|unable|nobody|no one)\b/;
+/** What it is to be checked for, where "without" may be said of the site or of the test: "check that the menu works without". */
+const CHECKED_FOR = /\b(?:that|whether|if)\b/;
 
 /** Who tells it: "we do not want you to place an order". */
 const NOT_WANTED = /^(?:neither|not(?: to)?|(?:we|i) (?:do not|don't|never) want (?:(?:you|it|this|the (?:test|agent|tester)) )?to) /;
 
-function readOf(text: string): { out: Set<RuledOut>; asked: Set<RuledOut>; speaksOfSigningUp: boolean } {
+/** `perhaps`: with what holds in some case, of one thing by its name or of what is to be checked, which code cannot be sure of. `buys`: something is to be bought. */
+function readOf(text: string, perhaps = false): { out: Set<RuledOut>; asked: Set<RuledOut>; speaksOfSigningUp: boolean; buys: boolean } {
   const out = new Set<RuledOut>();
   const asked = new Set<RuledOut>();
   const bare: string[] = [];
@@ -215,7 +230,7 @@ function readOf(text: string): { out: Set<RuledOut>; asked: Set<RuledOut>; speak
   const bans = (words: string): RuledOut[] => {
     banned.push(words);
     atLast ||= LAST_STEP_OF_IT.test(words) || matching(THINGS, words).includes("purchase");
-    return [...matching(BANNED, words), ...pressing(words)];
+    return [...matching(perhaps ? PERHAPS_BANNED : BANNED, words), ...pressing(words)];
   };
   /** Whether the sentence began by ruling something out: what stands in it after a comma is then no request. */
   let ruling = false;
@@ -229,7 +244,7 @@ function readOf(text: string): { out: Set<RuledOut>; asked: Set<RuledOut>; speak
     const [next, afterNext] = clauses.slice(at + 1, at + 3);
     const closes = next !== undefined && !next.opens && CASE.test(next.words) && (afterNext === undefined || afterNext.opens);
     // Told of a case, or words of the website: code rules nothing out by it, and reads nothing in it as asked for.
-    if ((inCase || closes || (at > 0 && !opens && QUOTES.test(clauses[at - 1]!.words))) && RULES_OUT.test(words.replace(STARTS, "").replace(LEADS, ""))) continue;
+    if (((!perhaps && (inCase || closes)) || (at > 0 && !opens && QUOTES.test(clauses[at - 1]!.words))) && RULES_OUT.test(words.replace(STARTS, "").replace(LEADS, ""))) continue;
     /** What "do not" began holds for what is joined to it: over "or" always, over "and" once it has named one of these. "Without" holds over "or" alone. */
     let over: "or" | "and" | undefined;
     let found = false;
@@ -241,7 +256,8 @@ function readOf(text: string): { out: Set<RuledOut>; asked: Set<RuledOut>; speak
       const goesOn = over !== undefined && (joined !== "and" || (over === "and" && found));
       const rest: string | undefined = own ? part.slice(own[0].length).trim() : goesOn ? part.replace(/^to /, "") : undefined;
       const withoutIt = WITHOUT.exec(part);
-      const without = withoutIt && !OF_THE_SITE.test(part.slice(0, withoutIt.index)) ? withoutIt[1] : undefined;
+      const lead = withoutIt ? part.slice(0, withoutIt.index) : "";
+      const without = withoutIt && !OF_THE_SITE.test(lead) && (perhaps || !CHECKED_FOR.test(lead)) ? withoutIt[1] : undefined;
       const leftOut = own || goesOn ? undefined : LEFT_OUT.exec(part)?.slice(1).find((one) => one !== undefined);
       if (own) over = "and";
       else if (without !== undefined || leftOut !== undefined) over ??= "or";
@@ -276,7 +292,7 @@ function readOf(text: string): { out: Set<RuledOut>; asked: Set<RuledOut>; speak
   for (const one of bare) if (!banned.some((words) => words.startsWith(one))) matching(ASKED, one).forEach((kind) => asked.add(kind));
   // Something is to be bought: with that, only its last step can still be ruled out.
   if (buys && !atLast) asked.add("purchase");
-  return { out, asked, speaksOfSigningUp };
+  return { out, asked, speaksOfSigningUp, buys };
 }
 
 /** What each is on a website: the words of a control that does it, and those of an address or an operation it is sent to. */
