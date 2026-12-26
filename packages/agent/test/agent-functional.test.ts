@@ -836,11 +836,9 @@ test("the page a link to write to somebody stands on is as it was once the windo
       await at.session.page.waitForTimeout(100);
       assert.deepEqual(sent(), Array(index + 1).fill("/find"));
     }
-    // Nor does a place on one of them stand for all of them.
+    // Nor does a place on one of them, which is not gone to by such a link, stand for all of them.
     await at.browser.run("navigate", { url: "/index?page=cup" });
-    assert.equal((await at.click("Message the host", "link")).error, false);
-    await fill("Message", "Is it still there?");
-    assert.equal((await at.click("Send")).error, true);
+    assert.match(wordsOf(await at.click("Message the host", "link")), /To see that place, scroll there/);
     await at.browser.run("navigate", { url: "/index?page=mug" });
     await fill("Search", "blue mugs");
     assert.equal((await at.click("Look")).error, false);
@@ -1483,17 +1481,34 @@ const SCRIPT_LINKS = `<h1>Shop</h1><a href="#" onclick="fetch('/done/1', { metho
   <a href="#" onclick="fetch('/basket/lines', { method: 'POST' }); return false">Add to basket</a> <a href="#more" onclick="more.hidden = false">More</a><p id="more" hidden>All there is</p>
   <a href="/people/ask">Invite a friend</a> <a href="/how">Buy now and pay later</a>`;
 
-test("a link to a place that is on the page only scrolls there, whatever it says, and one to a page of the site's own script is held by its words", async () => {
-  const shop = await site((hit, response) => page(response, hit.path === "/none" ? "<h1>None</h1>" : `<h1>Mugs</h1><a href="#plans">Buy now</a> <a href="#Pr%C3%A9">Pay monthly</a> <a href="#friends">Invite friends</a> <a href="#top">Place order</a>
-    <a href="#mugs">Mugs</a> <a href="#pay-page">Pay later</a> <a href="#ask-page">Invite Bob</a> <a href="#box">Complete your order</a> <a href="#plans" onclick="fetch('/one', { method: 'POST' })">Pay today</a> <a href="#plans" data-action="click->pay#now">Purchase</a>
-    <div style="height:1500px"></div><h2 id="plans">Plans</h2><h2 id="Pr\u00e9">Monthly</h2><a name="friends"></a><p>Friends</p><div id="box" hidden>Box</div>`));
+test("a link to a place on its own page is not pressed where its words speak of paying, deleting or somebody else, and the agent is told to scroll there", async () => {
+  const shop = await site((hit, response) => page(response, hit.path === "/none" ? "<h1>None</h1>" : `<h1>Mugs</h1><a href="#plans">Buy now</a> <a href="#Pr%C3%A9">Pay monthly</a> <a href="#friends">Invite friends</a> <a href="#top">Place order</a> <a href="#box">Delete account</a> <a href="/#plans">Pay yearly</a>
+    <a href="#mugs">Mugs</a> <a href="#plans">Plans</a> <a href="/#Pr%C3%A9">Monthly</a> <a href="#pay-page">Pay later</a> <a href="#ask-page">Invite Bob</a> <a href="#boxes">Complete your order</a> <a href="#plans" onclick="fetch('/one', { method: 'POST' })">Pay today</a> <a href="#plans" data-action="click->pay#now">Purchase</a>
+    <div style="height:1500px"></div><h2 id="plans">Plans</h2><h2 id="Pr\u00e9">Monthly</h2><a name="friends"></a><p>Friends</p><div id="box">Box</div>
+    <script>document.addEventListener("click", (event) => { const link = event.target.closest("a"); if (link && !/^(Mugs|Plans|Monthly)$/.test(link.textContent)) fetch("/api/one-click", { method: "POST" }); })</script>`));
   const at = await browserOn(shop.baseUrl);
+  const TOLD = /^Refused by a safeguard: this link leads to a place on this page, and by its words it may also delete, pay or send something to somebody as it is pressed\. To see that place, scroll there \(scroll_to or scroll\)\. Nothing was done\.$/m;
   try {
-    for (const name of ["Buy now", "Pay monthly", "Invite friends", "Place order", "Mugs"]) {
+    for (const name of ["Buy now", "Pay monthly", "Invite friends", "Place order", "Delete account", "Pay yearly"]) assert.match(wordsOf(await at.click(name, "link")), TOLD, name);
+    for (const name of ["Mugs", "Plans", "Monthly"]) {
       const pressed = await at.click(name, "link");
       assert.equal(pressed.error, false, `${name}: ${wordsOf(pressed)}`);
     }
     for (const name of ["Pay later", "Invite Bob", "Complete your order", "Pay today", "Purchase"]) assert.equal((await at.click(name, "link")).error, true, name);
+    assert.deepEqual(shop.writes(), []);
+    assert.equal(at.session.guard!.declinedActions().length > 0, true, "it is kept for the report");
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("a link to a place on its own page is held to what the instructions rule out, and one with harmless words is pressed", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Mug</h1><a id="one" href="#order">Order now</a> <a href="#size">Size</a><div style="height:1500px"></div><h2 id="size">Size</h2><h2 id="order">Order</h2><script>document.getElementById("one").addEventListener("click", () => fetch("/api/one-click", { method: "POST" }))</script>`));
+  const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["purchase"] } } });
+  try {
+    assert.match(wordsOf(await at.click("Order now", "link")), /^Not clicked: the instructions for this test are to order and pay for nothing\. The link leads to a place on this page: to see it, scroll there \(scroll_to or scroll\)\. Nothing was pressed\.$/m);
+    assert.equal((await at.click("Size", "link")).error, false);
     assert.deepEqual(shop.writes(), []);
   } finally {
     await at.close();

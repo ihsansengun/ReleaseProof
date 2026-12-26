@@ -955,6 +955,8 @@ export const READ_CONTROL = `
     return !!there && there.getClientRects().length > 0;
   };
   const leadsNowhere = !!anchor && (written === "" || /^javascript:/i.test(written) || (written[0] === "#" && (/^#!?\\/./.test(written) ? anchor.hasAttribute("onclick") : !scrolls())));
+  // To a place on the page it stands on, written with or without the page's own address. What a script does as it is pressed, nobody can see here.
+  const toAPlace = !!anchor && !leadsNowhere && leadsTo(anchor).includes("#") && !/#!?\\//.test(leadsTo(anchor)) && leadsTo(anchor).split("#")[0] === location.href.split("#")[0];
   const fields = [];
   if (form) {
     const all = Array.from(form.querySelectorAll("input, select, textarea"));
@@ -1125,6 +1127,7 @@ export const READ_CONTROL = `
     pictured,
     href: anchor ? leadsTo(anchor) : null,
     leadsNowhere,
+    toAPlace,
     submits,
     method,
     action,
@@ -1154,6 +1157,8 @@ export type ControlFacts = {
   href: string | null;
   /** Whether it is written as a link and has no address of its own ("#", "javascript:", none): it acts by a script, as a button does. */
   leadsNowhere: boolean;
+  /** Whether it is a link to a place on the page it stands on. */
+  toAPlace: boolean;
   submits: boolean;
   method: "get" | "post" | "dialog" | null;
   action: string | null;
@@ -3380,6 +3385,8 @@ export class SessionGuard {
     const says = [facts.name, ...facts.also, ...drawn];
     // A button says it by its own name and value too ("btnDelete", "submit=Delete"), whatever its label says.
     const adds = this.mayChange ? facts.adds.map((text) => words(ofControl(text))) : [];
+    const saysPays = [facts.name, ...facts.also, ...drawn.filter((one) => !WAY_TO_PAY.test(one))].some((name) => PAYS.test(name));
+    const namesSomebody = says.some((name) => TO_OTHERS.test(name));
     const named = [...says, ...adds].some((name) => DESTRUCTIVE.test(name) && !CLEARS_A_FILTER.test(name) && !(DISMISS.test(name) && !posts));
     // Where it sends: a form's action is judged as a write is, by its path; a link only opens a page, which is a read
     // unless opening it acts (`actsWhenOpened`).
@@ -3396,13 +3403,20 @@ export class SessionGuard {
     const addressed = (action !== undefined && DESTRUCTIVE_PATH.test(`${action.pathname}${action.search}`)) || (link !== undefined && (actsWhenOpened(`${link.pathname}${link.search}`) || (this.mayChange && deletesWhenOpened(link.href))));
     // A form that stands for DELETE although it is sent with POST: its `_method` field says so.
     const overridden = facts.submits && facts.fields.some((f) => /(^|\s)_method(\s|$)/.test(f.text) && DESTRUCTIVE_METHOD.test(f.value));
+    // A link to a place on this page scrolls there, and a script may do what its words say as well: that cannot be told
+    // before the press. The place can be seen without one.
+    if (this.mayChange && facts.toAPlace && !facts.submits && (named || namesSomebody || saysPays)) {
+      const why = "this link leads to a place on this page, and by its words it may also delete, pay or send something to somebody as it is pressed. To see that place, scroll there (scroll_to or scroll).";
+      if (named || namesSomebody) this.refuse(named ? "deletes-or-cancels" : "sends-to-others", why);
+      this.decline({ kind: "real-payment", detail: "the step would press a link to a place on its page that speaks of paying" });
+      throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
+    }
     if (named || addressed || overridden) this.refuse("deletes-or-cancels", "this control deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
     // Messages to other people: a control or form that sends to someone else, or a form that holds an address the
     // run did not make.
     // A plain link only opens a page; what that page would send is judged there. One that leads nowhere of its own opens
     // none: in an agent's functional test it is held to the rules as the button it is.
     const plainLink = facts.href !== null && !facts.submits && !(this.mayChange && facts.leadsNowhere);
-    const namesSomebody = says.some((name) => TO_OTHERS.test(name));
     if (this.mayChange && plainLink && namesSomebody) {
       const [here, exactly] = this.pagesHere();
       // Under the same address, each query is a page of its own.
@@ -3434,7 +3448,7 @@ export class SessionGuard {
       this.refuse("read-only-write", "this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
     }
     // Payment: only where the page shows a payment provider's test mode.
-    const pays = ([facts.name, ...facts.also, ...drawn.filter((one) => !WAY_TO_PAY.test(one))].some((name) => PAYS.test(name)) && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
+    const pays = (saysPays && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
     if (pays) {
       const mode = await paymentTestMode(this.session.page, located);
       if (!mode.shown) this.raise(this.stopOf("real-payment", `the step would pay, and ${mode.why}`));

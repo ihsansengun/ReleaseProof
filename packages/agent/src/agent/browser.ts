@@ -2919,9 +2919,10 @@ export class AgentBrowser {
     for (const { facts } of passed) {
       // A link opens a page, and what its address would do is judged as it is asked for (`ruledOut`): by its words only one
       // is held that says it adds to a basket, which many a website does by opening an address of any name.
-      const link = facts.href !== null && !facts.submits && !facts.leadsNowhere;
+      // One to a place on this page is held by all its words: what a script does as it is pressed is not told by where it leads.
+      const link = facts.href !== null && !facts.submits && !facts.leadsNowhere && !facts.toAPlace;
       const what = doneBy([facts.name, ...facts.also, ...facts.pictured], out.filter((one) => !link || one === "basket"), this.pressedOn?.page);
-      if (what !== undefined) throw new Failed(`${not}: ${notDoneFor(what)}. Nothing was pressed.`, "refused", DECLINED.ruledOut);
+      if (what !== undefined) throw new Failed(`${not}: ${notDoneFor(what)}. ${facts.toAPlace && !facts.submits ? "The link leads to a place on this page: to see it, scroll there (scroll_to or scroll). " : ""}Nothing was pressed.`, "refused", DECLINED.ruledOut);
     }
     if (await this.gate.open([...passed, ...found.map((element) => ({ element }))], how)) return;
     await this.gate.over();
