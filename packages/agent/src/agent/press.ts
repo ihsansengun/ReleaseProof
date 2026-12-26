@@ -186,7 +186,6 @@ const gate = (channel: string, bell: string): string => `(() => {
   const settle = () => {
     step.ground = new Map(lying(document, step.to).map((one) => [one, corner(one)]));
     const drawn = step.allowed[0].el;
-    step.kindred ??= kindred(drawn);
     const { small, holder, holds, seenOn, controls } = read(drawn, false);
     const wide = (one) => one.getBoundingClientRect().width;
     const says = (one) => one.matches(controls) || Array.from(one.childNodes).some((node) => node.nodeType === 3 && /[^\\s]/.test(node.nodeValue));

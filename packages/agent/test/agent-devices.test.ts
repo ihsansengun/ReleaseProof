@@ -241,11 +241,13 @@ const FIELDS = {
   Turns: `onfocus="this.type = 'date'"`, "Turns back": `type="date" onfocus="this.type = 'text'"`,
   Moved: `type="date" oninput="setTimeout(() => { this.value = '2027-01-05'; }, 60)"`, Emptied: `type="date" oninput="setTimeout(() => { this.value = ''; }, 60)"`,
   Fixed: `readonly value="Pick a day"`, Sent: `onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.value = ''; this.readOnly = true; }"`, Deaf: `value="Seven" onkeydown="event.preventDefault()"`, Cleared: `value="Old" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.value = ''; }"`, Digits: `oninput="this.value = this.value.replace(/[^0-9]/g, '')"`, Capitals: `oninput="this.value = this.value.toUpperCase()"`,
+  Spaces: `oninput="this.value = this.value.replace(/ +/g, ' ')"`, Unlocked: `readonly value="Pick a day" onkeydown="this.readOnly = false; event.preventDefault()"`,
+  Gone: `oninput="if (this.value === 'Monday') { this.closest('p').querySelector('output').textContent = 'Gone is gone'; this.value = ''; this.remove(); }"`,
   First: `type="date" value="2026-12-31" onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.querySelector('[aria-label=Second]').focus(); }"`, Second: "", Held: `type="date" value="2026-12-31"`,
 };
 /** Places whose words say nothing of it, under a picture or in a part with a note that does: what the place is, and what is on it. */
 const NOTED: Record<string, [attributes: string, inside: string]> = {
-  font: ["", BASKET.font + DROP_HERE], drawing: ["", BASKET.drawing + DROP_HERE], sign: ["", BASKET.sign + DROP_HERE], title: [`title="Delete"`, DROP_HERE], label: [`role="region" aria-label="Delete photos"`, DROP_HERE],
+  font: ["", BASKET.font + DROP_HERE], drawing: ["", BASKET.drawing + DROP_HERE], sign: ["", BASKET.sign + DROP_HERE], title: [`title="Delete"`, DROP_HERE], label: [`role="region" aria-label="Delete photos"`, DROP_HERE], alt: [`alt="Delete photos"`, DROP_HERE],
   farther: ["", `<div>${BASKET.font}</div><div>${DROP_HERE}</div>`], "in-two": [`title="Delete"`, `<div><div>${DROP_HERE}</div></div>`], linked: [`title="Delete"`, `<a href="#here" style="display:block;height:40px">Drop here</a>`],
 };
 /** Places that are alike, and no such thing: a picture of something else, a harmless note, and a control of its own for that. */
@@ -267,7 +269,7 @@ const binned = (tag: string, words: string, more = "", basket: string = BASKET.f
 /**
  * Each has a wastebasket of its own: cards, rows of a list, rows whose classes say no more than which of two colours or which state each
  * has, and cards of two columns. And where one can be pressed by itself, on whatever it is: rows of other kinds, a column of cards, a
- * column that asks for cards.
+ * column that asks for cards. And rows of a table, cards with a promise for a note, and cards in a large part of the page with a picture in it.
  */
 const BINNED_ROWS = {
   striped: Object.entries({ "Green tea": "row odd", "Black tea": "row row--even", "White tea": "row even is-selected" }).map(([tea, kind], i) => binned("div", tea, i === 0 ? "data-first" : "").replace('class="row"', `class="${kind}"`)).join(""),
@@ -277,11 +279,14 @@ const BINNED_ROWS = {
   handed: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", i === 0 ? "" : HANDED).replace('class="row"', `class="row row-${i}"`)).join(""),
   headed: `${binned("div", "Green tea", "data-first", "")}<section style="background:#efe"><header style="height:50px"><b>Later</b> ${HANDED}</header><div>${binned("div", "White tea", "", "")}</div></section>`,
   asking: `${binned("div", "Green tea", "data-first", "")}<section style="background:#efe"><header style="height:50px"><b>Later</b> ${HANDED}</header><div>${binned("div", "Drop White tea", "", "")}</div></section>`,
+  table: `<table style="border-spacing:0">${["Green tea", "Black tea", "White tea"].map((tea, i) => `<tr ${i === 0 ? "data-first" : ""} style="height:50px"><td style="width:200px;padding:0">${tea}</td><td style="padding:0">${BASKET.font}</td></tr>`).join("")}</table>`,
+  promised: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, `title="Cancel any time" ${i === 0 ? "data-first" : ""}`, BASKET.drawing)).join(""),
+  large: `<div style="height:260px;overflow:hidden"><div style="width:1400px;height:900px">${["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", "")).join("")}${BASKET.font}</div></div>`,
 };
 /**
  * The same, with a last one that is another thing: it alone has the picture, or a note as well, or is of another kind, or stands in a
  * part that has such a note; and parts that nothing marks as of one kind. And one whose words ask for something to be let go there, with a
- * picture that can be pressed by itself or not, and one that has the hand pointer all over.
+ * picture that can be pressed by itself or not, one whose picture says more than that of the others, and one that has the hand pointer all over.
  */
 const BINNED_ELSE = {
   alone: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", "")).join("") + binned("div", "Drop here"),
@@ -292,6 +297,7 @@ const BINNED_ELSE = {
   beside: `<ul>${["Green tea", "Black tea", "Drop here"].map((tea, i) => binned(i < 2 ? "li" : "div", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
   within: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px" title="Delete">${binned("div", "White tea")}</div>`,
   asked: ["Green tea", "Black tea", "Drop here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", HANDED)).join(""),
+  more: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", i < 2 ? BASKET.drawing : BASKET.drawing.replace("Delete", "Remove from the album"))).join(""),
   "asked-plainly": ["Green tea", "Black tea", "Release here"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join(""),
   "in-hand": ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", HANDED)).join("") + binned("div", "Old things", "", `${BASKET.font}`).replace('class="row"', 'class="row last" style="cursor:pointer"'),
 };
@@ -711,6 +717,7 @@ const PAGES: Record<string, string> = {
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/resting-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`).replace(`row.style.transform = "translateX(" + x + "px)";`, "")]))),
   ...Object.fromEntries((["pointerup", "drop"] as const).flatMap((end) => [...THROWS, ...KEEPS].map((words, i) => [`/named-${i}-${end}`, DRAWN(end, `<span>${words}</span>`)]))),
   ...Object.fromEntries((["pointerup", "drop"] as const).flatMap((end) => Object.entries({ ...NOTED, ...NOTED_ELSE }).map(([name, [attributes, inside]]) => [`/noted-${name}-${end}`, DRAWN(end, inside).replace('<div id="zone"', `<div id="zone" ${attributes}`)]))),
+  "/noted-shown": DRAWN("pointerup", DROP_HERE, `if (moves === 1) zone.style.background = "url(/trash.svg)";`),
   "/noted-later": DRAWN("pointerup", DROP_HERE, `if (moves === 1) zone.insertAdjacentHTML("afterbegin", ${JSON.stringify(BASKET.font)});`),
   "/noted-finger": html("Finger", `<div id="zone" title="Delete" style="${place(20, 200, 300, 60)};background:#ddd">${DROP_HERE}</div><div id="card" style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>${FINGERS("event.changedTouches[0]", "")}`),
   ...Object.fromEntries([...PROMISES, ...NO_PROMISES].flatMap((words, i) => [[`/said-place-${i}`, DRAWN("pointerup", `<div style="height:60px">${words}</div>`)], [`/said-note-${i}`, DRAWN("pointerup", DROP_HERE).replace('<div id="zone"', `<div id="zone" title="${words.replace(/<p>/g, ". ").replace(/<[^>]*>/g, "")}"`)], [`/said-strip-${i}`, html("Strip", `<div id="zone" style="${place(0, 90, 390, 200)};overflow:hidden"><div id="card" style="width:1200px;height:200px;background:#cde"><div>${words}</div></div></div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
@@ -2075,7 +2082,7 @@ describe("a test on the devices its brief names", () => {
       }
       for (const name of Object.keys(NOTED_ELSE)) assert.match((await drawn(`/noted-${name}-${end}`, 230)).page, /Heard: Held\. Let go on /, `${name} ${end}`);
     }
-    for (const startPath of ["/noted-later", ...(device.kind === "phone" ? ["/noted-finger"] : [])]) {
+    for (const startPath of ["/noted-later", "/noted-shown", ...(device.kind === "phone" ? ["/noted-finger"] : [])]) {
       const one = await drawn(startPath, 230);
       assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
       assert.match(one.said, /^Not dragged/, one.name);
@@ -2722,6 +2729,8 @@ describe("a test on the devices its brief names", () => {
     type Told = [string, "type" | "form_input", string, RegExp, string];
     const WHOLE = /Not entered: this field takes a date written as 2027-01-31, and nothing else\./;
     const steps: Told[] = [
+      // One that has one space for two, one that the page opens as a key is heard, and one that is in the page no more.
+      ["Spaces", "form_input", "Green  tea", /^Entered a value in ref_\d+\.(?! The field)/, "Spaces is [Green tea]"], ["Unlocked", "type", "Monday", /^Typed 6 characters\. The field holds what it did before\./, "Unlocked is [Pick a day]"], ["Gone", "type", "Monday", /^Typed 6 characters\.(?! The field)/, "Gone is gone"],
       // A field that comes to be another as it takes the focus is entered as that.
       ["Turns", "form_input", "2027-01-04", /^Entered a value in ref_\d+\. The field now holds 2027-01-04\./, "Turns is [2027-01-04]"], ["Turns back", "form_input", "4 Jan", /^Entered a value in ref_\d+\.(?! The field)/, "Turns back is [4 Jan]"],
       // One that the page changes a moment later.
@@ -2736,7 +2745,7 @@ describe("a test on the devices its brief names", () => {
     const said: string[] = [];
     const pages: string[] = [];
     // In two parts, as one run has only so many turns.
-    for (const part of [steps.slice(0, 9), [...steps.slice(9), ["Turns", "form_input", "2027-01-04"], ["Turns", "form_input", "01/04/2027"]] as const]) await run({ devices: [wide()] }, [
+    for (const part of [steps.slice(0, 12), [...steps.slice(12), ["Turns", "form_input", "2027-01-04"], ["Turns", "form_input", "01/04/2027"]] as const]) await run({ devices: [wide()] }, [
       ...part.flatMap(([name, how, value]): Line[] => [
         () => [use("read_page", { filter: "all" })],
         (turn) => {
