@@ -1204,6 +1204,11 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "style-sheet-sign": `<style>.drawn::before { content: "delete"; font-family: "Material Symbols Outlined" }</style><button data-testid="style-sheet-sign" class="drawn" title="Album 3"></button>`,
     "background-other-language": `<button data-testid="background-other-language" aria-label="L\u00f6schen" style="width:30px;height:30px;background:url(/pictures/trash.svg) no-repeat"></button>`,
     "taken-off": `<button data-testid="taken-off" aria-label="Album 3" title="Remove from the list">${DRAWN}</button>`,
+    "picture-by-its-name": `<button data-testid="picture-by-its-name" data-icon="trash">Album 3</button>`,
+    "deed-by-its-name": `<button data-testid="deed-by-its-name" data-action="move-to-trash">Album 3</button>`,
+    "no-words-but-that": `<button data-testid="no-words-but-that" data-kind="trash" aria-label="Album 3">${DRAWN}</button>`,
+    "bin-of-a-refinement": `<button data-testid="bin-of-a-refinement"><i class="refinement-trash" ${small}></i></button>`,
+    "more-than-a-folder": `<button data-testid="more-than-a-folder"><i class="fa fa-trash" ${small}></i> Deleted scenes of album 3</button>`,
     "named-longer": `<b id="longer">Album 3, delete from the shelf now</b> <button data-testid="named-longer" aria-labelledby="longer">${DRAWN}</button>`,
   };
   /** What a visitor presses all the time, and nothing is taken away by it. */
@@ -1269,6 +1274,12 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "written-by-style": `<style>.tip::after { content: "You can cancel or delete it later on" }</style><button data-testid="written-by-style" class="tip"></button>`,
     "settled": `<button data-testid="settled" aria-label="Clear filters"><i class="fa fa-trash" ${small}></i></button>`,
     "deletable": `<button data-testid="deletable" class="is-deletable">${DRAWN}</button>`,
+    "row-with-a-sign": `<div data-testid="row-with-a-sign" style="width:400px">Album 3 <button title="Delete">${sign("delete")}</button></div>`,
+    "clears-a-refinement": `<span>Green <button data-testid="clears-a-refinement" class="list-CurrentRefinements-delete">\u2715</button></span>`,
+    "names-a-thing": `<button data-testid="names-a-thing" data-handle="steel-trash-can-30l">Quick view</button>`,
+    "names-a-kind": `<button data-testid="names-a-kind" data-group="garbage-bags" aria-label="Show 12 kinds of bags">Show 12</button>`,
+    "folder": `<button data-testid="folder"><i class="fa fa-trash" ${small}></i> Deleted items</button>`,
+    "folder-counted": `<button data-testid="folder-counted" aria-label="Recently deleted (3)"><i class="fa fa-trash" ${small}></i></button>`,
     "other-state": `<button data-testid="other-state" title="Edit"><svg style="display:none"><title>Delete</title></svg>${DRAWN}</button>`,
   };
   const app = await site((hit, response) => {

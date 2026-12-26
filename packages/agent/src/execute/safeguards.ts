@@ -860,6 +860,9 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
 
 // ---- what an action would do ---------------------------------------------------------------------------------
 
+/** What the folder of deleted things is called, as part of a pattern: "Deleted items", "Recently deleted". */
+export const DELETED_THINGS = String.raw`(recently\s+)?deleted(\s+(items|files|folders|documents|messages|e?-?mails?|notes|photos|pictures|images|videos|things|records|entries|chats|conversations))?`;
+
 /**
  * What the element an action names is, and what clicking it, or pressing Enter in it, would send. Run in the page.
  * `pressed`: Enter is pressed, so a text field submits its form as a user's Enter does.
@@ -1061,13 +1064,16 @@ export const READ_CONTROL = `
     const plain = [...new Set(names.map(squash))].filter((text) => text && !tells(text) && !(/^pay\\b/i.test(text) && lead.matches('[aria-pressed], [aria-checked], [role="radio"], [role="tab"], [role="option"]')));
     // What the page itself calls the control and what is drawn on it, in words: "List_deleteButton__3x" is "list delete button 3x".
     const apart = (text) => " " + text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase() + " ";
-    const calls = (node) => [...attr(node, "class").split(/\\s+/), ...["id", "name", "icon", ...node.getAttributeNames().filter((one) => one.startsWith("data-"))].map((one) => attr(node, one)).filter((text) => text.length <= 80), ...(node.localName === "use" ? [attr(node, "href"), attr(node, "xlink:href")].map((address) => address.split(/[/#]/).pop()) : [])].filter(Boolean).map(apart);
+    // Of a control that shows words, only what is named as its picture or as what it does: anything else that is noted of it ("data-handle") may be the thing it is about.
+    const kept = (node) => node.getAttributeNames().filter((one) => one.startsWith("data-") && (silent || node !== lead || /icon|glyph|symbol|sprite|action|command|method|operation|event|test|role|-(act|do|on|op|cmd|cy|qa)(-|$)/.test(one)));
+    const calls = (node) => [...attr(node, "class").split(/\\s+/), ...["id", "name", "icon", ...kept(node)].map((one) => attr(node, one)).filter((text) => text.length <= 80), ...(node.localName === "use" ? [attr(node, "href"), attr(node, "xlink:href")].map((address) => address.split(/[/#]/).pop()) : [])].filter(Boolean).map(apart);
     const other = / (chip|tag|token|filter|search|close|dismiss|dialog|modal|key|keypad|restore|undo|slash|off|arrow|auto) /;
     const bin = (words) => !other.test(words) && (/ (trash|garbage|dustbin|wastebasket|wastebin)\\d* | recycle bin | icon bin | bin icon /.test(words) || (/ delete /.test(words) && / (icon|anticon|mdi|outlined?|forever|sweep) /.test(words)));
     const called = [...path, ...inner].flatMap(calls);
-    // Bulma draws its closing cross by the class "delete" and nothing else.
-    const cross = (words) => words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
-    const settled = [name, ...plain].some((text) => /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
+    // Bulma draws its closing cross by the class "delete" and nothing else. A refinement is a filter that is set.
+    const cross = (words) => / refinements? /.test(words) || words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
+    // The folder of what was deleted has a bin for its picture, and is only opened.
+    const settled = [name, ...plain].some((text) => /^${DELETED_THINGS}[^\\p{L}]*$/iu.test(text) || /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
     // A file named as an icon is, not a photograph: trash.svg, icon-delete-white.png.
     const icon = (address) => !/^data:/i.test(address) && /^ (icons? )?(trash|bin|delete|garbage)( (icon|can|bin|outlined?|alt|solid|black|white|red|grey|gray|\\d+))* $/.test(apart(address.split(/[?#]/)[0].split("/").pop().replace(/\\.(svg|png|gif)$/i, "")));
     const drawn = /[\\u{1F5D1}\\u{1F6AE}]/u.test(shown) || signs.some((text) => /(^|_)delete(_|$)/.test(text) && !other.test(apart(text))) || called.some(bin) || files.some(icon);

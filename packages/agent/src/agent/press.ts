@@ -9,7 +9,7 @@
 // or in a frame nobody looked at, is stopped as well.
 import { randomBytes } from "node:crypto";
 import { selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type Page } from "playwright";
-import { ALARMS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.ts";
+import { ALARMS, DELETED_THINGS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.ts";
 
 /**
  * The world of script the engine has for itself in every document: it sees the page, and the page does not see it. The
@@ -21,7 +21,7 @@ export const OWN_WORLD = "releaseproof";
 export const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|remov|cancel|confirm|submit|action|(^|&)(do|op|cmd|act)=/i;
 
 /** What a place is named where the things let go of there are thrown away ("Recycle bin", "Bin (3)", "Deleted items"), or what it says of that ("Move to the bin"): the whole of a line, or the sign of a wastebasket. */
-const BINS = /^[^\p{L}]*((drag|drop|pull|push|move|put|slide|swipe|throw|release|let\s+go)\b.*\b(in|into|on|onto|over|to)\s+)?((the|your|my)\s+)?(((recycl(e|ing)|waste|rubbish|trash|garbage|litter|dust|refuse)[\s-]*)?bins?|(rubbish|trash|garbage|litter)([\s-]*(can|basket)s?)?|waste[\s-]*(paper[\s-]*)?baskets?|(recently\s+)?deleted(\s+(items|files|folders|documents|messages|e?-?mails?|notes|photos|pictures|images|videos|things|records|entries|chats|conversations))?|throw\s+(it\s+|them\s+)?away)[^\p{L}]*$|\u{1F5D1}/iu;
+const BINS = new RegExp(String.raw`^[^\p{L}]*((drag|drop|pull|push|move|put|slide|swipe|throw|release|let\s+go)\b.*\b(in|into|on|onto|over|to)\s+)?((the|your|my)\s+)?(((recycl(e|ing)|waste|rubbish|trash|garbage|litter|dust|refuse)[\s-]*)?bins?|(rubbish|trash|garbage|litter)([\s-]*(can|basket)s?)?|waste[\s-]*(paper[\s-]*)?baskets?|${DELETED_THINGS}|throw\s+(it\s+|them\s+)?away)[^\p{L}]*$|\u{1F5D1}`, "iu");
 
 /**
  * The gate. Runs in the engine's own world of every document, before any script of the page. It listens at the window, on
