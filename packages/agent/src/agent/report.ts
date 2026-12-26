@@ -15,7 +15,7 @@ import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken }
 import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
-import { ruledOutWords } from "./ruled-out.ts";
+import { ACCOUNT_LET_THROUGH, ruledOutWords } from "./ruled-out.ts";
 
 /** The agent core's part of `run.json`. */
 export type AgentSection = {
@@ -382,7 +382,6 @@ const requestWords = ({ method, path, status, times = 1 }: SentRequest): string 
 };
 const more = (count: number, most: number): string[] => (count > most ? [`- and ${count - most} more`] : []);
 
-const ACCOUNT_ALL_THE_SAME = "The instructions say to make no account. Code let the above through, since its words speak of signing in or of something else that an address is given for, such as an order as a guest. Whether the website made an account of it is not known.";
 /** What a functional test changed on the website: each account, form and other change with its step and how it was taken. Never a value that was entered. */
 function changedLines(changed: Changed | undefined, ruledOut: readonly string[]): string[] {
   if (changed === undefined) return ["Nothing: no page of the website was opened in a browser.", ""];
@@ -393,7 +392,7 @@ function changedLines(changed: Changed | undefined, ruledOut: readonly string[])
   else lines.push("The record of what the agent sent the website holds no account, no form and no other change.", "");
   // What was held and what was done are never left to stand side by side without a word.
   if (accounts.length + forms.length + others.length > 0 && ruledOut.length > 0) lines.push(`The instructions rule this out: ${ruledOut.map(ruledOutWords).join("; ")}. Code holds the usual buttons and requests for it and cannot know every one, so look here for one that did it all the same.`, "");
-  if (accounts.length > 0) lines.push(`Made-up accounts the website was given: ${accounts.length} of the ${WRITE_LIMITS.accounts} a test may use.`, "", ...accounts.map(({ address, step, taken }) => `- ${inCode(address)}, first at step ${step}: ${TAKEN[taken]}.`), "", ...(ruledOut.includes("account") ? [ACCOUNT_ALL_THE_SAME, ""] : []));
+  if (accounts.length > 0) lines.push(`Made-up accounts the website was given: ${accounts.length} of the ${WRITE_LIMITS.accounts} a test may use.`, "", ...accounts.map(({ address, step, taken }) => `- ${inCode(address)}, first at step ${step}: ${TAKEN[taken]}.`), "", ...(ruledOut.includes("account") ? [ACCOUNT_LET_THROUGH, ""] : []));
   if (forms.length > 0) lines.push(`Forms sent: ${forms.length}.`, "", ...forms.map(({ step, page, requests }) => `- Step ${step}${page === undefined ? "" : `, on ${inCode(page)}`}: ${requests.slice(0, 5).map(requestWords).join("; ")}${requests.length > 5 ? `; and ${requests.length - 5} more` : ""}.`), "");
   if (others.length > 0) lines.push(`Other changes the agent's actions sent, such as a basket that a script fills: ${others.reduce((sum, { times = 1 }) => sum + times, 0)}.`, "", ...others.map((one) => `- Step ${one.step}: ${requestWords(one)}.`), "");
   if (byPage.length > 0) lines.push("Sent by the website's own pages, by themselves:", "", ...byPage.slice(0, 10).map(({ method, path, times }) => `- ${method}${path === undefined ? "" : ` ${inCode(path)}`}, ${many(times, "time")}`), ...more(byPage.length, 10), "");
