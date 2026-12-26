@@ -9,7 +9,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { errors as browserErrors } from "playwright";
+import { chromium, errors as browserErrors, type ElementHandle } from "playwright";
+import { ask, askAll, askElement, askPage } from "../src/execute/apart.ts";
 import { closeSession, openSession, runScenario } from "../src/execute/run.ts";
 import { failureOf, FormError, NotFound, runTool } from "../src/execute/tools.ts";
 import { LiveLog } from "../src/live.ts";
@@ -107,6 +108,27 @@ test("the kind comes from where the error came from, never from its words", () =
   assert.equal(failureOf("a string, not an error"), "refused");
   for (const fault of [new TypeError("x is undefined"), new RangeError("bad length"), new ReferenceError("y"), new SyntaxError("z")]) {
     assert.equal(failureOf(fault), "internal", fault.name);
+  }
+});
+
+test("a question to a page that gets no answer is the browser's failure, not a rule of the engine's", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: "<input>" }));
+    await page.goto("http://page.test/");
+    const kindOf = (asked: Promise<unknown>) => asked.then(() => "answered", failureOf);
+    const fails = () => { throw new TypeError("no such thing"); };
+    const field = page.locator("input");
+    const held = (await page.$("input")) as ElementHandle<Element>;
+    const failed = await Promise.all([ask(field, fails), ask(held, fails), askAll(field, fails), askPage(page, fails), askElement(field, fails)].map(kindOf));
+    assert.deepEqual(failed, failed.map(() => "browser"));
+    // An element whose page has gone.
+    await page.goto("http://page.test/next");
+    const gone = await Promise.all([ask(held, () => 1), ask(field, () => 1, undefined, { beside: held }), askElement(held, () => null)].map(kindOf));
+    assert.deepEqual(gone, gone.map(() => "browser"));
+  } finally {
+    await browser.close();
   }
 });
 

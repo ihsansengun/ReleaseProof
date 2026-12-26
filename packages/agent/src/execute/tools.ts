@@ -10,7 +10,7 @@ import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
-import { ask, askAll, askPage } from "./apart.ts";
+import { ask, askAll, askPage, NoAnswer } from "./apart.ts";
 import { ADVERTISING_WORDS, decideSequence, EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
@@ -165,8 +165,8 @@ export class NotFound extends Error {}
 /** A comparison that would rest on two empty readings, which say nothing about the behaviour under test. Nothing was recorded. */
 export class NotInformative extends Error {}
 
-/** Playwright names the call that failed at the start of its message: "locator.click: …". */
-const BROWSER_CALL = /^[a-z][A-Za-z]*\.[a-z][A-Za-z]*: /;
+/** Playwright names the call that failed at the start of its message: "locator.click: …", "elementHandle.$: …". */
+const BROWSER_CALL = /^[a-z][A-Za-z]*\.(?:[a-z][A-Za-z]*|\$): /;
 
 /** What kind of failure an error a step met is, from where it came from. See `StepFailure`. */
 export function failureOf(error: unknown): StepFailure {
@@ -174,7 +174,7 @@ export function failureOf(error: unknown): StepFailure {
   if (error instanceof NotFound) return "not-found";
   if (error instanceof NotInformative) return "not-informative";
   if (error instanceof browserErrors.TimeoutError) return "timeout";
-  if (error instanceof Error && BROWSER_CALL.test(error.message)) return "browser";
+  if (error instanceof NoAnswer || (error instanceof Error && BROWSER_CALL.test(error.message))) return "browser";
   if (error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError || error instanceof SyntaxError) return "internal";
   return "refused";
 }
