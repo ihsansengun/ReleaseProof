@@ -1085,14 +1085,18 @@ export const READ_CONTROL = `
     // Everything that is written on it and in it, in whatever attribute, and what is said to describe it.
     const noted = [...path, ...inner].flatMap((node) => node.getAttributeNames().flatMap((one) => [one, ...(one === "class" ? attr(node, one).split(/\\s+/) : [attr(node, one)])].map(apart)));
     const described = [byId(lead, "aria-describedby"), attr(lead, "aria-description")].map(squash).filter(worded);
+    // What the page keeps on it beside its look, what hears it, and what it sends: that is known to do nothing else only where it has
+    // no word, or none but those of a folder and of opening one. A picture in it is a picture, and a name for a page's testers is read above.
+    const minds = [...path, ...inner].filter((node) => !picture(node) && node.localName !== "i").flatMap((node) => node.getAttributeNames().filter((one) => /^(data-(?!test)|on|form|name$|value$)/.test(one)).map((one) => apart(attr(node, one))));
+    const plainly = minds.every((words) => /^ *((recently|deleted|items?|files?|folders?|documents?|messages?|e?mails?|notes?|photos?|pictures?|images?|videos?|nav|menu|tab|link|sidebar|list|open|show|view|page|\\d+) )*$/.test(words));
     // Bulma draws its closing cross by the class "delete" and nothing else. The refinements in use are the filters that are set: their
     // cross is called so, and nothing else that is written of it says another thing.
     const inUse = (words) => /^( ais)? (current|active|applied) refinements delete $/.test(words);
-    const cross = (words) => inUse(words) && described.length === 0 && !noted.some((one) => !inUse(one) && undoes.test(one)) || words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
+    const cross = (words) => inUse(words) && plainly && described.length === 0 && !noted.some((one) => !inUse(one) && undoes.test(one)) || words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
     // The folder of what was deleted has a bin for its picture, and is only opened: where it is called so by the words it shows or by its
     // own label, and nothing else that is written of it, on it or by its page says another thing.
     const folder = (text) => /^${DELETED_THINGS}( \\(?\\d+\\)?)?$/i.test(text) && !/^deleted[^a-z]*$/i.test(text);
-    const opened = [shown, squash(attr(lead, "aria-label"))].some(folder) && [shown, ...own, ...inner.flatMap(notes), ...styled, ...described].map(squash).filter(worded).every(folder)
+    const opened = plainly && [shown, squash(attr(lead, "aria-label"))].some(folder) && [shown, ...own, ...inner.flatMap(notes), ...styled, ...described].map(squash).filter(worded).every(folder)
       && !signs.some((text) => /forever|sweep/.test(text)) && !noted.some((one) => undoes.test(one));
     const settled = opened || [name, ...plain].some((text) => /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
     // A file named as an icon is, not a photograph: trash.svg, icon-delete-white.png.
