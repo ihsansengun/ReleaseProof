@@ -635,7 +635,7 @@ const PAGES: Record<string, string> = {
   }).map(([kind, [zone, more]]) => [`/drawn-${kind}-${end}`, DRAWN(end, zone!, more)]))),
   // The place cannot be read any more; it is another frame; the card is a tall one; the page of the card moves as that is drawn, and one lies in a frame between two pixels; and a harmless place that lies over something that deletes.
   "/drawn-unread": DRAWN("pointerup", `<form action="/found" style="height:60px">Album</form>`, `if (moves === 5) document.forms[0].insertAdjacentHTML("beforeend", '<input type="hidden" name="querySelectorAll">');`),
-  "/drawn-to-frame": DRAWN("pointerup", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`),
+  "/drawn-to-frame": DRAWN("pointerup", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`).replace("</script>", `card.addEventListener("pointerdown", () => { card.style.pointerEvents = "none"; });</script>`),
   "/drawn-frame": DRAWN("capture", `<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`),
   "/drawn-short": DRAWN("pointerup", "", BIN_SHOWN, place(20, 100, 300, 160)),
   "/drawn-moved": html("Moved", `<iframe src="/drawn-moves" title="Photos" style="${place(0, 0, 400, 500)};border:0"></iframe>`),
