@@ -3046,7 +3046,7 @@ export class SessionGuard {
       this.went ||= acted || loads;
       for (const one of given) this.admitAccount(one);
       if (this.mayChange) this.run.knows(url, body);
-      if (this.mayChange && acted) this.run.countedOnce(body);
+      if (this.mayChange) this.run.countedOnce(body);
     };
     if (!this.mayChange) counts();
     // A submission: a write of a form the run's action submitted (by its control, or by Enter in one of its fields),
@@ -3670,7 +3670,7 @@ export class SessionGuard {
     const says = [facts.name, ...facts.also, ...drawn];
     // A button says it by its own name and value too ("btnDelete", "submit=Delete"), whatever its label says.
     const adds = this.mayChange ? facts.adds.map((text) => words(ofControl(text))) : [];
-    const saysPays = [facts.name, ...facts.also, ...drawn.filter((one) => !WAY_TO_PAY.test(one))].some((name) => PAYS.test(name));
+    const saysPays = says.some((name) => PAYS.test(name));
     const host = new URL(this.origin).hostname;
     const namesSomebody = says.some((name) => (this.mayChange ? writesToOne(name, host) : TO_OTHERS.test(name)));
     const named = [...says, ...adds].some((name) => DESTRUCTIVE.test(name) && !CLEARS_A_FILTER.test(name) && !(DISMISS.test(name) && !posts));

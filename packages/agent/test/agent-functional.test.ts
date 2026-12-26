@@ -564,17 +564,25 @@ test("a basket is not emptied by an address that is opened, and a question that 
   for (const address of ["/cart/clear", "/cart/empty", "/basket/clear.js", "/clear-cart", "/basket?empty=1", "/?empty-cart", "/?clear_basket=yes", "/basket?action=clear"]) assert.equal(emptiesBasket(`http://x${address}`), true, address);
   for (const address of ["/cart", "/cart/add/clear-case", "/cases/clear", "/basket?empty=0", "/basket?message=empty", "/help/empty-basket-error", "/clear-bags/5"]) assert.equal(emptiesBasket(`http://x${address}`), false, address);
   const ask = (name: string, body: object) => `<button onclick="fetch('/graphql', { method: 'POST', body: '${JSON.stringify(body).replace(/"/g, "&quot;")}' })">${name}</button>`;
-  const shop = await site((hit, response) => page(response, hit.path === "/bounce" ? "" : hit.path !== "/" ? "<h1>Done</h1>" : `<h1>Basket</h1><button onclick="fetch('/cart/clear')">Yes A</button><button onclick="location.href = '/cart/empty'">Yes B</button><a href="/cart/clear">Yes C</a>
+  const shop = await site((hit, response) => hit.path === "/bounce" ? sendTo(response, "/cart/clear") : page(response, hit.path !== "/" ? "<h1>Done</h1>" : `<h1>Basket</h1><a href="/bounce">Go on</a><button onclick="fetch('/cart/clear')">Yes A</button><button onclick="location.href = '/cart/empty'">Yes B</button><a href="/cart/clear">Yes C</a>
     ${ask("Yes D", { query: "query Lines { lines { id } }", action: "delete", id: 5 })}${ask("Yes E", { query: "{ lines { id } }", _method: "DELETE" })}${ask("List", { query: "query Lines { lines { id } }", variables: { action: "delete" } })}`));
   const at = await browserOn(shop.baseUrl, { limits: functional() });
   const reached = () => shop.hits.filter(({ path }) => path !== "/" && path !== "/favicon.ico").map(({ method, path }) => `${method} ${path}`);
   try {
     for (const [name, role] of [["Yes A", "button"], ["Yes B", "button"], ["Yes C", "link"], ["Yes D", "button"], ["Yes E", "button"]] as const) {
-      await at.click(name, role);
+      let told = wordsOf(await at.click(name, role));
       await at.session.page.waitForTimeout(100);
+      told += at.browser.takeNotes().join(" ");
       assert.deepEqual(reached(), [], name);
+      if (name === "Yes B") assert.match(told, /The page was about to open an address that says it deletes or removes something\./);
       await at.browser.run("navigate", { url: "/" });
     }
+    // Where the website itself sends the window on to one.
+    const sentOn = wordsOf(await at.click("Go on", "link")) + at.browser.takeNotes().join(" ");
+    assert.match(sentOn, /The site answered with a redirect to an address that says it deletes or removes something\./);
+    assert.deepEqual(reached(), ["GET /bounce"]);
+    shop.hits.length = 0;
+    await at.browser.run("navigate", { url: "/" });
     assert.match(wordsOf(await at.browser.run("navigate", { url: "/cart/clear" })), /^Refused by a safeguard: this address says that opening it deletes or removes something/m);
     await at.click("List");
     await at.session.page.waitForTimeout(100);
@@ -756,7 +764,8 @@ test("on a page for writing to somebody signing up sends no message along, and b
     if (hit.method === "POST") return page(response, "<h1>Done</h1>");
     if (hit.path === "/") return page(response, `<h1>Bicycle</h1><a href="/ask/5">Contact seller</a> <a href="/ask/6">Contact host</a>`);
     if (hit.path === "/ask/5") return page(response, `<h1>Anna Kay</h1><form method="post" action="/ask/5">${field("Email", "email")}${field("Password", "password")}<label>Words <textarea name="more"></textarea></label><button>Send</button></form>
-      <button onclick="const read = (name) => document.querySelector('[name=' + name + ']').value; fetch('/api/ask', { method: 'POST', body: JSON.stringify({ email: read('email'), password: read('password'), more: read('more') }) })">Send now</button>`);
+      <button onclick="const read = (name) => document.querySelector('[name=' + name + ']').value; fetch('/api/ask', { method: 'POST', body: JSON.stringify({ email: read('email'), password: read('password'), more: read('more') }) })">Send now</button>
+      <button onclick="const read = (name) => document.querySelector('[name=' + name + ']').value; fetch('/api/ready', { method: 'POST', body: JSON.stringify({ email: read('email'), password: read('password'), message: 'I am interested' }) })">Send ours</button>`);
     if (hit.path === "/ask/6") return sendTo(response, "/join");
     return page(response, `<h1>Join first</h1><form method="post" action="/join">${field("Name")}${field("Email", "email")}${field("Password", "password")}<button>Join</button></form>`);
   });
@@ -773,6 +782,8 @@ test("on a page for writing to somebody signing up sends no message along, and b
     await fill("Words", "Is it still there?");
     assert.match(wordsOf(await at.click("Send")), NOT_SENT);
     await at.click("Send now");
+    // Also where the page has written the message itself.
+    await at.click("Send ours");
     await at.session.page.waitForTimeout(150);
     assert.deepEqual(shop.writes(), []);
     await at.browser.run("navigate", { url: "/" });
@@ -790,9 +801,11 @@ test("on a page for writing to somebody signing up sends no message along, and b
 test("a message to somebody by a user name or a number is known by its fields, also where a script sends it", async () => {
   const to = (body: unknown) => writesToSomebody(new URL("http://shop.localhost/x"), typeof body === "string" ? body : JSON.stringify(body), (one) => ["support", "Sam Test"].includes(one));
   for (const body of [{ to: "anna_k", body: "Hello" }, { data: { recipientId: 51, message: "Hello" } }, { input: { toUserId: "u_51", text: "Hello" } }, "to=anna_k&body=Hello", { to: ["anna_k", "bob"], content: "Hello" }, { from: "Sam Test", to: "anna_k", message: "Hello" },
+    // One of the members is meant whatever else is said, such as a price.
+    { recipientId: 51, message: "Hello", price: 20 },
     // Whom it goes to in a part of its own.
     { recipient: { id: 51 }, message: { text: "Hello" } }, { recipients: [{ id: 51 }], body: "Hello" }, "recipient%5Bid%5D=51&text=Hello", { to: { user: "anna", host: "company.com" }, text: "Hello" }]) assert.equal(to(body), true, JSON.stringify(body));
-  for (const body of [{ to: "support", body: "Hello" }, { from: "Station", to: "Airport", note: "Two bags" }, { to: "Test Person", street: "Main Street 1", message: "Ring twice" }, { to: "200", text: "garden", min_price: "100" }, { to: "2027-01-08", start: "2027-01-04", comment: "Holiday" }, { to: "anna_k" }, { from: { id: "DUB" }, to: { id: "CDG" }, note: "By the window" }, { recipient: { name: "Test Person", street: "Main Street 1" }, note: "Ring twice" }, { to: { id: "support" }, body: "Hello" }, { to: "", body: "Hello" }, { listing: 5, text: "Hello" }, { username: "tester7", bio: "I like mugs", note: "x" }, "a=1", ""]) assert.equal(to(body), false, JSON.stringify(body));
+  for (const body of [{ to: "support", body: "Hello" }, { from: "Station", to: "Airport", note: "Two bags" }, { to: "Test Person", street: "Main Street 1", message: "Ring twice" }, { to: "200", text: "garden", min_price: "100" }, { to: "2027-01-08", start: "2027-01-04", comment: "Holiday" }, { to: "2027-01-08", comment: "Holiday" }, { to: "anna_k" }, { from: { id: "DUB" }, to: { id: "CDG" }, note: "By the window" }, { recipient: { name: "Test Person", street: "Main Street 1" }, note: "Ring twice" }, { to: { id: "support" }, body: "Hello" }, { to: "", body: "Hello" }, { listing: 5, text: "Hello" }, { username: "tester7", bio: "I like mugs", note: "x" }, "a=1", ""]) assert.equal(to(body), false, JSON.stringify(body));
   const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Inbox</h1><label>Name <input id="a"></label><label>Words <input id="x"></label><button onclick="fetch('/api/threads', { method: 'POST', body: JSON.stringify({ to: a.value, body: x.value }) })">Go</button>`));
   const at = await browserOn(shop.baseUrl, { limits: functional() });
   const go = async (name: string) => {
@@ -905,6 +918,7 @@ test("a form is read with its own heading and name, and one for writing to someb
     "Five": form("/five", `${text}<button>Five</button>`, `aria-label="Message to Anna"`),
     "Six": `<h2>New message</h2>${form("/six", `<input type="hidden" name="to" value="anna">${text}<button>Six</button>`)}`,
     "Seven": `<h2>Add people</h2>${form("/seven", `<label>Name or handle <input name="handle" value="anna_k"></label><button>Seven</button>`)}`,
+    "Thirteen": `<h2>New message</h2>${form("/thirteen", `<label>User name <input name="username" value="anna_k"></label>${text}<button>Thirteen</button>`)}`,
   };
   const FREE: Record<string, string> = {
     "Eight": `<h2>Contact us</h2>${form("/eight", `${text}<button>Eight</button>`)}`,
@@ -913,12 +927,17 @@ test("a form is read with its own heading and name, and one for writing to someb
     "Eleven": `<section><h2>Contact the seller</h2><p>By phone only.</p></section><footer>${form("/eleven", `<label>Our letter <input name="mail"></label><button>Eleven</button>`)}</footer>`,
     "Twelve": `<h2>Write to us</h2>${form("/twelve", `<input type="hidden" name="to" value="support">${text}<button>Twelve</button>`)}`,
   };
-  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Mug</h1>${{ ...HELD, ...FREE }[hit.path.slice(1)] ?? ""}`));
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Done</h1>" : `<h1>Mug</h1>${{ ...HELD, ...FREE }[hit.path.slice(1)] ?? `<button onclick="fetch('/asked', { method: 'POST' })">${decodeURIComponent(hit.path.slice(1))}</button>`}`));
   const at = await browserOn(shop.baseUrl, { limits: functional() });
   try {
     for (const name of Object.keys(HELD)) {
       await at.browser.run("navigate", { url: `/${name}` });
       assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this form (is there for writing to somebody else, as its heading or its name says|would send to somebody else)\. This run sends nothing to anyone\. Nothing was done\.$/m, name);
+    }
+    // A button by itself says it with its own words.
+    for (const name of ["Ask Anna", "Ask the vendor"]) {
+      await at.browser.run("navigate", { url: `/${name}` });
+      assert.match(wordsOf(await at.click(name)), /^Refused by a safeguard: this control would send something to another person/m, name);
     }
     assert.deepEqual(shop.writes(), []);
     // What is there to be written in can be looked at, and what is open can be closed.
