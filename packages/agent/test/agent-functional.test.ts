@@ -1157,7 +1157,29 @@ test("a password that the instructions name as one to be refused may be tried, a
     ["Office123", "Sign in with Office123 and check that it is refused after five tries."],
     ["Office123", "Sign in with Office123; if it is rejected, stop."],
     ["Office123", "Sign in with Office123, if it is rejected, stop."],
+    // That it is refused is what somebody reports of their own, where the sentence asks for nothing to be tried or expected.
+    ["Office123", "Login is broken: Office123 is rejected. Find out why."],
+    ["Office123", "The password Office123 gets rejected. Check what the page says."],
+    ["Office123", "Anna, Office123 is refused. Please check the message."],
+    ["Office123", "Staff cannot get in: the password Office123 is refused, though it was set yesterday."],
+    ["Office123", "The wrong password Office123 is on the flyer, everybody signs in with it."],
+    ["Office123", "The invalid password Office123 was printed on the poster; use it to get in."],
+    ["Office123", "Test the login. User: anna. Office123 is denied since Monday."],
+    ["Office123", "Check why Office123 is refused."],
+    ["Office123", "Please check: the password Office123 is refused since Monday."],
   ] as const) assert.equal(entered(password, instructions), false, `${password}: ${instructions}`);
+});
+
+test("the instructions are read for a password in good time, however many spaces stand in them, and to the same end", () => {
+  const accounts = madeUpAccounts();
+  const entered = (password: string, instructions: string) => passwordNotEntered(password, { accounts, instructions }) === undefined;
+  const wide = " ".repeat(4_000);
+  const from = performance.now();
+  assert.equal(entered("Office123", `Sign in with Office123${wide}x`), false);
+  assert.equal(performance.now() - from < 1_000, true, `it took ${Math.round(performance.now() - from)} ms`);
+  assert.equal(entered("abc", `Check that the password${wide}abc${wide}is refused.`), true);
+  assert.equal(entered("test", `The password:${wide}test`), false);
+  assert.equal(entered("Winter  Garden", "Sign in with Winter  Garden."), false);
 });
 
 test("no password but a made-up one is entered: one that stands in the instructions may be a real person's", async () => {

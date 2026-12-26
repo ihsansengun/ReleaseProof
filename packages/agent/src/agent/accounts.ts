@@ -77,18 +77,26 @@ const IT_IS = "\\s*(?:as\\s+(?:the\\s+|a\\s+)?password)?\\s*[:,]?\\s*(?:(?:and\\
 /** What makes a password read as somebody's, whatever is said of it: whose it is, or who signs in with it. */
 const SOMEBODYS = /\b(my|our|his|her|their|real|own|actual|correct|right|valid|existing|current|old|former|previous|last|expired|leaked|user\s?names?|admin)\b|@|\b(log|sign)\w*[- ]?in\s+as\b/i;
 
+/** What a sentence says that has something tried or expected. Without it, "abc is refused" is what somebody reports of a password they have. */
+const EXPECTED = /\b(should|must|will|shall|needs?\s+to|(has|have|ought)\s+to|expect\w*|check|verify|confirm|make\s+sure|ensure|see\s+(that|whether|if)|try|test\s+(that|whether|if))\b/i;
+/** What asks for the cause of a fault, or tells since when there is one. */
+const A_FAULT = /\b(why|find\s+out|broken|since|no\s+longer|any\s?more|yesterday|every(body|one))\b/i;
+
 /**
  * Whether the instructions name this password, and in one place at least not as one that the website is to refuse. That
- * is said of it by "the wrong password abc", or by "abc is refused". That a password is common or weak says nothing of
- * it: people's are.
+ * is said of it by "the wrong password abc", or by "abc is refused", in a sentence that has it tried or expected. That a
+ * password is common or weak says nothing of it: people's are.
  */
-function maySomebodyHave(password: string, instructions: string): boolean {
+function maySomebodyHave(given: string, instructions: string): boolean {
+  // One space for each run of them: a search over many takes longer than the test has.
+  const password = given.replace(/\s+/g, " ");
   const written = password.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const whole = `(?<![\\p{L}\\p{N}])["'\u201c\u2018]?${written}["'\u201d\u2019]?(?![\\p{L}\\p{N}])`;
   const introduced = new RegExp(`\\bpass(?:word|code|phrase)?\\s*(?:of|:|=${/^(pass|test)/i.test(password) ? "|is" : ""})?\\s*${whole}`, "iu");
   const named = ONLY_A_WORD.test(password) ? introduced : new RegExp(whole, "iu");
   const toBeRefused = new RegExp(`\\b(?:wrong|incorrect|invalid|false)\\s+pass(?:word|code|phrase)\\s*(?:of|like|such\\s+as|:)?\\s*${whole}|${whole}${IT_IS}${REFUSED}\\b`, "iu");
-  return instructions.split(/(?<=[.!?;])\s+|\n/).some((sentence) => named.test(sentence) && (SOMEBODYS.test(sentence) || !toBeRefused.test(sentence)));
+  const sentences = instructions.split(/(?<=[.!?;])\s+|\n/).map((sentence) => sentence.replace(/\s+/g, " "));
+  return sentences.some((sentence) => named.test(sentence) && (SOMEBODYS.test(sentence) || A_FAULT.test(sentence) || !EXPECTED.test(sentence) || !toBeRefused.test(sentence)));
 }
 
 /** Why a password the agent did not take from an account of the test's is not entered, or nothing where it may be. */
