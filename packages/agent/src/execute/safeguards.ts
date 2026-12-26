@@ -1,7 +1,7 @@
 import type { ElementHandle, Locator, Page, Request, Response, Route } from "playwright";
 import { livePath, type LiveAttempt } from "../live.ts";
 import type { AssertionResult, Manifest } from "../schema.ts";
-import { browserRequestAllowed, type RequestPolicy } from "./request-policy.ts";
+import { browserRequestAllowed, type RequestPolicy, type BrowserRequest } from "./request-policy.ts";
 import { locate, requestAllowed, settlingSince, type Session } from "./tools.ts";
 
 /**
@@ -158,7 +158,14 @@ export type SafeguardStop = {
  * A test account the run made, and the step whose request carried it first. The address is its placeholder in the
  * session's test data (such as `{{secret:a.email}}`), as everywhere else the engine records it, never the address.
  */
-export type CreatedAccount = { address: string; scenario: string; attempt: LiveAttempt; step: number };
+export type CreatedAccount = {
+  address: string;
+  scenario: string;
+  attempt: LiveAttempt;
+  step: number;
+  /** Where the website was given it in an address that a page asked for, and in no write: how that was answered. */
+  read?: { status?: number };
+};
 
 /**
  * What a safeguard kept from happening: an action it refused before anything was done, or a request it, or the run's
@@ -176,6 +183,10 @@ export const INTERFERENCE = {
   "write-limit": "a write past the run's limits",
 } as const;
 export type InterferenceKind = keyof typeof INTERFERENCE;
+
+/** Whom something is written to where only a heading, a name or a field speaks of somebody: what is refused then is not said to go to another person, which code does not know. */
+const WHO = "whether that is the company itself or a person";
+const TO_WHOM = `an action that writes to somebody, where code cannot tell ${WHO}`;
 
 /** One interference, by its kind only: never a body, a typed value or a page's text. */
 export type Interference = {
@@ -214,7 +225,7 @@ export type Submission = {
   page?: string;
   /** Where the form was sent: the path of its first write. */
   form?: string;
-  requests: { method: string; path?: string; status?: number }[];
+  requests: { method: string; path?: string; status?: number; times?: number }[];
 };
 
 /**
@@ -233,6 +244,8 @@ export type ActionWrite = {
   status?: number;
   /** Set for a write that no action of the run is known to have set off. */
   sentBy?: "the page itself";
+  /** How often it was sent, where one entry stands for a request that went out again by the same number (`Safeguards.sentAgain`): `status` is then the last answer. */
+  times?: number;
 };
 
 /** What a run, or one scenario, wrote to the website. */
@@ -860,6 +873,12 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
 
 // ---- what an action would do ---------------------------------------------------------------------------------
 
+/** What a payment logo is called, which says how one may pay later on, and not that this pays: "Pay in 3 parts", "Pay later", "Pay with a card". */
+const WAY_TO_PAY = /^\s*pay\s+(in\s+\w+|later|with)\b/i;
+
+/** What the folder of deleted things is called, as part of a pattern: "Deleted items", "Recently deleted". */
+export const DELETED_THINGS = String.raw`(recently\s+)?deleted(\s+(items|files|folders|documents|messages|e?-?mails?|notes|photos|pictures|images|videos|things|records|entries|chats|conversations))?`;
+
 /**
  * What the element an action names is, and what clicking it, or pressing Enter in it, would send. Run in the page.
  * `pressed`: Enter is pressed, so a text field submits its form as a user's Enter does.
@@ -876,8 +895,15 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
  * words (more than 120 characters) or one that takes up half the window or more, which is a wrapper with a handler
  * for the whole application, or a part of the page the pointer was put on as a whole. And where the page puts the
  * hand pointer on its body or its root, the pointer says nothing about any one element.
+ *
+ * `hands`: whether a picture that has the hand pointer for itself, and not what holds it, is read as a part of what holds
+ * it. Without that it is a control beside it, as a button there is.
+ *
+ * It leaves `facts` (`ControlFacts`), and the elements it read them of: `within`, the control by its markup, and
+ * `pressable`, the one by the pointer or the handler. So the safeguards read a control and an agent session holds a
+ * press to that reading (`agent/press.ts`) with one and the same script.
  */
-const INSPECT_CONTROL = `
+export const READ_CONTROL = `
   const squash = (value) => String(value || "").replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").trim().slice(0, 300);
   const attr = (node, name) => (node && node.getAttribute ? node.getAttribute(name) || "" : "");
   const methodOf = (node, form) => {
@@ -891,15 +917,16 @@ const INSPECT_CONTROL = `
   };
   const submitter = (node) => !!node && ((node.tagName === "BUTTON" && (attr(node, "type") || "submit").toLowerCase() === "submit") || (node.tagName === "INPUT" && ["submit", "image"].includes((attr(node, "type") || "").toLowerCase())));
   const formOf = (node) => (node && node.form instanceof HTMLFormElement ? node.form : node && node.closest ? node.closest("form") : null);
-  const within = el.closest('button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]');
+  const controls = 'button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]';
+  const within = el.closest(controls);
   const control = within || el;
   let pressable = null;
+  const wholePage = (node) => node.tagName === "BODY" || node.tagName === "HTML";
+  const small = (node) => {
+    const place = node.getBoundingClientRect();
+    return String(node.innerText || "").replace(/\\s+/g, " ").trim().length <= 120 && place.width * place.height < (innerWidth * innerHeight) / 2;
+  };
   if (ownWords && !within && !["INPUT", "SELECT", "TEXTAREA", "OPTION"].includes(el.tagName)) {
-    const wholePage = (node) => node.tagName === "BODY" || node.tagName === "HTML";
-    const small = (node) => {
-      const place = node.getBoundingClientRect();
-      return String(node.innerText || "").replace(/\\s+/g, " ").trim().length <= 120 && place.width * place.height < (innerWidth * innerHeight) / 2;
-    };
     const everywhere = [document.documentElement, document.body].some((node) => node && getComputedStyle(node).cursor === "pointer");
     if (!everywhere) for (let node = el; node && !wholePage(node) && getComputedStyle(node).cursor === "pointer" && small(node); node = node.parentElement) pressable = node;
     const written = el.closest("[onclick]");
@@ -922,7 +949,26 @@ const INSPECT_CONTROL = `
     method = methodOf(control, form);
     action = actionOf(control, form);
   }
-  const anchor = control.closest ? control.closest("a[href]") : null;
+  // A part of a picture may be a link as well (an image map). A link in a drawing (SVG) keeps its address in another way, and may write it as "xlink:href".
+  const anchor = control.closest ? control.closest("a[*|href], area[href]") : null;
+  const leadsTo = (link) => {
+    if (typeof link.href === "string") return link.href;
+    try { return new URL(link.href.baseVal, document.baseURI).href; } catch (e) { return location.href; }
+  };
+  // Written as a link, and no address of its own: a place on this very page at most, so what it does a script does. "#/basket" is an address, that of a page the site's own script draws.
+  const written = anchor ? String(anchor.getAttribute("href") ?? anchor.getAttributeNS("http://www.w3.org/1999/xlink", "href") ?? "").trim() : "";
+// One to a place that is drawn on the page, and that names no script of its own, scrolls there and does no more.
+  const scrolls = () => {
+    if (Array.from(anchor.attributes).some(({ name }) => /^(on|@|v-on:|x-on:|ng-|hx-|wire:|data-(action|method|remote|toggle|bs-))/i.test(name))) return false;
+    if (/^#top$/i.test(written)) return true;
+    let place = written.slice(1);
+    try { place = decodeURIComponent(place); } catch (e) { /* as it is written */ }
+    const there = document.getElementById(place) || document.getElementsByName(place)[0];
+    return !!there && there.getClientRects().length > 0;
+  };
+  const leadsNowhere = !!anchor && (written === "" || /^javascript:/i.test(written) || (written[0] === "#" && (/^#!?\\/./.test(written) ? anchor.hasAttribute("onclick") : !scrolls())));
+  // To a place on the page it stands on, written with or without the page's own address. What a script does as it is pressed, nobody can see here.
+  const toAPlace = !!anchor && !leadsNowhere && leadsTo(anchor).includes("#") && !/#!?\\//.test(leadsTo(anchor)) && leadsTo(anchor).split("#")[0] === location.href.split("#")[0];
   const fields = [];
   if (form) {
     const all = Array.from(form.querySelectorAll("input, select, textarea"));
@@ -937,30 +983,209 @@ const INSPECT_CONTROL = `
       });
     }
   }
-  return {
-    name: squash(
-      pressable
-        ? attr(pressable, "aria-label") || pressable.innerText || attr(pressable, "title") || attr(pressable, "alt")
-        : ownWords && !within
-        ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
-        : attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")
-    ),
-    href: anchor ? anchor.href : null,
+  // The button whose name and value go with the form: the one pressed, or the first of the form at Enter.
+  const sender = !submits ? null : submitter(control) && !(pressed && textField) ? control : Array.from(form.querySelectorAll("button, input")).find(submitter);
+  const holder = (node) => node.assignedSlot || node.parentElement || (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null);
+  const holds = (outer, inner) => {
+    for (let at = inner; at; at = holder(at)) if (at === outer) return true;
+    return false;
+  };
+  const seenOn = (root) => {
+    const lines = new Map();
+    let left = 400;
+    const add = (line, text) => { if (squash(text)) lines.set(line, (lines.get(line) || []).concat(String(text))); };
+    const read = (node, line) => {
+      if (left-- <= 0) return;
+      if (node.nodeType === 3) return add(line, node.nodeValue);
+      if (node.nodeType !== 1 || (node !== root && node.matches(controls) && !holds(node, el))) return;
+      const style = getComputedStyle(node);
+      if (style.display === "none") return;
+      const own = /^(inline|contents)/.test(style.display) ? line : node;
+      if (node !== root && attr(node, "alt")) add(own, " " + attr(node, "alt") + " ");
+      const shown = node.shadowRoot ? node.shadowRoot.childNodes : node.localName === "slot" && node.assignedNodes().length > 0 ? node.assignedNodes({ flatten: true }) : node.childNodes;
+      if (style.visibility === "hidden") { for (const one of shown) if (one.nodeType === 1) read(one, own); }
+      else for (const one of shown) read(one, own);
+    };
+    read(root, root);
+    return Array.from(lines.values()).flatMap((parts) => [squash(parts.join("")), squash(parts.join(" "))]);
+  };
+  // An icon font writes the name of its picture as text ("remove" is a minus sign, "delete" a bin): that is no word a
+  // visitor sees. Only by the first font of the list, as an ordinary list of fonts often ends in one that draws signs.
+  const drawsSigns = (style) => /^["']?material[\\s_-]*(design[\\s_-]*)?(icons?|symbols?)/i.test(style.fontFamily);
+  const signsAmong = (nodes) => nodes
+    .filter((one) => one.childElementCount === 0 && drawsSigns(getComputedStyle(one)))
+    .map((one) => squash(one.textContent))
+    .filter((text) => /^[a-z0-9_]+$/.test(text));
+  const signsIn = (node) => signsAmong([node, ...Array.from(node.querySelectorAll('i, span, mat-icon, md-icon, [class*="material" i]')).slice(0, 100)]);
+  const wordsOf = (node) => squash(signsIn(node).reduce((rest, sign) => rest.replace(sign, " "), String(node.innerText || "")));
+  const name = squash(
+    pressable
+      ? attr(pressable, "aria-label") || wordsOf(pressable) || attr(pressable, "title") || attr(pressable, "alt")
+      : ownWords && !within
+      ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
+      : attr(control, "aria-label") || wordsOf(control) || control.value || attr(control, "title") || attr(control, "alt")
+  );
+  let pictured = [];
+  const also = (() => {
+    if (el.matches('textarea, select, option, input:not([type="button"], [type="submit"], [type="reset"], [type="image"])')) return [];
+    let drawing = el;
+    while (drawing.ownerSVGElement) drawing = drawing.ownerSVGElement;
+    const lead = pressable || within || drawing;
+    const worded = (text) => /\\p{L}{2}/u.test(text);
+    const byId = (node, name) => attr(node, name).split(/\\s+/).filter(Boolean).slice(0, 5).map((id) => { const one = node.getRootNode().getElementById?.(id); return one ? one.textContent : ""; }).join(" ");
+    // Not \`children\`: a form with a field of that name answers with the field.
+    const parts = (node) => Array.from(node.childNodes).filter((one) => one.nodeType === 1);
+    const notes = (node) => [
+      ...["aria-label", "title", "alt", "data-tooltip", "data-tooltip-content", "data-tip", "data-title", "data-original-title", "data-bs-original-title", "data-bs-title"].map((name) => attr(node, name)),
+      byId(node, "aria-labelledby"),
+      ...(node.localName === "svg" || node.ownerSVGElement ? parts(node).filter((one) => one.localName === "title").map((one) => one.textContent) : []),
+    ];
+    // From what is pressed up to the control, and what is drawn inside it, without other controls in there.
+    const path = [];
+    for (let node = el; node && path.length < 30; node = holder(node)) { path.push(node); if (node === lead) break; }
+    const byItself = (one) => one.matches(controls) || (!hands && getComputedStyle(one).cursor === "pointer" && getComputedStyle(holder(one)).cursor !== "pointer");
+    const inner = [];
+    const walk = (node) => {
+      for (const one of [...(node.shadowRoot ? parts(node.shadowRoot) : []), ...parts(node)]) {
+        if (inner.length >= 200) return;
+        if ((byItself(one) && !holds(one, el)) || (one.checkVisibility && !one.checkVisibility())) continue;
+        inner.push(one);
+        walk(one);
+      }
+    };
+    // Of a drawing that is no control, only the part that is pressed: another part of it may do something else.
+    const alone = !within && !pressable && drawing !== el;
+    walk(alone ? el : lead);
+    const loose = ownWords && !within && !pressable;
+    const written = (node) => Array.from(node.childNodes).filter((one) => one.nodeType === 3).map((one) => one.nodeValue).join(" ");
+    const textsIn = (node) => Array.from(node.querySelectorAll("text")).map((one) => one.textContent);
+    const texts = !alone || textsIn(lead).length === 1 ? textsIn(lead) : el.localName === "text" ? [el.textContent] : textsIn(el);
+    const shown = squash(lead.tagName === "INPUT" ? lead.value : lead.innerText === undefined ? texts.join(" ") : loose ? written(lead) : wordsOf(lead));
+    // What shows no word is read by its pictures and notes; what no word names at all, by everything that is written of it.
+    const silent = !worded(shown);
+    // A link with an address of its own opens a page: what is in its picture says what that page is of, more often than not.
+    const opens = !!within && within.matches("a[href], area[href]") && !/^\\s*(#|javascript:|$)/i.test(attr(within, "href"));
+    // Its own notes, and those of the parts from what is pressed up to it. A picture in it is read as one, wherever in it is pressed.
+    const picture = (one) => !!one.ownerSVGElement || one.matches('svg, img, [role="img"]');
+    const own = path.filter((one) => one === lead || !(opens || ((within || pressable) && picture(one)))).flatMap(notes);
+    const unnamed = silent && ![name, ...own].some(worded);
+    // A question or an explanation is not what the control does: "How do I delete my account?", "Cancel any time".
+    const tells = (text) => /\\b(how|why|when|what|where|which|whether) (to|do|does|did|can|could|is|are|will|would|should|happens?)\\b/i.test(text) || /\\bcancel\\b.*\\b(any ?time|up to|until|within|before|free)\\b/i.test(text);
+    const begins = (text) => /^(delete|remove|erase|discard|destroy|purge|unsubscribe|pay)\\b/i.test(squash(text));
+    const brief = (text) => squash(text).split(" ").length <= 4 || begins(text);
+    // Beside words, a part counts that says it deletes: the cross of a filter says "Remove", a logo "Pay in 3 parts".
+    const deletes = (text) => /^(delete|erase|discard|destroy|purge)\\b|^(trash|bin)$/i.test(squash(text));
+    const names = [shown, ...own.filter((text) => (silent && !worded(name)) || brief(text))];
+    if (silent || !opens) names.push(...inner.flatMap(notes).filter(!unnamed ? deletes : opens ? begins : brief));
+    // Every short name of what is in it. Beside words a payment logo is no more than a way to pay.
+    const drawnAs = (text) => text !== "" && brief(text) && !tells(text) && (silent || !${WAY_TO_PAY}.test(text));
+    pictured = inner.flatMap(notes).map(squash).filter(drawnAs);
+    if (unnamed) names.push(...[byId(lead, "aria-describedby"), attr(lead, "aria-description"), attr(lead, "uk-tooltip")].filter(brief));
+    // Around a control that nothing names, as long as nothing else is in there: a note is often put on what holds it.
+    for (let node = holder(lead), left = 3; unnamed && node && !wholePage(node) && left > 0; node = holder(node), left--) {
+      const notesUp = Array.from(node.querySelectorAll('[role="tooltip"], [class*="tooltip" i]')).filter((one) => !holds(one, lead) && !holds(lead, one));
+      const rest = notesUp.reduce((text, one) => text.replace(squash(one.innerText), " "), squash(node.innerText));
+      if (worded(rest) || node.querySelectorAll(controls).length > (within ? 1 : 0)) break;
+      names.push(...[...notes(node), ...notesUp.map((one) => one.textContent)].filter(brief));
+    }
+    // What the page's style writes and draws: words, a sign of an icon font, the file of a picture.
+    const signs = [...(within || pressable ? signsIn(lead) : []), ...signsAmong([lead, ...inner])];
+    const files = [];
+    for (const node of [lead, ...inner.slice(0, 50)]) {
+      for (const part of ["", "::before", "::after"]) {
+        const style = getComputedStyle(node, part);
+        const text = part && /^"/.test(style.content) ? squash(style.content.replace(/"/g, " ")) : "";
+        if (text && drawsSigns(style)) signs.push(text);
+        else if (text && (unnamed ? brief : deletes)(text)) names.push(text);
+        else if (drawnAs(text)) pictured.push(text);
+        files.push(...Array.from((style.backgroundImage + " " + (style.maskImage || "")).matchAll(/url\\(["']?([^"')]+)/g), (found) => found[1]));
+      }
+      if (node.matches("img, input, image")) files.push(attr(node, "src"), attr(node, "href"), attr(node, "xlink:href"));
+    }
+    const plain = [...new Set(names.map(squash))].filter((text) => text && !tells(text) && !(/^pay\\b/i.test(text) && lead.matches('[aria-pressed], [aria-checked], [role="radio"], [role="tab"], [role="option"]')));
+    // What the page itself calls the control and what is drawn on it, in words: "List_deleteButton__3x" is "list delete button 3x".
+    const apart = (text) => " " + text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase() + " ";
+    const calls = (node) => [...attr(node, "class").split(/\\s+/), ...["id", "name", "icon", ...node.getAttributeNames().filter((one) => one.startsWith("data-"))].map((one) => attr(node, one)).filter((text) => text.length <= 80), ...(node.localName === "use" ? [attr(node, "href"), attr(node, "xlink:href")].map((address) => address.split(/[/#]/).pop()) : [])].filter(Boolean).map(apart);
+    const other = / (chip|tag|token|filter|search|close|dismiss|dialog|modal|key|keypad|restore|undo|slash|off|arrow|auto) /;
+    const bin = (words) => !other.test(words) && (/ (trash|garbage|dustbin|wastebasket|wastebin)\\d* | recycle bin | icon bin | bin icon /.test(words) || (/ delete /.test(words) && / (icon|anticon|mdi|outlined?|forever|sweep) /.test(words)));
+    const called = [...path, ...inner].flatMap(calls);
+    // Bulma draws its closing cross by the class "delete" and nothing else.
+    const cross = (words) => words === " delete " && !!lead.closest('.notification, .message, .modal, .tag, .tags, dialog, [role="dialog"], [role="alert"]');
+    const settled = [name, ...plain].some((text) => /^(close|cancel|dismiss|hide|undo|restore|recover|(clear|reset)( all| the)?( filters?| search| selection)?$)\\b/i.test(text));
+    // A file named as an icon is, not a photograph: trash.svg, icon-delete-white.png.
+    const icon = (address) => !/^data:/i.test(address) && /^ (icons? )?(trash|bin|delete|garbage)( (icon|can|bin|outlined?|alt|solid|black|white|red|grey|gray|\\d+))* $/.test(apart(address.split(/[?#]/)[0].split("/").pop().replace(/\\.(svg|png|gif)$/i, "")));
+    const drawn = /[\\u{1F5D1}\\u{1F6AE}]/u.test(shown) || signs.some((text) => /(^|_)delete(_|$)/.test(text) && !other.test(apart(text))) || called.some(bin) || files.some(icon);
+    const only = unnamed && !/\\u232B/.test(shown) && called.some((words) => / delete /.test(words) && !other.test(words) && !cross(words));
+    if ((drawn && (!opens || silent) && !settled) || only) plain.push("Delete");
+    // What a longer name says in full of a filter and the like is not said again: "Remove" on what is called "Remove all filters".
+    const inFull = (one, longer) => longer.length > one.length && /\\b(filters?|search|selection|sort(ing)?)\\b/i.test(longer) && longer.toLowerCase().includes(one.toLowerCase());
+    return plain.filter((one) => one !== name && ![name, ...plain].some((longer) => inFull(one, longer)));
+  })();
+  const said = { own: [], around: [] };
+  if (ownWords) {
+    const thing = within || pressable;
+    const labels = el.labels ? Array.from(el.labels) : [];
+    const given = ["aria-label", "title", "alt"].map((name) => squash(attr(thing || el, name)));
+    if (thing) said.own = [...given, squash(thing.tagName === "INPUT" ? thing.value : ""), ...seenOn(thing)];
+    else {
+      said.own = [...given, squash(Array.from(el.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")), ...labels.flatMap(seenOn)];
+      let part = null;
+      for (let node = el; node && !wholePage(node) && small(node); node = holder(node)) part = node;
+      if (part) said.around = seenOn(part);
+    }
+    said.own.push(...also);
+  }
+  const facts = {
+    name,
+    also,
+    pictured,
+    href: anchor ? leadsTo(anchor) : null,
+    leadsNowhere,
+    toAPlace,
     submits,
     method,
     action,
     fields,
+    adds: sender ? [attr(sender, "name"), String(sender.value || "").slice(0, 300)] : [],
     formName: form ? squash([attr(form, "aria-label"), attr(form, "name"), attr(form, "id"), attr(form, "class"), attr(form, "action")].join(" ")) : "",
+    said,
   };
 `;
-type ControlFacts = {
+const INSPECT_CONTROL = `${READ_CONTROL}
+  return facts;
+`;
+export type ControlFacts = {
   name: string;
+  /**
+   * Every other way it says what it is, for the rules that read a name: the words it shows where another name is given
+   * to it, a note that comes up over it, the names of the pictures on it; and "Delete" where it says nothing in words
+   * and the page calls its picture so. Not what `name` says in full already, and never of a field.
+   */
+  also: string[];
+  /**
+   * What the pictures and parts inside it are called, each by its short names, whatever words it shows itself: "Remove"
+   * on the cross in "Blue mug". Read where a test may change the website, by the rules on deleting, on other people and
+   * on paying (`checkControl`) and for what the instructions rule out. A read-only test reads `also` alone.
+   */
+  pictured: string[];
   href: string | null;
+  /** Whether it is written as a link and has no address of its own ("#", "javascript:", none): it acts by a script, as a button does. */
+  leadsNowhere: boolean;
+  /** Whether it is a link to a place on the page it stands on. */
+  toAPlace: boolean;
   submits: boolean;
   method: "get" | "post" | "dialog" | null;
   action: string | null;
   fields: { type: string; text: string; value: string }[];
+  /** What the button that sends the form adds to it: its own name and value. Empty where no form is sent. */
+  adds: string[];
   formName: string;
+  /**
+   * In an agent session, every line that is seen written on it, whichever of them names it (`own`), and where it is no
+   * control, on the small part of the page around it (`around`), without what other controls in there say. No rule of
+   * the safeguards reads these: a press is held to them (`ALARMS`).
+   */
+  said: { own: string[]; around: string[] };
 };
 
 /** What a field is, for the rules on what may be typed into it. Run in the page. */
@@ -1067,9 +1292,21 @@ function endsByPatch(operation: object): boolean {
   return typeof op === "string" && /^(replace|add)$/i.test(op) && typeof path === "string" && endsByField(path.split("/").pop() ?? "", value);
 }
 
-/** The fields of a multipart/form-data body: each part's name, and its value up to the end of its first line. */
+/** What a framework calls data that it hands to a function of its server, and what it puts before the name of each field of a form (React). */
+const DATA_BY_NUMBER = /^_?\d+$/;
+const NUMBERED = /^_?\d+_(?=.)/;
+
+/**
+ * The fields of a multipart/form-data body: each part's name, and its value up to the end of its first line. Of a form that a
+ * framework hands to a function of its server, each field has a number before its name ("_1_email"), and what else is handed over
+ * stands as data under a number alone: there a field goes by its own name. Such a form is known by all of its names together, as a
+ * page may number its own. The data is left as the one text it is: it may be what the last answer left, or what somebody may do, and
+ * is no field of the form, neither one that is judged nor one that says what the form is for.
+ */
 function multipartFields(body: string): [string, string][] {
-  return [...body.matchAll(/content-disposition:\s*form-data;\s*name="([^"]*)"[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([^\r\n]*)/gi)].map((part) => [part[1]!, part[2]!]);
+  const fields = [...body.matchAll(/content-disposition:\s*form-data;\s*name="([^"]*)"[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([^\r\n]*)/gi)].map((part): [string, string] => [part[1]!, part[2]!]);
+  const handed = fields.some(([key]) => DATA_BY_NUMBER.test(key)) && fields.every(([key]) => DATA_BY_NUMBER.test(key) || NUMBERED.test(key));
+  return handed ? fields.map(([key, value]) => [key.replace(NUMBERED, ""), value]) : fields;
 }
 
 /**
@@ -1162,6 +1399,422 @@ export function actsWhenOpened(address: string): boolean {
   return [address, decoded(address)].some((one) => UNSUBSCRIBES.test(one) || (ENDS_AN_ACCOUNT.test(one) && CONFIRMED.test(one)));
 }
 
+// ---- deleting, whatever it is called: an agent's own test that may change the website (`SessionGuard.mayChange`) ----
+
+/** A name as its words, small: "DeleteConfirmed" and "move_to_trash" as "delete confirmed" and "move to trash". */
+const wordsIn = (name: string): string[] => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/).filter((word) => word !== "");
+/** What changes only what a page shows: a filter is removed, and nothing is. */
+const ONLY_SHOWN = /^(filters?|facets?|search|sort|selection)$/;
+/** What a setting, a right or a question about deleting begins with: "autoDelete", "canDelete", "showTrash", "undoDelete". */
+const ABOUT_DELETING = /^(on|auto|can|may|set|get|show|hide|list|count|enable|disable|toggle|update|undo|notify)$/;
+/** Whether a word is one for deleting, alone or joined to what follows it without a mark ("deletepost"). */
+const takesAway = (word = ""): boolean => DESTRUCTIVE_VERBS.has(word) || IN_ONE_WORD.test(word);
+/** Such a word with what it is done to, written as one: "deletepost", "removeitem", "cancelbooking". Not "remover" or "cancelled". */
+const IN_ONE_WORD = /^(?:delete(?!d)|remove(?!d|able)|cancel(?!l|ed|able|ing)|deactivate(?!d))[a-z]{3,}$/;
+/** Whether the name of a doing, as code calls it, says that something is deleted: "delete", "itemDelete", "BULK_DELETE". Never a text: a name has no spaces. */
+const saysDeletes = (name: string): boolean => {
+  const words = wordsIn(name);
+  return name.length <= 80 && !/\s/.test(name.trim()) && words.some(takesAway) && !words.some((word) => ONLY_SHOWN.test(word)) && !ABOUT_DELETING.test(words[0]!);
+};
+/** What a whole thing is emptied by ("clearList", "empty_trash"). Alone it may be said of what is shown, or be a colour. */
+const EMPTIES = /^(clear|empty)$/;
+/** Whether a value says what is emptied before it says so: "list.clear", "list/empty". Not a filter or a search. */
+const emptiesNamed = (value: string): boolean => /^[\w-]+[./:](clear|empty)$/i.test(value.trim()) && !wordsIn(value).some((word) => ONLY_SHOWN.test(word));
+/** What is closed or wiped where an account is, and stays what it was where it is a ticket or a window. */
+const ACCOUNT_PART = /^(my-?)?(accounts?|profiles?|memberships?|users?|me)$/i;
+/** Whether the name of a doing says that something is gone after it: deleted, emptied, or an account that is closed. */
+const saysEnds = (name: string): boolean => {
+  if (saysDeletes(name)) return true;
+  const words = wordsIn(name);
+  if (name.length > 80 || /\s/.test(name.trim()) || words.length < 2 || words.some((word) => ONLY_SHOWN.test(word)) || ABOUT_DELETING.test(words[0]!)) return false;
+  const [first, last] = [words[0]!, words[words.length - 1]!];
+  return EMPTIES.test(first) || EMPTIES.test(last) || (/^(close|wipe)$/.test(first) && words.slice(1).some((word) => ACCOUNT_PART.test(word))) || (/^(close|wipe)$/.test(last) && words.slice(0, -1).some((word) => ACCOUNT_PART.test(word)));
+};
+/** What a page tells of itself where it counts what visitors do: that something was seen or pressed, and not what is to be done. */
+const SEEN_OF_IT = /^(click(ed)?|view(ed)?|open(ed)?|press(ed)?|show(n)?|hover|start(ed)?|impression|success|fail(ed)?|error|menu|modal|dialog|popup|window|banner|button|page)$/;
+/** A field that says what is to be done. */
+export const TO_DO_FIELD = /^_?(action|intent|op|operation|method|mode|do|cmd|command)$/i;
+/** What a field is called that says where to go or what is shown of a deletion, and does none: "cancel_url", "deleteLabel". */
+const SAID_OF_IT = /^(url|uri|link|href|path|page|text|label|title|message|policy|reason|icon|after|days)$/;
+const isSaid = (value: unknown): boolean => (value !== null && typeof value === "object" ? Object.keys(value).length > 0 : !/^\s*(false|0|no|off|null|undefined|)\s*$/i.test(String(value)));
+/**
+ * Whether a field asks for a deletion by what it is there for: one for what is to be done, at any place ("action" with
+ * "trash"), the button a page's own script names, or the box that a list of forms has for each of its rows.
+ */
+function asksByField(written: string, value: unknown): boolean {
+  const key = innermost(written);
+  if (typeof value === "string") {
+    // "items.delete" and "ctl00$btnDelete" say it in their last part, and "Delete$0" in its first.
+    const last = value.trim().split(/[.:/$#]/).pop()!;
+    if (TO_DO_FIELD.test(key) && (/^del$/i.test(last) || emptiesNamed(value))) return true;
+    if (TO_DO_FIELD.test(key) || /^__EVENTTARGET$/i.test(key)) return saysEnds(last);
+    // As a page's own store names what is done to a part of it: "list/removeItem".
+    if (/^type$/i.test(key)) return /^[\w-]+\/\w+$/.test(value.trim()) && (saysEnds(last) || emptiesNamed(value));
+    // What has happened may be what is to be done, and a function goes by its file and its name ("items:remove").
+    if (/^event$/i.test(key)) return saysEnds(last) && !wordsIn(last).some((word) => SEEN_OF_IT.test(word));
+    if (/^(path|function|fn)$/i.test(key)) return /^[\w./-]+:\w+$/.test(value.trim()) && saysEnds(last);
+    if (/^__EVENTARGUMENT$/i.test(key)) return saysDeletes(value.split("$")[0]!);
+  }
+  return (/^_(destroy|delete)$/i.test(key) || /^[\w-]+-\d+-DELETE$/.test(written)) && isSaid(value);
+}
+/** The name of a control without what says which kind it is or where it stands: "ctl00$btnDelete" as "Delete". */
+const ofControl = (name: string): string => name.replace(/^.*\$/, "").replace(/^(btn|button|lnk|link|cmd|img|ibtn|lb)(?=[-_ ]|[A-Z])[-_ ]?/, "");
+/** Whether a field at the top of what is sent asks for a deletion by its own name: "delete", "delete_item", "deleteIds". One further in may be a right or a setting. */
+function asksByName(written: string, value: unknown): boolean {
+  const words = wordsIn(ofControl(written.split("[")[0]!));
+  if (!isSaid(value) || /\[[^\]\d]/.test(written) || SAID_OF_IT.test(words[words.length - 1] ?? "") || words.some((word) => ONLY_SHOWN.test(word))) return false;
+  if (EMPTIES.test(words[0] ?? "") && words.length === 2) return /^(1|true|yes|on|clear|empty)\b/i.test(String(value).trim());
+  // "Cancel" alone is what a button that goes back is called.
+  return (takesAway(words[0]) && !(words[0] === "cancel" && words.length === 1)) || (words[0] === "deleted" && /^(at|on|by|date)$/.test(words[1] ?? ""));
+}
+/** "list[action]" is judged as "action". */
+const innermost = (key: string): string => key.replace(/\]$/, "").split("[").pop() ?? key;
+
+/** Every field a body holds, at any depth, by its name as written: of JSON, of a multipart body or of a form's. Read in memory to decide, and never kept. */
+function fieldsIn(body: string): [key: string, value: unknown][] {
+  const found: [string, unknown][] = [];
+  const walk = (key: string, value: unknown, depth: number): void => {
+    if (value === null || typeof value !== "object") found.push([key, value]);
+    // What stands in a list goes by the list's name.
+    else if (depth <= 8) for (const [name, inner] of Object.entries(value)) walk(Array.isArray(value) ? key : name, inner, depth + 1);
+  };
+  try {
+    walk("", JSON.parse(body), 0);
+    return found;
+  } catch {
+    // Not JSON: a multipart or a form body.
+  }
+  return (/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : [...new URLSearchParams(body)]);
+}
+
+/** The fields that stand in a part of their own, by the names of both: "recipient id" in `{ recipient: { id: 5 } }` and in "recipient[id]=5". */
+function insideOf(url: URL, body: string): [name: string, value: unknown][] {
+  const found: [string, unknown][] = [];
+  const walk = (key: string, value: unknown, depth: number): void => {
+    if (value === null || typeof value !== "object" || depth > 8) return;
+    for (const [name, inner] of Object.entries(value)) {
+      if (Array.isArray(value)) walk(key, inner, depth + 1);
+      else if (inner !== null && typeof inner === "object") walk(name, inner, depth + 1);
+      else if (key !== "") found.push([`${key} ${name}`, inner]);
+    }
+  };
+  try {
+    walk("", JSON.parse(body), 0);
+  } catch {
+    // A form's body: its fields are read by their names below.
+  }
+  const written = [...url.searchParams, ...(found.length > 0 ? [] : fieldsIn(body))].flatMap(([key, value]): [string, unknown][] => {
+    const parts = key.split(/[[\]]+/).filter((part) => part !== "" && !/^\d+$/.test(part));
+    return parts.length > 1 ? [[parts.slice(-2).join(" "), value]] : [];
+  });
+  return [...written, ...found];
+}
+
+/** The fields at the top of what a write sends, in its address and in its body, by their names as written. */
+function topFieldsOf(url: URL, body: string): [key: string, value: unknown][] {
+  const sent = [...url.searchParams] as [string, unknown][];
+  try {
+    const read: unknown = JSON.parse(body);
+    return [...sent, ...(Array.isArray(read) ? read : [read]).flatMap((one): [string, unknown][] => (one !== null && typeof one === "object" ? Object.entries(one) : []))];
+  } catch {
+    return [...sent, ...fieldsIn(body)];
+  }
+}
+
+/**
+ * Whether a body is GraphQL that only asks: every operation in it a query, by what stands outside its braces, where a
+ * word in a text, a note or a field's name counts for nothing. One that is sent by a name alone cannot be told to be.
+ */
+export function asksToRead(body: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const operations = Array.isArray(parsed) ? parsed : [parsed];
+  return operations.length > 0 && operations.every((operation) => {
+    const query = (operation as { query?: unknown } | null)?.query;
+    if (typeof query !== "string") return false;
+    let depth = 0;
+    let outside = "";
+    for (const [token] of query.matchAll(/"""[^]*?"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*|[A-Za-z_]\w*|[{}()]/g)) {
+      if (token === "{" || token === "(") outside += depth++ === 0 ? ` ${token}` : "";
+      else if (token === "}" || token === ")") depth -= 1;
+      else if (depth === 0 && /^\w/.test(token)) outside += ` ${token}`;
+    }
+    return /^ (query\b|\{)/.test(outside.replace(/^( fragment \w+ on \w+ \{)+/, "")) && !/ (mutation|subscription)\b/.test(outside);
+  });
+}
+
+/** What a body that only asks (`asksToRead`) holds beside its question: what that says it does counts all the same. */
+function besideQuestion(body: string): string {
+  const read: unknown = JSON.parse(body);
+  const rest = (Array.isArray(read) ? read : [read]).map((one) => Object.fromEntries(Object.entries(one as object).filter(([key]) => !["query", "variables", "operationName", "extensions"].includes(key))));
+  return rest.some((one) => Object.keys(one).length > 0) ? JSON.stringify(rest) : "";
+}
+
+/** Words for a doing: those of an address that says what asking for it does, and those of a change by its name. */
+export const DOINGS: ReadonlySet<string> = new Set(
+  "add like unlike dislike follow unfollow vote upvote downvote subscribe unsubscribe join leave buy reserve claim redeem accept approve decline reject confirm activate deactivate enable disable toggle save update submit send publish favorite favourite bookmark pin unpin enroll react increment decrement increase decrease create insert archive restore reset".split(" "),
+);
+const CHANGES: ReadonlySet<string> = new Set([...DOINGS, ..."mutation set edit change replace merge put patch upsert register sign signin signup signout log login logout place complete upload apply start begin post make pay finish move assign".split(" ")]);
+/**
+ * Whether a body is GraphQL that is sent by a number in place of its text, and that says by no name that it changes
+ * anything: what it asks for cannot be read. Most are questions, and one that is a change by its name is none of these.
+ */
+export function askedByNumber(body: string): boolean {
+  if (!/persistedQuery|"doc_id"/.test(body)) return false;
+  try {
+    const read: unknown = JSON.parse(body);
+    const operations = (Array.isArray(read) ? read : [read]) as ({ query?: unknown; operationName?: unknown; extensions?: { persistedQuery?: unknown } | null; doc_id?: unknown } | null)[];
+    return operations.length > 0 && operations.every((one) => {
+      if (one === null || typeof one !== "object" || typeof one.query === "string" || (one.extensions?.persistedQuery === undefined && one.doc_id === undefined)) return false;
+      const named = typeof one.operationName === "string" ? wordsIn(one.operationName) : [];
+      return ![named[0], named[named.length - 1]].some((word) => word !== undefined && (CHANGES.has(word) || takesAway(word)));
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** The numbers that what a body asks for goes by, where it is sent by those (`askedByNumber`): each once for every operation, and nothing for one that has none. */
+function numbersIn(body: string): (string | undefined)[] {
+  const read: unknown = JSON.parse(body);
+  return ((Array.isArray(read) ? read : [read]) as { extensions?: { persistedQuery?: { sha256Hash?: unknown } | null } | null; doc_id?: unknown }[]).map((one) => {
+    const number = one.extensions?.persistedQuery?.sha256Hash ?? one.doc_id;
+    return typeof number === "string" || typeof number === "number" ? String(number) : undefined;
+  });
+}
+
+/** What the GraphQL mutations a body carries are called: each operation's name, and the fields it selects first. */
+export function mutationsIn(body: string): string[] {
+  if (!/mutation/i.test(body)) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    parsed = { query: body };
+  }
+  return (Array.isArray(parsed) ? parsed : [parsed]).flatMap((operation) => {
+    const { query, operationName } = (operation ?? {}) as { query?: unknown; operationName?: unknown };
+    if (typeof query !== "string") return [];
+    const mutations = [...query.matchAll(/\bmutation\b\s*([A-Za-z_]\w*)?[^{]*\{([^]*)/g)];
+    return mutations.length === 0 ? [] : [...(typeof operationName === "string" ? [operationName] : []), ...mutations.flatMap((found) => [...(found[1] ? [found[1]] : []), ...topLevelFields(found[2]!)])];
+  });
+}
+
+/** Whether a GraphQL operation that is known by its number and its name alone says by that name that it deletes: "ItemRemove". What is in it cannot be read. */
+function storedDeletes(body: string): boolean {
+  if (!/persistedQuery|"doc_id"/.test(body)) return false;
+  try {
+    const read: unknown = JSON.parse(body);
+    return (Array.isArray(read) ? read : [read]).some((one) => {
+      const { query, operationName } = (one ?? {}) as { query?: unknown; operationName?: unknown };
+      return typeof query !== "string" && typeof operationName === "string" && saysEnds(operationName) && (!saysDeletes(operationName) || takesAway(wordsIn(operationName).pop()));
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** What else says that one thing is ended: called off, closed or made void. */
+const CALLS_OFF = /^(cancel|void|discard|del|close|deactivate)$/;
+/** What a page tells of that, or a word that only stands beside it, and is not it. */
+const TOLD_OF_IT = /^(policy|policies|fees?|cover|terms|info|reasons?|anytime|any|page|help)$/;
+/**
+ * Whether a part of an address ends one thing by such a word, alone or before what it is done to: where the address says
+ * which thing (`which`), and an account is one by itself. A title is made of words with a dash between them, so of those
+ * only what is called off is read, and nothing where the address is one to read. `words`: which of them count.
+ */
+function callsOff(parts: readonly string[], which: (at: number) => boolean, words = CALLS_OFF): boolean {
+  return !parts.some((part) => TO_READ.test(part)) && parts.some((part, at) => {
+    const named = wordsIn(part);
+    if (!words.test(named[0] ?? "") || named.length > 3 || named.some((word) => ONLY_SHOWN.test(word) || TOLD_OF_IT.test(word))) return false;
+    if (/^(close|deactivate)$/.test(named[0]!) && (named.length === 1 ? ACCOUNT_PART.test(parts[at - 1] ?? "") : named.slice(1).some((word) => ACCOUNT_PART.test(word)))) return true;
+    return (!part.includes("-") || (named.length === 2 && /^(cancel|deactivate)$/.test(named[0]!))) && which(at);
+  });
+}
+
+/**
+ * Whether the path of a write says that it deletes: by its last part, or by one that stands beside the number of a thing,
+ * where that is the name of a doing or, as a page is called, begins with one ("remove-from-list"). What is cleared or
+ * emptied is what stands before it ("/list/clear"), but for a filter or a search.
+ */
+function deletesByPath(path: string): boolean {
+  const parts = path.split("/").map(decoded).filter((part) => part !== "");
+  const one = (place: number): boolean => ONE_THING.test(parts[place] ?? "");
+  // A write that closes a ticket or a window leaves it what it was.
+  if (callsOff(parts, (at) => one(at - 1) || one(at + 1), /^(cancel|void|discard|del|deactivate)$/)) return true;
+  return parts.some((part, at) => {
+    if (at !== parts.length - 1 && !one(at - 1) && !one(at + 1)) return false;
+    const words = wordsIn(part);
+    if (/^(close|wipe)$/.test(words[0] ?? "")) return words.slice(1).some((word) => ACCOUNT_PART.test(word)) || (words.length === 1 && ACCOUNT_PART.test(parts[one(at - 1) ? at - 2 : at - 1] ?? ""));
+    const called = part.replace(/\.(?!clear$|empty$)[a-z]{2,5}$/i, "");
+    const named = wordsIn(called);
+    if (EMPTIES.test(named[0] ?? "") && named.length === 1) return at > 0 && !parts.some((other) => wordsIn(other).some((word) => ONLY_SHOWN.test(word)));
+    // "clear-case" is a thing that is added, and "clear-list" is none.
+    if (EMPTIES.test(named[0] ?? "") && part.includes("-")) return named.length === 2 && !ONLY_SHOWN.test(named[1]!) && !/^add$/i.test(parts[at - 1] ?? "");
+    // "trash-can" is called after a thing, and not after a doing.
+    return part.includes("-") ? takesAway(words[0]) && words[0] !== "trash" && !words.some((word) => ONLY_SHOWN.test(word)) : saysDeletes(part) || saysEnds(called);
+  });
+}
+
+/** A field for how many of something there are to be. */
+const HOW_MANY = /^(quantity|qty)$/i;
+/** The same in what goes to the basket: elsewhere these count anything. */
+const HOW_MANY_THERE = /^(count|amount|number|units?)$/i;
+const NONE_LEFT = /^\s*0+(\.0+)?\s*$/;
+/** What says that something that is there already is changed. */
+const CHANGED = /^(change|update|updates|set|edit|modify)$/;
+/**
+ * Whether what is sent leaves none of something: every number of them in it is nought and it says of which thing, or one
+ * is and it says that it changes them. Of what is offered, such as tickets of several kinds, some may be nought.
+ * `howMany`: the fields that say how many.
+ */
+function leavesNone(url: URL, body: string, howMany = HOW_MANY): boolean {
+  if (/\bmutation\b/.test(body) && /\b(quantity|qty)\s*:\s*0+(\.0+)?\s*[,})\s]/i.test(body)) return true;
+  const fields = [...url.searchParams, ...fieldsIn(body)].filter(([, value]) => value !== null && value !== undefined);
+  const partsOf = (key: string): string[] => key.split(/[[\].]+/).filter(Boolean);
+  const updates = topFieldsOf(url, body).flatMap(([key, value]) => (key === "updates" && value !== null && typeof value === "object" ? Object.values(value) : []));
+  const many = [...fields.filter(([key]) => partsOf(key).some((part) => howMany.test(part)) || /^updates\b/.test(key)).map(([, value]) => value), ...updates].map(String);
+  if (!many.some((value) => NONE_LEFT.test(value))) return false;
+  const changed = updates.length > 0 || [...url.pathname.split("/").map(decoded), ...fields.map(([key]) => key)].some((name) => wordsIn(name).some((word) => CHANGED.test(word)));
+  if (changed) return true;
+  const which = url.pathname.split("/").some((part) => ONE_THING.test(decoded(part))) || fields.some(([key, value]) => String(value).trim() !== "" && (ONE_ASKED_FOR.test(key) || /^(lines?|sku)$/i.test(innermost(key))));
+  return which && many.every((value) => NONE_LEFT.test(value));
+}
+
+/**
+ * Whether a write asks for a deletion where it says what it does: in its path (`deletesByPath`), in a field for what is to
+ * be done or in one at the top that is called after it, or by what a GraphQL mutation is called ("itemDelete"). Never by
+ * what somebody wrote, by a setting, a right or the name of a thing. Beside what `send` reads of every write. The body is
+ * read in memory to decide, and is never kept, recorded or reported.
+ */
+export function asksToDelete(url: URL, body: string): boolean {
+  return (
+    deletesByPath(url.pathname) ||
+    leavesNone(url, body) ||
+    mutationsIn(body).some(saysEnds) ||
+    storedDeletes(body) ||
+    [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => asksByField(key, value) || (typeof value === "string" && TO_DO_FIELD.test(innermost(key)) && EMPTIES.test(value.trim().toLowerCase()) && !url.pathname.split("/").some((part) => wordsIn(part).some((word) => ONLY_SHOWN.test(word))))) ||
+    topFieldsOf(url, body).some(([key, value]) => asksByName(key, value))
+  );
+}
+
+/** A field for the name somebody signs in by. One called "name" alone is taken for it where there is none of these. */
+const USER_NAME_FIELD = /^(user([-_ ]?(name|login))?|login([-_ ]?name)?|log|uname|nick([-_ ]?name)?|handle|screen[-_ ]?name|account([-_ ]?name)?|member([-_ ]?name)?|pseudo(nym)?|identifier)$/i;
+const PASSWORD_WORDS: ReadonlySet<string> = new Set(["password", "passwd", "passphrase", "passcode", "pwd"]);
+/** Whether a field is one for a password by its name: "new_password", "userPwd", or "pass" and nothing more. Passengers, a passport and a pass for the bus are none. */
+const isPasswordField = (name: string): boolean => {
+  const named = wordsIn(name);
+  return named.some((word) => PASSWORD_WORDS.has(word)) || (named.length === 1 && named[0] === "pass");
+};
+/** Whether a write holds a password: by the name of a field, or by a value the run entered as one (`isPassword`). */
+const holdsPassword = (url: URL, body: string, isPassword: (value: string) => boolean): boolean => [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => typeof value === "string" && value.trim() !== "" && (isPassword(value) || isPasswordField(innermost(key))));
+/** The user name that is sent together with a password: what a website that asks for no e-mail address knows an account by. `isPassword`: whether a value is one the run entered as a password. */
+export function userNameIn(url: URL, body: string, isPassword: (value: string) => boolean): string | undefined {
+  const fields = [...url.searchParams, ...fieldsIn(body)].flatMap(([key, value]): [string, string][] => (typeof value === "string" && value.trim() !== "" ? [[innermost(key), value]] : []));
+  if (!holdsPassword(url, body, isPassword)) return undefined;
+  const named = fields.find(([key]) => USER_NAME_FIELD.test(key)) ?? fields.find(([key]) => key.toLowerCase() === "name");
+  return named?.[1].trim().toLowerCase();
+}
+
+/** The words that say an address deletes when it is opened. "Cancel" is none of them, but one of `CALLS_OFF`. */
+const TAKES_AWAY: ReadonlySet<string> = new Set(["delete", "remove", "destroy", "erase", "purge", "trash"]);
+/** Where a website keeps what is there to be read: under these, a word may be no more than what a page is about. */
+const TO_READ = /^(blogs?|help|docs?|documentation|articles?|news|guides?|faqs?|support|kb|learn|wiki|tutorials?|stories|story|tips|how-?to|knowledge(-?base)?|resources|tags?|topics?|glossary|dictionary|reference)$/i;
+/** A part of an address that is a year, and stands for no one thing. */
+const A_YEAR = /^(19|20)\d\d$/;
+/** A part of an address that stands for one thing: a number, or a long key with digits in it. */
+const ONE_THING = /^(\d+|(?=[^\d]*\d)[\w-]{8,})$/;
+/** A field of an address that says which thing is meant. */
+const ONE_ASKED_FOR = /(^|[-_[])(id|item|key|token|nonce|hash|uid)\]?$|[a-z](Id|Key|Token)$/;
+/** A file the page is made of, whatever it is called: "delete.svg". */
+const A_FILE = /\.(m?js|css|map|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|wasm|mp4|webm|pdf)$/i;
+
+/** Whether an address is of a file that a page is made of. */
+export const isFile = (address: string): boolean => A_FILE.test(address.split(/[?#]/)[0]!);
+/** An address read, where it can be and is of no file. */
+function pageAddress(address: string): URL | undefined {
+  try {
+    const url = new URL(address, "http://address.invalid");
+    return A_FILE.test(url.pathname) ? undefined : url;
+  } catch {
+    return undefined;
+  }
+}
+/**
+ * How the path of an address names a doing, for what is said of it: by a part that is one of `verbs`, or is called after
+ * one as code is ("addItem", "add_item"), or begins with one as a page is called where the address also says which thing
+ * ("/add-to-list/5"). "of one thing": the address says of which. Undefined where it names none, or is only about it
+ * ("/blog/how-to-...").
+ */
+export function namesDoing(address: string, verbs: ReadonlySet<string>): "of one thing" | "alone" | undefined {
+  const url = pageAddress(address);
+  if (url === undefined) return undefined;
+  const parts = url.pathname.split("/").map(decoded).filter((part) => part !== "");
+  const read = parts.some((part) => TO_READ.test(part));
+  const asked = [...url.searchParams].some(([key, value]) => value !== "" && ONE_ASKED_FOR.test(key));
+  const found = parts.flatMap((part, at) => {
+    const which = asked || parts.some((other, place) => place !== at && ONE_THING.test(other) && !A_YEAR.test(other));
+    const words = wordsIn(part.replace(/\.[a-z]{2,5}$/i, ""));
+    const slug = words.length > 1 && part.includes("-");
+    if (words.length > 4 || !(verbs.has(words[0] ?? "") || (!slug && verbs.has(words[words.length - 1] ?? ""))) || words.some((word) => ONLY_SHOWN.test(word))) return [];
+    return which || (!read && !slug && at === parts.length - 1) ? [which] : [];
+  });
+  return found.length === 0 ? undefined : found.includes(true) ? "of one thing" : "alone";
+}
+
+/** A field of an address that says which page of a list is meant, and no thing. */
+const A_PAGE_OF = /^(page|paged|offset|limit|per[-_]?page|page[-_]?size)$/i;
+/** A field of an address that says which thing is meant by a reference that has a number in it. */
+const BY_REFERENCE = /^(ref|reference|line|sku|no|number)$/i;
+/** A field by which a script's address says what is asked for. */
+const ASKED_OF_A_SCRIPT = /ajax$|^(route|handler|function|fn|task)$/i;
+/** A field of an address for what somebody looks for. */
+const LOOKED_FOR = /^(q|s|query|search|keywords?|term|text)$/i;
+/**
+ * Whether an address says that opening it deletes something: it has a word for that, as a part of its path, in one or in
+ * the name or the value of a field, and it says which thing, by a number or a key beside it ("/items/5/delete",
+ * "/delete-post?id=5", "/remove-from-list/5", "delete/id/55"). A title with a number ("/questions/5/remove-a-row")
+ * reads the same: nobody can tell the two, and neither is opened. Where it names no one thing, the word itself at the
+ * end of the path or a field that asks for it does ("/account/delete", "do=trash"); what a page is called in words, a
+ * list of what was thrown away and a status are opened. What is called off, closed or made void is read where it says of
+ * which thing (`callsOff`): without one it most often only shows a page.
+ */
+export function deletesWhenOpened(address: string): boolean {
+  const url = pageAddress(address);
+  if (url === undefined) return false;
+  const parts = url.pathname.split("/").map(decoded).filter((part) => part !== "").map((part) => part.replace(/\.[a-z]{2,5}$/i, ""));
+  const fields = [...url.searchParams];
+  const read = parts.some((part) => TO_READ.test(part));
+  const takes = (word = ""): boolean => TAKES_AWAY.has(word) || IN_ONE_WORD.test(word);
+  // A year is no thing where what stands there is to be read: "/blog/2024/delete-cookies".
+  const which = (except?: number, title = false): boolean => parts.some((part, at) => at !== except && ONE_THING.test(part) && !(title && read && A_YEAR.test(part))) || fields.some(([key, value]) => value !== "" && (ONE_ASKED_FOR.test(key) || (/^\d+$/.test(value) && !A_PAGE_OF.test(key) && isSaid(value))));
+  const byPath = parts.some((part, at) => {
+    const named = wordsIn(part);
+    if (named.some((word) => ONLY_SHOWN.test(word))) return false;
+    if (EMPTIES.test(part.toLowerCase()) && (/^(trash|bin)$/i.test(parts[at - 1] ?? "") || (!read && ONE_THING.test(parts[at - 1] ?? "")))) return true;
+    if (TAKES_AWAY.has(part.toLowerCase())) return which(at) || (at === parts.length - 1 && !read && part.toLowerCase() !== "trash");
+    // "trash-can" is called after a thing, and not after a doing.
+    return named.some((word, place) => takes(word) && !(word === "trash" && place === 0 && part.includes("-"))) && which(at, part.includes("-"));
+  });
+  const ofOne = (at?: number): boolean => which(at) || fields.some(([key, value]) => BY_REFERENCE.test(key) && /\d/.test(value));
+  return byPath || callsOff(parts, ofOne) || leavesNone(url, "") || fields.some(([key, value]) => {
+    if (LOOKED_FOR.test(innermost(key)) || LOOKED_FOR.test(key.split("[")[0]!)) return false;
+    // What is to be done to one thing, and what a script's address is asked for: "mode=del&item=5", "wc-ajax=remove_from_list&key=5".
+    const [first] = wordsIn(value.split(/[./:]/).pop()!);
+    if (!read && ofOne() && ((TO_DO_FIELD.test(key) && callsOff([value], () => true)) || (ASKED_OF_A_SCRIPT.test(key) && takes(first) && !wordsIn(value).some((word) => ONLY_SHOWN.test(word))))) return true;
+    if (TO_DO_FIELD.test(key) && asksByField(key, value) && wordsIn(value).some((word) => TAKES_AWAY.has(word))) return true;
+    const named = wordsIn(key);
+    if (key.toLowerCase() !== "trash" && TAKES_AWAY.has(named[0] ?? "") && asksByName(key, value)) return true;
+    const byKey = isSaid(value) && saysDeletes(key) && (takes(named[0]) || takes(named[named.length - 1]));
+    // "status=trash" beside a number, and the page that a field names by its path: "route=list/remove&key=5".
+    return (byKey || TAKES_AWAY.has(value.trim().toLowerCase().split("/").pop()!)) && which();
+  });
+}
+
 /** An address with each run of percent-escapes read as the characters it stands for. A run that stands for none is left as written. */
 function decoded(address: string): string {
   return address.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
@@ -1178,14 +1831,279 @@ export const TO_OTHERS = /\b(invite|invitations?|refer(\s+a)?\s+friends?|tell\s+
 /** A field for someone else's address. */
 const OTHERS_ADDRESS = /\b(friends?|recipients?|invitees?|colleagues?|referr?als?|share\s+with|send\s+to|to\s+e-?mail|their\s+e-?mail|guests?)\b/i;
 const ADDRESS_FIELD = /\be-?mail\b/i;
-/** A control that pays. */
-const PAYS = /^\s*(pay(\s+now)?|pay\s+\S+|place\s+(your\s+|my\s+)?order|complete\s+(your\s+|my\s+)?(order|purchase|payment)|confirm\s+(and|&)\s+pay|confirm\s+(order|payment|purchase)|submit\s+(order|payment)|make\s+(a\s+)?payment|buy\s+now|purchase)\b/i;
+/** Of those, one that is somebody's whom the visitor knows, and no part of the website's own company. */
+const SOMEBODYS = /\b(friends?|invitees?|colleagues?|referr?als?|share\s+with|their\s+e-?mail|guests?)\b/i;
+
+// ---- to whom something goes: an agent's own test that may change the website (`SessionGuard.mayChange`) ------------
+
+/** What a website calls a part of itself that anybody may write to: after a word or two of its own it names nobody. */
+const THE_HOUSE = String.raw`(?:services?|support|care|team|desk|cent(?:re|er)|office|department|relations|sales|help|reception|staff|stores?|branch|hotel|clinic|school|studio|company|group|ltd|inc|llc|gmbh)`;
+/** Whoever a website has pages and lists of, one of whom is written to: beside those that `TO_OTHERS` knows. */
+const TO_ONE_OF = new RegExp(String.raw`\b(?:message(?:\s+to)?|ask|write\s+to|contact)\s+(?:(?:the|your|our|my|this|that|an?|each|every|all|another|other)\s+)*(?:seller|vendor|host|owner|landlord|agent|author|member|user|advertiser|poster|recruiter|employer|candidate|friend|colleague|teacher|tutor|instructor|coach|trainer|guide|driver|artist|creator|maker|designer|doctor|dealer|broker|provider|organi[sz]er|buyer|tenant|student|moderator|expert|neighbou?r)s?\b(?!\s+${THE_HOUSE}\b)|\badd\s+(?:people|(?:an?\s+|new\s+)?(?:team\s+)?members?|to\s+(?:the\s+|your\s+|my\s+)?team)\b`, "i");
+/** "Message", "ask", "write to" or "contact", and the word after it, with what follows that. */
+const TO_A_NAME = /(?<![\p{L}-])(?:message(?:\s+to)?|ask|write\s+to|contact)\s+(@?\p{L}[\p{L}\d'\u2019._-]*)([^]{0,60})/giu;
+/** What stands after those words, written large as a name is, and is none. */
+const NO_NAME: ReadonlySet<string> = new Set(
+  "us me you him her them it all any every each more new forms form page pages info information details detail data name names number numbers email e-mail mail address addresses person persons phone preferences preference methods method options option types type reasons reason lens lenses list lists book books card cards history settings now here today again sent received body text subject title content box template templates queue status id question questions away about for to from by with via at on in if and or of is are was how what when where why whether a an the our your my this that privacy policy optional required request requests hours time hotline map section anything anyone everyone ai".split(" "),
+);
+/**
+ * Whether the words of a control, a form or a heading are for writing to somebody, in an agent's functional test: one of
+ * those that a website has pages of ("Ask the seller"), or somebody by name ("Message Anna"). `host`: that of the
+ * website, whose own name is nobody's. Its own service is none either, also where members are what it calls whom it serves.
+ */
+export function writesToOne(text: string, host: string): boolean {
+  const said = text.replace(/\bmembers?\s+services?\b/gi, " ");
+  if (TO_OTHERS.test(said) || TO_ONE_OF.test(said)) return true;
+  const labels = host.toLowerCase().split(".").map((label) => label.replace(/[^\p{L}\d]/gu, "")).filter((label) => label.length >= 4);
+  return [...said.matchAll(TO_A_NAME)].some(([, name = "", rest = ""]) => {
+    if (!/^(@|\p{Lu})|_/u.test(name) || NO_NAME.has(name.toLowerCase()) || new RegExp(String.raw`^${THE_HOUSE}\b|^\S+(?:\s+\S+)?\s+${THE_HOUSE}\b`, "i").test(name + rest)) return false;
+    const whole = (name + rest).toLowerCase().replace(/[^\p{L}\d]/gu, "");
+    return !labels.some((label) => whole.startsWith(label));
+  });
+}
+
+/** How long a page is given to say what its heading is. */
+const HEADING_MS = 2_000;
+/** The heading of a page, as it is seen: its first level, or the first there is. Run in the page. */
+const PAGE_HEADING = `(() => {
+  const shown = (query) => Array.from(document.querySelectorAll(query)).filter((node) => node.getClientRects().length > 0);
+  const first = shown('h1, [role="heading"][aria-level="1"]');
+  return (first.length > 0 ? first.slice(0, 3) : shown('h2, h3, [role="heading"]').slice(0, 1)).map((node) => String(node.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200));
+})()`;
+
+/** What closes a dialog says, by a word or a sign. */
+const CLOSES = /^\W*(cancel|close|dismiss|back|go\s+back|not\s+now|no,?\s+thanks|x)?\W*(\s+(this|the)?\s*(dialog|window|form|chat))?\W*$/i;
+/**
+ * What the form that a control belongs to is called: by its own name, by the headings in it, and by the nearest one
+ * before it, in the part of the page that holds them both. A button beside a box to write in, under one heading, is a
+ * form as well, whatever sends it. Run in the page.
+ */
+const HEADED = `
+  const attr = (node, name) => (node.getAttribute && node.getAttribute(name)) || "";
+  const squash = (text) => String(text || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  const heads = 'h1, h2, h3, h4, h5, h6, legend, [role="heading"]';
+  const shown = (node) => node.getClientRects().length > 0;
+  const holder = (node) => node.assignedSlot || node.parentElement || (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null);
+  const named = (node) => [attr(node, "aria-label"), attr(node, "title"), ...attr(node, "aria-labelledby").split(/\\s+/).filter(Boolean).slice(0, 5).map((id) => { const one = node.getRootNode().getElementById?.(id); return one ? one.textContent : ""; })];
+  const control = el.closest('button, input, textarea, select, label, [role="button"]') || el;
+  // To put something into a field sends nothing.
+  if (!submits && control.matches('label, textarea, select, input:not([type="submit"], [type="button"], [type="image"], [type="reset"])')) return [];
+  const form = (control.form instanceof HTMLFormElement ? control.form : null) || el.closest("form");
+  const from = form || control;
+  const said = form ? [...named(form), ...Array.from(form.querySelectorAll(heads)).filter(shown).slice(0, 10).map((node) => node.innerText)] : [];
+  for (let node = holder(from), left = 40; node && left > 0; node = holder(node), left--) {
+    const writes = !!form || Array.from(node.querySelectorAll('textarea, [contenteditable=""], [contenteditable="true"]')).some(shown);
+    if (writes) said.push(...named(node));
+    const before = Array.from(node.querySelectorAll(heads)).filter((one) => !from.contains(one) && (from.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_PRECEDING) && shown(one));
+    if (before.length > 0) { if (writes) said.push(before[before.length - 1].innerText); break; }
+    if (node.matches('footer, header, nav, aside, dialog, [role="dialog"], [role="alertdialog"], [role="contentinfo"], [role="banner"], [role="complementary"]')) break;
+  }
+  return said.map(squash).filter(Boolean);
+`;
+
+/** The page an address is of: without its query, and without a place on it, but with the page that a site's own script draws ("#/ask/5"). */
+const pageOf = (address: string): string => withQuery(address).replace(/\?[^#]*/, "");
+/** The same with its query, for a website that has all its pages under one address. */
+const withQuery = (address: string): string => address.replace(/#(?!!?\/).*$/, "");
+/** Whether a write carries something that was typed, in its address or its body, however either writes it. A word or two of a few letters counts only where it is all a field holds. */
+function carriesTyped(url: URL, body: string, typed: readonly string[]): boolean {
+  const values = [...url.searchParams, ...fieldsIn(body)].map(([, value]) => evenly(String(value)));
+  const all = [...values, evenly(decoded(url.pathname)), evenly(body)];
+  return typed.flatMap(asSent).some((text) => text !== "" && (text.length < 4 ? values.includes(text) : all.some((one) => one.includes(text))));
+}
+/** Whether a write holds a message: in a field for one, or as words that were typed, where the field is not for what a visitor says of themselves. */
+function saysSomething(url: URL, body: string, typed: readonly string[]): boolean {
+  const texts = typed.filter((text) => /\p{L}\s+\S/u.test(text.trim())).flatMap(asSent);
+  return [...url.searchParams, ...fieldsIn(body)].some(([key, value]) => {
+    const [name, said] = [words(innermost(key)), evenly(String(value ?? ""))];
+    return said !== "" && (SAID_IN.test(name) || (!NO_MESSAGE_IN.test(name) && texts.some((text) => said.includes(text))));
+  });
+}
+/** A text to be compared: with one space where there are several, and in small letters. */
+const evenly = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+/** What was typed, as it may stand in a body, which is read byte by byte: as it was typed, and as its bytes read. */
+const asSent = (text: string): string[] => [text, Buffer.from(text, "utf8").toString("latin1")].map(evenly);
+/** A visitor who has no account is a guest too: the word names somebody else only where the form asks for an address beside the guest's, or says whose guest. */
+const GUEST = /\bguests?\b/i;
+const SOMEBODYS_GUEST = /\bguests\b|\b(your|their|other|additional|extra|each|every|another|invited?)\s+guest\b|\bguest'?s\s+(e-?mail|name|address|phone)\b/i;
+/** A field for the name of whoever a message goes to. */
+const TO_WHOM_FIELD = /^(to|send\s*to|receivers?|addressee|user\s?name)\b|\brecipients?\b|\buser\s?name\b/i;
+/** The same, in a field that is not seen: a user name there is most often the visitor's own. */
+const TO_WHOM_UNSEEN = /^(to|recipients?|receivers?|addressees?)\b/i;
+/** A field for what a message says. */
+const MESSAGE_FIELD = /\b(message|text|body|comment|note)\b/i;
+const NUMBER_FIELD = /\b(phone|mobile|cell|telephone)\b/i;
+/** A field for a place that something is brought to: with one, a form is a delivery. */
+const PLACE_FIELD = /\b(street|post\s?code|postal\s?code|zip(\s?code)?|town|city|address\s?line|house\s?(number|no))\b/i;
+/** A field that a journey, a period, a range or a request to be called back has, and a message to somebody has not. One with a password signs in or up. */
+const NO_MESSAGE_FIELD = /\b(from|date|day|time|price|budget|amount)\b/i;
+
+/** A field for what somebody says of themselves, for others to read on their page. */
+const OF_ONESELF = /\b(bio|biography|about|signature|profile|interests)\b/i;
+
+/** Whether the fields of a form that is sent say that it goes to somebody else. `ours`: whether a value is the test's own, or names no person. */
+function goesToSomebody(fields: ControlFacts["fields"], ours: (value: string) => boolean): boolean {
+  const seen = fields.filter(({ type }) => !["hidden", "submit", "button", "image", "reset", "checkbox", "radio"].includes(type)).map((field) => ({ ...field, text: words(field.text) }));
+  const isAddress = ({ type, text }: { type: string; text: string }): boolean => type === "email" || ADDRESS_FIELD.test(text);
+  // What is delivered goes to whoever ordered it, or to whom they name, and writes to nobody.
+  if (seen.some((field) => PLACE_FIELD.test(field.text) || (!isAddress(field) && /\baddress\b/i.test(field.text)))) return false;
+  const addresses = seen.filter(isAddress);
+  const namesOthers = (text: string): boolean => OTHERS_ADDRESS.test(text.replace(new RegExp(GUEST, "gi"), " ")) || SOMEBODYS_GUEST.test(text);
+  if (addresses.some(({ text }) => namesOthers(text)) || (addresses.some(({ text }) => GUEST.test(text)) && addresses.some(({ text }) => !GUEST.test(text)))) return true;
+  const isNumber = ({ type, text }: { type: string; text: string }): boolean => type === "tel" || NUMBER_FIELD.test(text);
+  if (seen.some((field) => isNumber(field) && namesOthers(field.text) && field.value.trim() !== "")) return true;
+  // By a name alone, only where the form is a message and nothing else.
+  if (seen.some((field) => field.type === "password" || NO_MESSAGE_FIELD.test(field.text) || /^(date|time|datetime-local|month|week)$/.test(field.type) || (isNumber(field) && !namesOthers(field.text)))) return false;
+  const writes = seen.some(({ type, text }) => MESSAGE_FIELD.test(text) || (type === "textarea" && !OF_ONESELF.test(text)));
+  // Put there by the page: the member whose page the form was opened from.
+  if (writes && fields.some(({ type, text, value }) => type === "hidden" && TO_WHOM_UNSEEN.test(words(text).trim()) && value.trim() !== "" && !ours(value))) return true;
+  return writes && seen.some(({ type, text, value }) => type !== "select" && type !== "textarea" && TO_WHOM_FIELD.test(text) && value.trim() !== "" && !ours(value));
+}
+/** A control that pays, or a place that does, whatever is done for it: "Pay now", "Slide to pay", "Drop here to pay". */
+const PAYS = /^\s*((slide|swipe|drag|pull|push|move|drop|release|let\s+go)(\s+\S+){0,5}?\s+to\s+)?(pay(\s+now)?|pay\s+\S+|place\s+(your\s+|my\s+|the\s+)?order|complete\s+(your\s+|my\s+|the\s+)?(order|purchase|payment)|confirm\s+(and|&)\s+pay|confirm\s+(your\s+|my\s+|the\s+)?(order|payment|purchase)|submit\s+(your\s+|my\s+|the\s+)?(order|payment)|make\s+(a\s+)?payment|buy\s+now|purchase)\b/i;
 /** The same words, for a reading elsewhere (the agent core's reading of a form) by the same words. */
 export const PAYS_WORDS = PAYS;
 /** A field for card details. */
 const PAYMENT_FIELD = /\bcc[-\s]?(number|csc|exp|exp[-\s]month|exp[-\s]year)\b|\bcard\s*(number|no|num)\b|\bcardnumber\b|\b(credit|debit)\s*card\b|\b(cvc|cvv|cvv2|cvn)\b|\bcard\s*(security|verification)\b|\bcard\s*expir/i;
 /** An e-mail address in text. */
 const ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+
+/** The e-mail addresses that a write carries, in its address or its body, as they read once they are decoded. Read in memory to decide, and never kept. */
+export function addressesIn(url: URL, body: string): string[] {
+  const values: string[] = [decoded(url.pathname), ...[...url.searchParams].flat()];
+  if (/^[^\s<>{}=&"]+=/.test(body)) values.push(...[...new URLSearchParams(body)].flat());
+  else values.push(body);
+  // A name before a host in a web address ("https://key@host") is none, and neither is a picture's file ("logo@2x.png").
+  return values.flatMap((value) => value.replace(/\\u0040/g, "@").replace(/:\/\/[^\s/"'@]*@/g, "://").match(ADDRESS) ?? []).filter((address) => !isFile(address));
+}
+
+/** A field that says to whom something goes, by the words of its name. */
+const RECIPIENT = /^(to|cc|bcc|send to|recipients?|receivers?|addressees?|invit\w*|friends?|colleagues?|shared? (with|to)|with|guests?|notify|emails|members?|people|users|contacts|attendees?|participants?|assign(ees?|ed( to)?))\b/i;
+/** A field for an address and nothing else. At the top of what is sent it is whom that is about; further in, it belongs to a thing. */
+const ONLY_AN_ADDRESS = /^(e ?mails?|mails?|e ?mail address(es)?|address(es)?)$/i;
+/** A field for what a visitor says of themselves, of a day or of the thing they want: what stands in it is no message. */
+const NO_MESSAGE_IN = /\b(names?|surname|phone|mobile|tel|telephone|street|town|city|county|region|state|country|post ?code|postal|zip|address|company|date|day|time|sizes?|colou?rs?|quantity|qty|coupon|voucher|promo|code|password|q)\b/i;
+/**
+ * Whether a write would reach somebody who is not the test's own: it holds an address that the test may not write to
+ * (`mayReceive`), and the test typed it (`typed`), or the field it stands in says to whom something goes, or no field
+ * tells whose it is, or words that the test typed are sent along with it, under any name and however deep. The address of whoever
+ * sells a thing, sent along with the thing, is none.
+ */
+export function writesToStranger(url: URL, body: string, mayReceive: (address: string) => boolean, typed: readonly string[]): boolean {
+  const strange = (text: string): string[] => (text.match(ADDRESS) ?? []).map((one) => one.toLowerCase()).filter((one) => !mayReceive(one));
+  const wrote = new Set(typed.flatMap(strange));
+  const carried = addressesIn(url, body).map((one) => one.toLowerCase()).filter((one) => !mayReceive(one));
+  if (carried.length === 0) return false;
+  const inWords = (text: string): boolean => /\p{L}{2}/u.test(text.replace(ADDRESS, (one) => (mayReceive(one.toLowerCase()) ? " " : one)));
+  const holds = (value: string, texts: readonly string[]): boolean => texts.flatMap(asSent).some((text) => text !== "" && evenly(value).includes(text));
+  const said = typed.filter(inWords);
+  if ([...url.searchParams, ...fieldsIn(body)].some(([key, value]) => typeof value === "string" && (holds(value, NO_MESSAGE_IN.test(words(innermost(key))) ? [] : said) || (MESSAGE_FIELD.test(words(key)) && holds(value, typed))))) return true;
+  /** Each address in a field that is read here, and whether that field says that something goes to it. */
+  const goes = new Map<string, boolean>();
+  const walk = (value: unknown, names: readonly string[]): void => {
+    if (value !== null && typeof value === "object") {
+      for (const [key, inner] of Object.entries(value)) walk(inner, Array.isArray(value) ? names : [...names, words(key).trim()]);
+      return;
+    }
+    const text = String(value);
+    if (/^\s*[[{]/.test(text)) {
+      try {
+        return walk(JSON.parse(text), names);
+      } catch {
+        // Not JSON: a text that begins so.
+      }
+    }
+    const to = names.some((name) => RECIPIENT.test(name)) || (names.length === 1 && ONLY_AN_ADDRESS.test(names[0]!));
+    for (const address of strange(text)) goes.set(address, (goes.get(address) ?? false) || to);
+  };
+  const fields = (pairs: Iterable<[string, string]>): void => {
+    for (const [key, value] of pairs) walk(value, key.split(/[[\].]+/).filter(Boolean).map((name) => words(name).trim()));
+  };
+  fields(url.searchParams);
+  try {
+    walk(JSON.parse(body), []);
+  } catch {
+    fields(/content-disposition:\s*form-data/i.test(body) ? multipartFields(body) : new URLSearchParams(body));
+  }
+  return carried.some((address) => wrote.has(address) || (goes.get(address) ?? true));
+}
+
+/** A field for whom a message goes to, that holds what a website knows them by. */
+const TO_MEMBER = /^(to|recipients?|receivers?|addressees?) ?((user|member|profile|account)( (ids?|names?|handles?))?|ids?|handles?|user ?names?)$/i;
+/** The same, or the end of a journey, of a period or of a range. */
+const TO_ANYTHING = /^(to|send to|recipients?|receivers?|addressees?)( names?)?$/i;
+/** What a message says, by the name of its field in what a script sends. */
+const SAID_IN = /\b(message|text|body|comment|note|content|question|enquiry|inquiry)\b/i;
+/**
+ * Whether a write is a message to somebody by a user name, a handle or a number, whichever form or script sends it. What
+ * is delivered, a journey, a period and a range have a "to" as well (`goesToSomebody`). `ours`: whether a value is the
+ * test's own, or names no person.
+ */
+export function writesToSomebody(url: URL, body: string, ours: (value: string) => boolean): boolean {
+  const read = (all: [string, unknown][]) => all.map(([key, value]) => ({ name: words(key).trim(), value: value === null || value === undefined ? "" : String(value).trim() })).filter(({ value }) => value !== "");
+  const fields = read([...url.searchParams, ...fieldsIn(body)].map(([key, value]): [string, unknown] => [innermost(key), value]));
+  const inside = read(insideOf(url, body));
+  if (!fields.some(({ name }) => SAID_IN.test(name)) || fields.some(({ name }) => PLACE_FIELD.test(name) || /\baddress\b/i.test(name))) return false;
+  if (fields.some(({ name, value }) => TO_MEMBER.test(name) && !ours(value))) return true;
+  if ([...fields, ...inside].some(({ name, value }) => (NO_MESSAGE_FIELD.test(name) && !(/^from$/i.test(name) && ours(value))) || /\b(min|max|start|end|since|until|password)\b/i.test(name) || NUMBER_FIELD.test(name))) return false;
+  return [...fields, ...inside].some(({ name, value }) => (TO_ANYTHING.test(name) || TO_MEMBER.test(name)) && !/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}/.test(value) && !ours(value));
+}
+
+/**
+ * Whether a request takes a message along: "message" where a field says so by its name, or by what the form that was
+ * pressed calls it (`fields`); "text" where its name is one that many a field has. Only words are one.
+ */
+export function holdsMessage(url: URL, body: string, fields: ControlFacts["fields"]): "message" | "text" | undefined {
+  const sent = [...url.searchParams, ...fieldsIn(body)].map(([key, value]) => ({ name: words(innermost(key)).trim(), value }));
+  const shown = fields.filter(({ type, value }) => !["hidden", "select", "checkbox", "radio", "submit", "button"].includes(type) && value !== "" && carriesTyped(url, body, [value])).map(({ text, value }) => ({ name: words(text), value }));
+  const called = [...sent, ...shown].filter(({ name, value }) => typeof value === "string" && IN_WORDS.test(value) && !ABOUT_A_MESSAGE.test(name)).map(({ name }) => name);
+  return called.some((name) => A_MESSAGE.test(name)) ? "message" : called.some((name) => SAID_IN.test(name)) ? "text" : undefined;
+}
+/** A field that holds a message and nothing else, by its name. */
+const A_MESSAGE = /\b(messages?|msg|enquir(y|ies)|inquir(y|ies)|questions?|comments?|feedback)\b/i;
+/** What a field says of a message, and not in it: its kind, its number. */
+const ABOUT_A_MESSAGE = /\b(ids?|types?|kind|status|counts?|format|key|token)$/i;
+/** Words, and no number or key of a few signs. A body is read byte by byte, so letters beyond the plain ones stand in it as other signs. */
+const IN_WORDS = /\p{L}{2}|[^\x00-\x7f]{2}/u;
+
+/** The names of mailboxes that nobody in particular reads. */
+const GENERAL_MAILBOX = /^(info|contact|support|sales|hello|hi|help|office|shops?|stores?|services?|enquir(y|ies)|inquir(y|ies)|no-?reply|do-?not-?reply|mail|team|care|feedback|bookings?|reservations?|newsletter|billing|accounts|returns|reception|customerservice)$/;
+/** What a website's name may have before it where the same website is meant, in its own test environment too. */
+const SAME_SITE = /^(www\d?|m|app|web|staging|stage|dev|test|testing|preview|qa|uat|beta|demo|sandbox)\./;
+/** Whether a host lets a website be looked at under the website's own name ("mugs-git-main.hosting.test"), and that is the name of a domain. A name that many a website puts before its own ("help", "app") is nobody's. */
+function namedAfter(host: string, domain: string): boolean {
+  const [first = "", ...under] = host.split(".");
+  // The name of "mugs.example" and of "mugs.co.example".
+  const parts = domain.split(".");
+  const name = (parts.length > 2 && parts.at(-2)!.length <= 3 ? parts.at(-3) : parts.at(-2)) ?? "";
+  return under.length >= 2 && name.length >= 4 && !GENERAL_MAILBOX.test(name) && !SAME_SITE.test(`${name}.`) && (first === name || first.startsWith(`${name}-`) || first.endsWith(`-${name}`));
+}
+/** Whether an address is a general mailbox of the website itself, by its domain or by the name it is looked at under: where its own forms send what a visitor writes. */
+export function ofTheSite(address: string, host: string): boolean {
+  const [name = "", domain = ""] = address.toLowerCase().split("@");
+  const own = host.toLowerCase();
+  return GENERAL_MAILBOX.test(name) && ([own, own.replace(SAME_SITE, "")].some((one) => domain === one || domain.endsWith(`.${one}`)) || namedAfter(own, domain));
+}
+/**
+ * What a control says or asks for that a rule of the safeguards speaks of (`checkControl`), out of what was read of it
+ * (`ControlFacts`): a script for the page, made of the very same patterns. A press is held to it in the page
+ * (`agent/press.ts`): what was not there when the control was passed has not been checked.
+ */
+export const ALARMS = `(facts) => {
+  const words = (text) => text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\\-.[\\]]+/g, " ");
+  const acts = (line) => (${DESTRUCTIVE}.test(line) && !${CLEARS_A_FILTER}.test(line) && !${DISMISS}.test(line)) || ${TO_OTHERS}.test(line) || ${PAYS}.test(line);
+  const asks = (field) => [
+    ...(${PAYMENT_FIELD}.test(words(field.text)) ? ["card"] : []),
+    ...(${OTHERS_ADDRESS}.test(words(field.text)) && (field.type === "email" || ${ADDRESS_FIELD}.test(words(field.text))) ? ["others"] : []),
+    ...(/(^|\\s)_method(\\s|$)/.test(field.text) && ${DESTRUCTIVE_METHOD}.test(field.value) ? ["method"] : []),
+    ...(field.value.match(${ADDRESS}) || []),
+  ];
+  return {
+    own: facts.said.own.filter(acts),
+    around: facts.said.around.filter(acts),
+    form: facts.submits ? [...(${TO_OTHERS}.test(words(facts.formName)) ? ["to others"] : []), ...facts.fields.flatMap(asks)] : [],
+  };
+}`;
 
 /** What the record says in place of a path on the application that could not be decoded: it is not shown. */
 export const HIDDEN_PATH = "(a path that could not be read)";
@@ -1212,7 +2130,7 @@ export type RefusedRequest = {
   resourceType: string;
   ownSite: boolean;
   unread: boolean;
-  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "a limit on writes was reached";
+  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "writes to somebody, who may be the company itself or a person" | "holds an e-mail address this run did not make" | "a limit on writes was reached" | "too large to be read";
   /** The window's address as the request was refused, whole: for telling the agent which page that was. In no report. */
   on: string;
 };
@@ -1263,6 +2181,13 @@ export function refusalKey(method: string, address: string): string {
 
 /** The stops that refuse one action and no more, in a session that goes on after a refusal. */
 const ACTION_STOPS: ReadonlySet<string> = new Set(["human-check", "real-payment"]);
+/** The limits on what a run may send. In such a session each refuses the one action that would pass it, and says so in one sentence. */
+const LIMIT_REACHED: Readonly<Partial<Record<StopKind, string>>> = {
+  "account-limit": `this test has already used the ${WRITE_LIMITS.accounts} made-up accounts it may use`,
+  "submission-limit": `this test has already sent the ${WRITE_LIMITS.submissions} forms and other changes it may send`,
+};
+/** Of a request that cannot be read and was sent before: past this it is not sent again (`Safeguards.askedTooOften`). */
+const SAME_TOO_OFTEN = `the same request, which goes by a number and cannot be read, on ${WRITE_LIMITS.submissions} presses`;
 /** How many refused requests such a session keeps in full, for its report. */
 export const REFUSED_KEPT = 200;
 /** How much of such a request's address is kept. Far more than is told of it: the agent core cuts it to that once it has taken out what it knows for a secret. */
@@ -1391,6 +2316,88 @@ export class Safeguards {
     this.issued.add(address.toLowerCase());
   }
 
+  /** The passwords an agent's run entered, and the user names it sent with one: to know an account by its name (`accountsIn`). In memory only. */
+  private readonly passwords = new Set<string>();
+  private readonly userNames = new Set<string>();
+  /** Remembers a password the run enters. */
+  enters(password: string): void {
+    this.passwords.add(password);
+  }
+
+  /**
+   * The accounts a request gives the website that are not counted yet: each made-up address it carries, or, where it
+   * carries none, the user name it sends with a password. A name sent together with an address is that account's.
+   */
+  accountsIn(url: URL, body: string): { by: "address" | "name"; value: string }[] {
+    const carried = `${url.href}\n${body}`;
+    const name = userNameIn(url, body, (value) => this.passwords.has(value));
+    if (this.madeUpIn(carried).length === 0) return name === undefined || this.userNames.has(name) || this.counted.has(name) ? [] : [{ by: "name", value: name }];
+    return this.madeUpIn(carried).filter((address) => !this.counted.has(address)).map((value) => ({ by: "address", value }));
+  }
+
+  /**
+   * Whether a request gives the website one of the people a run made up, counted before or not: with a password, as signing
+   * up or in does, or by an address alone. By a user name only with a password, and never one that the manifest supplies.
+   */
+  gives(url: URL, body: string): "password" | "address" | undefined {
+    if (this.madeUpIn(`${url.href}\n${body}`).length > 0) return this.holdsPassword(url, body) ? "password" : "address";
+    const name = userNameIn(url, body, (value) => this.passwords.has(value));
+    return name === undefined || this.owns(name) ? undefined : "password";
+  }
+
+  /** Whether a request holds a password, by the name of a field or by what a run entered as one: it signs in or up. */
+  holdsPassword(url: URL, body: string): boolean {
+    return holdsPassword(url, body, (value) => this.passwords.has(value));
+  }
+
+  /** The numbers by which an action of an agent's test has asked for something: the entry of the record each was counted in, on how many presses it went out, and the last of them. */
+  private readonly numbers = new Map<string, { entry: { times?: number; status?: number }; presses: number; last: object }>();
+  /** Whether everything a body asks for by its number was asked for before, so that it is counted once. */
+  wasAsked(body: string): boolean {
+    return numbersIn(body).every((one) => one !== undefined && this.numbers.has(one));
+  }
+
+  /** Notes the numbers that a request of an action's asks by, once it is counted, and the entry it is counted in. `press`: the action that set it off. */
+  countedOnce(body: string, entry: { times?: number }, press: object): void {
+    if (!askedByNumber(body)) return;
+    for (const one of new Set(numbersIn(body))) {
+      if (one === undefined) continue;
+      const known = this.numbers.get(one);
+      this.numbers.set(one, { entry, presses: (known?.presses ?? 0) + (known?.last === press ? 0 : 1), last: press });
+    }
+  }
+
+  /** Whether what was asked for before by its number has gone out on as many presses as a run may send writes. What it asks for cannot be read, so it may change something each time. */
+  askedTooOften(body: string, press: object): boolean {
+    return numbersIn(body).some((one) => {
+      const known = this.numbers.get(one!);
+      return known !== undefined && known.last !== press && known.presses >= WRITE_LIMITS.submissions;
+    });
+  }
+
+  /** Notes that it is sent once more, in the entry that stands for it, and gives that back. */
+  sentAgain(body: string, press: object): { times?: number; status?: number } {
+    const known = [...new Set(numbersIn(body))].map((one) => this.numbers.get(one!)!);
+    for (const one of known) if (one.last !== press) Object.assign(one, { presses: one.presses + 1, last: press });
+    const { entry } = known[0]!;
+    entry.times = (entry.times ?? 1) + 1;
+    // Until this one is answered.
+    delete entry.status;
+    return entry;
+  }
+
+  /** Notes the user name of a request that is sent on: from then on it is known. */
+  knows(url: URL, body: string): void {
+    const name = userNameIn(url, body, (value) => this.passwords.has(value));
+    if (name !== undefined) this.userNames.add(name);
+  }
+
+  /** The addresses the run made up that a text carries. */
+  private madeUpIn(text: string): string[] {
+    const lower = text.toLowerCase();
+    return [...this.issued].filter((address) => lower.includes(address) || lower.includes(encodeURIComponent(address)));
+  }
+
   /** Remembers an address the manifest supplies, of an account or a fixture. */
   declare(value: unknown): void {
     if (typeof value === "string") {
@@ -1410,13 +2417,7 @@ export class Safeguards {
 
   /** An address the run made up that a text carries and that has not yet been counted as an account. */
   uncountedIn(text: string): string | undefined {
-    if (text === "") return undefined;
-    const lower = text.toLowerCase();
-    for (const address of this.issued) {
-      if (this.counted.has(address)) continue;
-      if (lower.includes(address) || lower.includes(encodeURIComponent(address))) return address;
-    }
-    return undefined;
+    return text === "" ? undefined : this.madeUpIn(text).find((address) => !this.counted.has(address));
   }
 
   /**
@@ -1512,12 +2513,37 @@ export class SessionGuard {
   stop?: SafeguardStop;
   private readonly origin: string;
   private action = 0;
+  /** The same as a thing of its own, by which the run tells the actions of all its browsers apart. */
+  private press: object = {};
   /** The action being taken, from `before` on. */
   private tool?: string;
   /** When the current action began (`before`). */
   private actionAt = 0;
   /** Whether the current action submits a form: a control that sends its form, or Enter in one of its fields. */
   private submitting = false;
+  /** What was read of each control the current action was let through on: a press is held to it (`agent/press.ts`). */
+  passed: { readonly element: ElementHandle<Element>; readonly facts: ControlFacts }[] = [];
+  /** What was typed into fields in this session, the last of it, for what may be sent to whom (`writesToStranger`). In memory only. */
+  private typed: string[] = [];
+  /** Where the current action's link leads that names somebody to write to (`checkControl`), and the page it stands on. */
+  private leadsToSomebody?: { to: string; from: string };
+  /** Every page such a link leads to: it is one whenever the window is on it. */
+  private readonly somebodys = new Set<string>();
+  /**
+   * The page such a link opened, by the addresses it may have, with what was typed there, until the window leaves it:
+   * nothing is sent from it (`mayGoFrom`). `from`: the page the link stands on, where that is another. `drawn`: the steps
+   * that its own script drew after it, each under an address of its own. `told`: whether the agent has heard so.
+   */
+  private toSomebody?: { pages: Set<string>; from?: string | undefined; drawn?: string[]; typed: string[]; told: boolean };
+  /** Whether the heading of the page in the window says that it is one (`readHeading`), and the pages of which the agent has heard so. */
+  private headed = false;
+  private readonly headedTold = new Set<string>();
+  /** Whether the current action was taken on such a page. */
+  private wasOnOne = false;
+  /** Whether a write goes to the basket, by its address and the operation it names, and whether an address that is opened empties it: told by the agent, which has the words for it (`agent/ruled-out.ts`). */
+  basket?: { fills: (address: string, body: string) => boolean; emptied: (address: string) => boolean };
+  /** Whether a write of the current action went on to the website. */
+  private went = false;
   /** The submission the current action is making, once it has been counted. */
   private current?: { action: number; submission: Submission };
   /** The run's own request, sent by `api_request`: its method and its path as recorded. */
@@ -1546,7 +2572,7 @@ export class SessionGuard {
   /** Requests an action of the run set off (`started`). */
   private readonly acted = new WeakSet<Request>();
   /** The record of a write the run counted or recorded, for its answer. */
-  private readonly answered = new WeakMap<Request, { method: string; path?: string; status?: number }>();
+  private readonly answered = new WeakMap<Request, { method?: string; path?: string; status?: number }>();
   private readonly accounts: CreatedAccount[] = [];
   private readonly submissions: Submission[] = [];
   private readonly writes: ActionWrite[] = [];
@@ -1642,6 +2668,9 @@ export class SessionGuard {
     return this.declined;
   }
 
+  /** Where a live connection was closed (`socketClosed`): an origin and a path, never a query. */
+  private readonly socketsClosed = new Set<string>();
+
   private noteRefused(url: URL, method: string, resourceType: string, why: RefusedRequest["why"]): void {
     if (!this.options.continues) return;
     const refused: RefusedRequest = { step: this.session.steps.length + 1, method, address: this.addressOf(url, REFUSED_ADDRESS), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why, on: this.session.page.url() };
@@ -1701,9 +2730,30 @@ export class SessionGuard {
     return kept;
   }
 
+  /**
+   * In a session that goes on: a request of the action under way that a limit on what the run may send kept back
+   * (`interfere`). The action itself was done, so it is told of once it is over (`after`), and once however many it sent.
+   */
+  private keptBack?: SafeguardStop;
+
+  /** Whether this is an agent's own test that may change the website: what it decides by itself is held to more than what was planned and looked over. */
+  private get mayChange(): boolean {
+    return this.options.continues === true && this.run.scope === "functional";
+  }
+
+  /** Keeps an action refused in a session that goes on, for its report. */
+  private decline(stop: Pick<SafeguardStop, "kind" | "detail">): void {
+    this.declined.push({ kind: stop.kind, detail: stop.detail, step: this.session.steps.length + 1 });
+  }
+
   private raise(stop: SafeguardStop): never {
+    const limit = LIMIT_REACHED[stop.kind];
+    if (this.options.continues && limit !== undefined) {
+      this.decline(stop);
+      throw new ActionRefused(`Not done: ${limit}. Nothing was pressed, and the test goes on without it.`);
+    }
     if (this.options.continues && ACTION_STOPS.has(stop.kind)) {
-      this.declined.push({ kind: stop.kind, detail: stop.detail, step: this.session.steps.length + 1 });
+      this.decline(stop);
       throw new ActionRefused(`Refused by a safeguard: ${stop.words} (${stop.detail}). Nothing was done. This is never worked around; what it would have shown stays untested.`);
     }
     const kept = this.end(stop);
@@ -1712,13 +2762,14 @@ export class SessionGuard {
 
   /**
    * Refuses the action about to be taken: nothing is done, and the scenario ends as couldn't test. What the run would
-   * see after an action it meant to take and could not would say nothing about the requirement.
+   * see after an action it meant to take and could not would say nothing about the requirement. `what`: what an agent's
+   * report says was refused, where the kind alone would say more than is known.
    */
-  private refuse(kind: InterferenceKind, why: string): never {
+  private refuse(kind: InterferenceKind, why: string, what: string = INTERFERENCE[kind]): never {
     this.interference.push({ kind, ...this.where(), ...(this.tool ? { tool: this.tool } : {}) });
     if (this.options.continues) {
       // Kept for the report beside the actions refused for a human check or a payment: what was not done is said.
-      this.declined.push({ kind: "safeguard-interfered", detail: `it refused ${INTERFERENCE[kind]}`, step: this.session.steps.length + 1 });
+      this.decline({ kind: "safeguard-interfered", detail: `it refused ${what}` });
       throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
     }
     const stop = this.end(this.stopOf("safeguard-interfered", `it refused ${INTERFERENCE[kind]}`));
@@ -1760,6 +2811,11 @@ export class SessionGuard {
     }
     if (answer && this.judged && !this.options.continues) {
       this.inDialog!.held ??= this.stopOf("safeguard-interfered", `it stopped ${INTERFERENCE[kind]}: ${this.named(sent)}`);
+      return;
+    }
+    if (stop && this.options.continues && LIMIT_REACHED[stop.kind] !== undefined) {
+      if (this.keptBack === undefined) this.decline(stop);
+      this.keptBack ??= stop;
       return;
     }
     if (stop) {
@@ -1888,7 +2944,14 @@ export class SessionGuard {
     });
     context.on("response", (response) => this.answer(response));
     // Registered after the request filter, so it sees each request first and hands it on (`route.fallback`).
-    await context.route("**/*", (route, request) => this.send(route, request));
+    await context.route("**/*", async (route, request) => {
+      try {
+        await this.send(route, request);
+      } catch (error) {
+        if (!this.tooLarge(request, error)) throw error;
+        await route.abort("blockedbyclient").catch(() => undefined);
+      }
+    });
   }
 
   /** Whether a request loads a document into the page itself. */
@@ -1931,11 +2994,18 @@ export class SessionGuard {
 
   /**
    * A WebSocket the run closed as the page opened it (`openSession`): kept with the requests the run refused, in a
-   * session that goes on after one. A page may have been waiting on what the socket would have brought.
+   * session that goes on after one. A page may have been waiting on what the socket would have brought. In a functional
+   * run one place is kept once: a page that listens tries again and again, often with another query each time.
    */
   socketClosed(address: string): void {
     try {
-      this.noteRefused(new URL(address.replace(/^ws/i, "http")), "GET", "websocket", "not allowed in this run");
+      const url = new URL(address.replace(/^ws/i, "http"));
+      if (this.run.scope === "functional") {
+        const place = `${url.origin}${url.pathname}`;
+        if (this.socketsClosed.has(place)) return;
+        if (this.socketsClosed.size < REFUSED_KEPT) this.socketsClosed.add(place);
+      }
+      this.noteRefused(url, "GET", "websocket", "not allowed in this run");
     } catch {
       // An address that cannot be read names nothing to keep.
     }
@@ -2045,7 +3115,7 @@ export class SessionGuard {
     const sent = this.sentOf(url, method);
     if (READ_METHODS.has(method)) {
       // A GraphQL operation sent with GET that deletes is a write for all its method says, wherever it goes.
-      if (graphqlAddressDeletes(url)) {
+      if (graphqlAddressDeletes(url) || (this.mayChange && url.origin === this.origin && this.deletesOpened(url.href))) {
         this.noteRefused(url, method, type, "would delete or cancel");
         this.interfere("deletes-or-cancels", sent, type);
         return route.abort("blockedbyclient");
@@ -2055,14 +3125,17 @@ export class SessionGuard {
       if (byPage && browserRequestAllowed(this.policy!(), { url: url.toString(), method, resourceType: type, isNavigation: request.isNavigationRequest(), byPage: true })) {
         this.notePage(url, method, PAGE_REQUEST_OUTCOMES["let-through"]);
       }
-      return route.fallback();
+      return this.mayChange && url.origin === this.origin ? this.read(route, request, url, "", sent) : route.fallback();
     }
     // A write to another website: the request filter refuses it, whoever sends it (`refusedOnTheWay`).
     if (url.origin !== this.origin) return route.fallback();
     // Read in memory to decide, never kept, recorded or reported.
     const body = request.postDataBuffer()?.toString("latin1") ?? "";
+    // What only asks deletes nothing, whatever it is about: of it, only the address and the headers are read for that.
+    const asks = this.mayChange && asksToRead(body);
+    const sends = asks ? besideQuestion(body) : body;
     // Deleting and cancelling, under any name: this run cannot tell that what is deleted is its own, so nothing is.
-    if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), body) || setsEndedState(body)) {
+    if (this.wouldDelete(url, method, request.headers(), sends)) {
       this.noteRefused(url, method, type, "would delete or cancel");
       if (!this.refusedQuietly(request, url, method)) this.interfere("deletes-or-cancels", sent, type);
       return route.abort("blockedbyclient");
@@ -2071,20 +3144,57 @@ export class SessionGuard {
     // What the request filter will refuse is never sent, and uses up nothing: decided as the filter decides it.
     const allowed = this.policy === undefined || browserRequestAllowed(this.policy(), { url: url.toString(), method, resourceType: type, isNavigation: request.isNavigationRequest() });
     if (!allowed) return route.fallback();
-    const address = this.run.uncountedIn(body);
-    if (address !== undefined && !this.admitAccount(address)) {
-      this.noteRefused(url, method, type, "a limit on writes was reached");
-      this.interfere("write-limit", sent, type, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
+    const acted = this.acted.has(request);
+    const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
+    // Many websites send with POST what they only ask for.
+    if (asks && !loads) return this.read(route, request, url, body, sent);
+    // On a page for writing to somebody, whichever control or script sends it, and whoever wrote what it holds.
+    if (this.onPageToSomebody() && !this.mayGoFrom(url, body, acted || loads)) {
+      this.noteRefused(url, method, type, "writes to somebody, who may be the company itself or a person");
+      this.interfere("sends-to-others", sent, type);
       return route.abort("blockedbyclient");
     }
+    // Whatever control or script sends it: no action of an agent's sends anything to a person.
+    if (this.mayChange && (acted || loads) && writesToStranger(url, body, (one) => this.mayReceive(one), this.typed)) {
+      this.noteRefused(url, method, type, "holds an e-mail address this run did not make");
+      this.interfere("foreign-address", sent, type);
+      return route.abort("blockedbyclient");
+    }
+    if (this.mayChange && (acted || loads) && writesToSomebody(url, body, (value) => this.isOurs(value))) {
+      this.noteRefused(url, method, type, "writes to somebody, who may be the company itself or a person");
+      this.interfere("sends-to-others", sent, type);
+      return route.abort("blockedbyclient");
+    }
+    // Sent by its number, a question uses up nothing where the page asks it by itself, or where the same was counted
+    // before, up to as many presses as there are writes. That it was one is not known, and is said as that
+    // (`agent/changed.ts`). A form that goes out so is counted each time, as every form is.
+    const formSent = (acted && this.submitting && !UNREAD.has(type)) || loads;
+    if (this.mayChange && !loads && askedByNumber(body)) {
+      if (!acted) return this.read(route, request, url, body, sent);
+      if (!formSent && this.run.wasAsked(body)) {
+        if (!this.run.askedTooOften(body, this.press)) return this.read(route, request, url, body, sent, true);
+        this.noteRefused(url, method, type, "a limit on writes was reached");
+        this.interfere("write-limit", sent, type, this.stopOf("submission-limit", SAME_TOO_OFTEN));
+        return route.abort("blockedbyclient");
+      }
+    }
+    const uncounted = this.run.uncountedIn(body);
+    const given = this.mayChange ? this.run.accountsIn(url, body) : uncounted === undefined ? [] : [{ by: "address", value: uncounted } as const];
+    if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, method, type, sent);
+    // An agent's run counts an account once something is sent: a limit met after this has the website given none.
+    const counts = (entry?: { times?: number }): void => {
+      this.went ||= acted || loads;
+      for (const one of given) this.admitAccount(one);
+      if (this.mayChange) this.run.knows(url, body);
+      if (entry !== undefined) this.run.countedOnce(body, entry, this.press);
+    };
+    if (!this.mayChange) counts();
     // A submission: a write of a form the run's action submitted (by its control, or by Enter in one of its fields),
     // or a POST that loads a document into the page. An action counts once, however many writes it sends. Every other
     // write an action of the run sets off (a page's own call as a link is followed, say, or a link's ping) counts once
     // on its own. One the page sends by itself, as it loads, as it settles or later, is recorded as the page's
     // (`sentBy`) and does not count: it is bounded by `PAGE_WRITE_LIMIT`, past which the run stops.
-    const acted = this.acted.has(request);
-    const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
-    if ((acted && this.submitting && !UNREAD.has(type)) || loads) {
+    if (formSent) {
       if (this.current?.action !== this.action) {
         const submission: Submission = { ...this.where(), tool: this.session.acting ?? "the page", page: this.pathOf(this.session.page.url()), form: sent.path, requests: [] };
         if (!this.admitSubmission(submission)) {
@@ -2094,7 +3204,8 @@ export class SessionGuard {
         }
         this.current = { action: this.action, submission };
       }
-      const entry = { ...sent };
+      const entry: Submission["requests"][number] = { ...sent };
+      if (this.mayChange) counts(entry);
       this.current.submission.requests.push(entry);
       this.answered.set(request, entry);
       return route.fallback();
@@ -2106,9 +3217,83 @@ export class SessionGuard {
       this.interfere("write-limit", sent, type, stop);
       return route.abort("blockedbyclient");
     }
+    if (this.mayChange) counts(write);
     this.writes.push(write);
     this.answered.set(request, write);
     return route.fallback();
+  }
+
+  /**
+   * Whether reading a request ended in `error` because it is too large. What was not read is not sent, in an agent's
+   * functional test: it is listed as refused, and the test goes on.
+   */
+  tooLarge(request: Request, error: unknown): boolean {
+    if (!this.mayChange || !(error instanceof RangeError)) return false;
+    const [url, method, type] = [new URL(request.url()), request.method().toUpperCase(), request.resourceType()];
+    this.noteRefused(url, method, type, "too large to be read");
+    this.interfere("request-filter", this.sentOf(url, method), type);
+    return true;
+  }
+
+  /** Whether an address deletes something, or empties the basket, as it is opened. */
+  private deletesOpened(address: string): boolean {
+    return deletesWhenOpened(address) || this.basket?.emptied(address) === true;
+  }
+
+  /** Whether a write deletes or cancels, by its method, its address, its headers or what it holds. */
+  private wouldDelete(url: URL, method: string, headers: Record<string, string>, body: string): boolean {
+    return method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, headers, body) || setsEndedState(body) || (this.mayChange && (asksToDelete(url, body) || (this.basket?.fills(url.href, body) === true && leavesNone(url, body, HOW_MANY_THERE))));
+  }
+
+  /**
+   * The website's answer sends a request on to another address (`FilterNotices.followed`), in an agent's functional
+   * test: that was its answer. A write that is carried on reaches the website twice, and is in the record twice; and no
+   * request is carried on to an address that deletes. A page the browser goes on to is judged as it is asked for
+   * (`agent/browser.ts`).
+   */
+  followed(request: Request, status: number, next: BrowserRequest): boolean {
+    if (!this.mayChange) return true;
+    const entry = this.answered.get(request);
+    if (entry) entry.status = status;
+    const method = next.method.toUpperCase();
+    const reads = READ_METHODS.has(method);
+    if (reads && next.isNavigation) return true;
+    const url = new URL(next.url);
+    const body = reads ? "" : (request.postDataBuffer()?.toString("latin1") ?? "");
+    if (reads ? this.deletesOpened(url.href) : this.wouldDelete(url, method, request.headers(), asksToRead(body) ? besideQuestion(body) : body)) {
+      this.noteRefused(url, method, request.resourceType(), "would delete or cancel");
+      this.interfere("deletes-or-cancels", this.sentOf(url, method), request.resourceType());
+      return false;
+    }
+    if (reads || entry?.method === undefined) return true;
+    const again = { ...(entry as ActionWrite), ...this.sentOf(url, method) };
+    delete again.status;
+    const { submissions, writes } = this.run.record.created;
+    (submissions.find(({ requests }) => requests.includes(entry as ActionWrite))?.requests ?? writes).push(again);
+    this.answered.set(request, again);
+    return true;
+  }
+
+  /** A request that only asks, on its way to the website in an agent's functional test: a made-up account in it is given to the website all the same, and is counted. */
+  private read(route: Route, request: Request, url: URL, body: string, sent: { method: string; path?: string }, again = false): Promise<void> {
+    const given = this.run.accountsIn(url, body);
+    if (given.length > this.run.accountsLeft) return this.pastAccounts(route, url, sent.method, request.resourceType(), sent);
+    const read = {};
+    for (const one of given) this.admitAccount(one, read);
+    this.run.knows(url, body);
+    if (again) {
+      this.went = true;
+      this.answered.set(request, this.run.sentAgain(body, this.press));
+    }
+    if (given.length > 0) this.answered.set(request, read);
+    return route.fallback();
+  }
+
+  /** Stops a request that would give the website one account more than a run may use. */
+  private pastAccounts(route: Route, url: URL, method: string, type: string, sent: { method: string; path?: string }): Promise<void> {
+    this.noteRefused(url, method, type, "a limit on writes was reached");
+    this.interfere("write-limit", sent, type, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
+    return route.abort("blockedbyclient");
   }
 
   /** A request's origin and path as the record names them: decoded, nothing of the test data, at most `most` characters. */
@@ -2141,10 +3326,10 @@ export class SessionGuard {
     return shown.length > most ? `${shown.slice(0, most)}…` : shown;
   }
 
-  private admitAccount(address: string): boolean {
-    const shown = this.session.vault.scrub(address);
-    const account = { address: shown !== address ? shown : "a made-up address", ...this.where() };
-    if (!this.run.admitAccount(address, account)) return false;
+  private admitAccount({ by, value }: { by: "address" | "name"; value: string }, read?: { status?: number }): boolean {
+    const shown = this.session.vault.scrub(value);
+    const account = { address: shown !== value ? shown : by === "name" ? "a user name" : "a made-up address", ...this.where(), ...(read ? { read } : {}) };
+    if (!this.run.admitAccount(value, account)) return false;
     this.accounts.push(account);
     return true;
   }
@@ -2236,13 +3421,24 @@ export class SessionGuard {
     const stopped = this.halted();
     if (stopped) this.raise(stopped);
     if (!ACTIONS.has(tool)) return;
-    const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; text?: unknown; key?: unknown; option?: unknown };
+    const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; landsOn?: Parameters<typeof locate>[1]; text?: unknown; key?: unknown; option?: unknown };
     this.tool = tool;
     this.action += 1;
+    this.press = {};
     this.actionAt = Date.now();
     this.loading = false;
     this.committed = false;
     this.submitting = false;
+    this.leadsToSomebody = undefined;
+    if (this.mayChange) {
+      await this.readHeading();
+      if (tool === "navigate") for (const step of this.toSomebody?.drawn?.splice(0) ?? []) this.toSomebody!.pages.delete(step);
+      this.readPageToSomebody();
+      this.wasOnOne = this.onPageToSomebody();
+    }
+    this.went = false;
+    this.passed = [];
+    this.keptBack = undefined;
     this.own = undefined;
     this.ownAddress = undefined;
     // An action in a dialog that asks only for a visitor's preferences: what its answer sends is judged once it is over.
@@ -2258,9 +3454,13 @@ export class SessionGuard {
     }
     if (tool === "navigate" && typeof given.path === "string") this.checkAddress(given.path);
     if (tool === "api_request") this.checkRequest(String(given.method), String(given.path), given.body);
-    if (tool === "fill" && given.element && typeof given.text === "string") await this.checkTyping(given.element, given.text);
+    if (tool === "fill" && given.element && typeof given.text === "string") {
+      await this.checkTyping(given.element, given.text);
+      this.toSomebody?.typed.push(given.text);
+      if (this.mayChange) this.typed = [...this.typed, given.text].slice(-200);
+    }
     if (tool === "select" && given.element && typeof given.option === "string") await this.checkChoice(given.element, given.option);
-    if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControl(given.element, tool === "press");
+    if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControls([given.element, ...(given.landsOn ? [given.landsOn] : [])], tool === "press");
     if (PAGE_ACTIONS.has(tool)) this.unlooked = true;
     await this.pace();
   }
@@ -2274,9 +3474,25 @@ export class SessionGuard {
     if (tool === "api_request") this.answerOwn(output);
     await this.settled();
     await this.settleAnswer();
+    if (this.leadsToSomebody !== undefined) {
+      const { to, from } = this.leadsToSomebody;
+      // The page may answer with another address, or show its form on the page the link is on: then only what is stopped says so.
+      const [here, exactly] = this.pagesHere();
+      const opened = here === from || exactly === from ? [] : [here === pageOf(from) ? exactly : here];
+      this.toSomebody = { pages: new Set([to, from, ...opened]), from: to === from ? undefined : from, typed: [], told: false };
+      if (to !== from) this.somebodys.add(to);
+    }
+    if (this.mayChange && PAGE_ACTIONS.has(tool)) {
+      await this.readHeading();
+      this.stepDrawn(tool);
+    }
     const pending = this.pending;
     this.pending = undefined;
     if (pending) this.raise(pending);
+    if (this.keptBack) {
+      const limit = this.keptBack.detail === SAME_TOO_OFTEN ? `this test has already sent ${SAME_TOO_OFTEN}` : LIMIT_REACHED[this.keptBack.kind];
+      throw new ActionRefused(this.went ? `Not all sent: ${limit}. A part of what this action sends went to the website before that, and the rest did not. The test goes on.` : `Not sent: ${limit}. The website was not sent this one, and the test goes on without it.`);
+    }
     if (PAGE_ACTIONS.has(tool)) {
       this.unlooked = false;
       await this.lookForChallenge();
@@ -2321,6 +3537,92 @@ export class SessionGuard {
     this.run.issue(address);
   }
 
+  /** Before an action: whether the window has left the page such a link opened, or is on one again. */
+  private readPageToSomebody(): void {
+    const here = this.pagesHere();
+    if (!this.onLinkedPage()) {
+      const page = here.find((one) => this.somebodys.has(one));
+      this.toSomebody = page === undefined ? undefined : { pages: new Set([page]), typed: [], told: true };
+    } else if (this.toSomebody!.from !== undefined && !here.includes(this.toSomebody!.from)) {
+      // The link has opened its page: the one it stands on is what it was.
+      this.toSomebody!.pages.delete(this.toSomebody!.from);
+      this.toSomebody!.from = undefined;
+    }
+  }
+
+  /** Reads whether the page in the window is there for writing to somebody, by its heading. One that does not answer in time is not known to be. */
+  private async readHeading(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const lines = await Promise.race([this.session.page.evaluate<string[]>(PAGE_HEADING).catch(() => []), new Promise<string[]>((resolve) => (timer = setTimeout(() => resolve([]), HEADING_MS)))]);
+    clearTimeout(timer);
+    const host = new URL(this.origin).hostname;
+    this.headed = lines.some((line) => writesToOne(line, host));
+  }
+
+  /**
+   * After an action on such a page that pressed no link, closed nothing and signed nobody in: where the window then has
+   * another address, the page's own script drew its next step there ("Check it", "Send").
+   */
+  private stepDrawn(tool: string): void {
+    if (!this.wasOnOne || tool === "navigate" || this.onPageToSomebody()) return;
+    if (this.passed.some(({ facts }) => (facts.href !== null && !facts.leadsNowhere) || facts.fields.some(({ type }) => type === "password") || CLOSES.test(facts.name))) return;
+    const [, step] = this.pagesHere();
+    this.toSomebody ??= { pages: new Set(), typed: [...this.typed], told: true };
+    this.toSomebody.pages.add(step);
+    (this.toSomebody.drawn ??= []).push(step);
+  }
+
+  /** Whether whom a message goes to is the test itself, or a mailbox that nobody in particular reads. */
+  private isOurs(value: string): boolean {
+    const addresses = value.match(ADDRESS) ?? [];
+    return this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase()) || (addresses.length > 0 && addresses.every((one) => this.mayReceive(one)));
+  }
+
+  /** Whether the window is on a page that a link which names somebody to write to has opened. */
+  private onLinkedPage(): boolean {
+    return this.toSomebody !== undefined && this.pagesHere().some((one) => this.toSomebody!.pages.has(one));
+  }
+
+  /** Whether the window is on a page that is there for writing to somebody: by the link that led to it, or by its heading. */
+  private onPageToSomebody(): boolean {
+    return this.headed || this.onLinkedPage();
+  }
+
+  /**
+   * Whether a write may go out from such a page: one that signs in, one to the basket, and what the page sends by itself,
+   * the last two only where nothing that was typed is in it.
+   */
+  private mayGoFrom(url: URL, body: string, byAction: boolean): boolean {
+    // To sign in or up says nothing to anybody, where nothing is said in it.
+    if (this.run.holdsPassword(url, body)) return !saysSomething(url, body, this.typed);
+    if (carriesTyped(url, body, [...(this.toSomebody?.typed ?? []), ...(this.headed ? this.typed : [])])) return false;
+    return !byAction || this.basket?.fills(url.href, body) === true;
+  }
+
+  /** The page the window is on, by its address without its query and with it. */
+  private pagesHere(): [string, string] {
+    const address = this.session.page.url();
+    return [pageOf(address), withQuery(address)];
+  }
+
+  /** The same, to be told once for each such page: by what it is known. */
+  opensToSomebody(): "link" | "heading" | undefined {
+    const [, here] = this.pagesHere();
+    if (this.onLinkedPage() && !this.toSomebody!.told && !(this.toSomebody!.from !== undefined && this.pagesHere().includes(this.toSomebody!.from))) {
+      this.toSomebody!.told = true;
+      this.headedTold.add(here);
+      return "link";
+    }
+    if (!this.headed || this.headedTold.has(here) || this.onLinkedPage()) return undefined;
+    this.headedTold.add(here);
+    return "heading";
+  }
+
+  /** Remembers a password that is entered in this session (`Safeguards.accountsIn`). */
+  enters(password: string): void {
+    this.run.enters(password);
+  }
+
   /** Remembers the addresses in test data the manifest supplies for this session. */
   declare(data: unknown): void {
     this.run.declare(data);
@@ -2352,6 +3654,14 @@ export class SessionGuard {
     }
   }
 
+  /**
+   * Whether a write may hold an address: one the run made or was given, and in an agent's functional test also a general
+   * mailbox of the website's own, which only the website itself can have put there (`checkAddresses` has the agent enter none).
+   */
+  private mayReceive(address: string): boolean {
+    return this.run.owns(address) || (this.mayChange && ofTheSite(address, new URL(this.origin).hostname));
+  }
+
   /** A card number may only be one of the published test numbers. */
   private checkCards(text: string, provider: string | undefined, what: string): void {
     const allowed = testCardsFor(provider);
@@ -2363,6 +3673,7 @@ export class SessionGuard {
   /** An address the run opens: a read, unless opening it acts (`actsWhenOpened`). */
   private checkAddress(path: string): void {
     if (actsWhenOpened(path)) this.refuse("deletes-or-cancels", "opening this address unsubscribes, or confirms that an account is deleted or closed, and this run cannot tell that it is one the run made itself.");
+    if (this.mayChange && this.deletesOpened(new URL(path, this.origin).href)) this.refuse("deletes-or-cancels", "this address says that opening it deletes or removes something, and this run cannot tell that it is something the run made itself.");
     this.checkAddresses(path, "The address");
     this.checkCards(path, undefined, "The address");
   }
@@ -2394,7 +3705,7 @@ export class SessionGuard {
     if (url !== undefined && !requestAllowed(this.session.writes, upper, url.pathname)) this.refuse("request-filter", `${upper} ${form ?? "that address"} is not among the writes this run may send.`);
     if (this.run.scope !== "functional") return;
     const address = this.run.uncountedIn(text);
-    if (address !== undefined && !this.admitAccount(address)) this.raise(this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
+    if (address !== undefined && !this.admitAccount({ by: "address", value: address })) this.raise(this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
     const submission: Submission = { ...this.where(), tool: "api_request", page: this.pathOf(this.session.page.url()), form, requests: [{ ...this.own }] };
     if (!this.admitSubmission(submission)) this.raise(this.stopOf("submission-limit", this.run.writesSent()));
     this.current = { action: this.action, submission };
@@ -2464,10 +3775,38 @@ export class SessionGuard {
     }
   }
 
-  private async checkControl(element: Parameters<typeof locate>[1], pressed: boolean): Promise<void> {
-    const located = await this.find(element);
+  /**
+   * What an action would set off, read of each of what it is made on: what was named and, where that is another, what the
+   * press lands on (`landsOn`): a button in the middle of an item, or the one a component draws around words given to it.
+   * And of what the browser presses for it: what a label is for, at a click on the label, and the button that sends a
+   * form, at Enter in one of its fields.
+   */
+  private async checkControls(elements: Parameters<typeof locate>[1][], pressed: boolean): Promise<void> {
+    let submits = false;
+    for (const element of elements) {
+      const located = await this.find(element);
+      await this.checkControl(located, pressed);
+      submits ||= this.submitting;
+      const other = (
+        await located
+          .evaluateHandle((el, entered) => {
+            if (!entered) return (el.closest("label") as HTMLLabelElement | null)?.control ?? null;
+            if (!(el instanceof HTMLInputElement) || !el.form || ["button", "submit", "reset", "image", "file", "color"].includes(el.type)) return null;
+            // The first in the page that sends this form, also where it only names the form it belongs to.
+            return Array.from((el.form.getRootNode() as Document | ShadowRoot).querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")).find((one) => one.form === el.form && ["submit", "image"].includes(one.type)) ?? null;
+          }, pressed)
+          .catch(() => undefined)
+      )?.asElement();
+      if (!other) continue;
+      await this.checkControl(await this.find(other as ElementHandle<Element>), false);
+      submits ||= this.submitting;
+    }
+    this.submitting = submits;
+  }
+
+  private async checkControl(located: Locator, pressed: boolean): Promise<void> {
     // Only an agent session names an element outside every control by its own words: any other session reads it as before.
-    const inspect = `const ownWords = ${this.options.continues === true};${INSPECT_CONTROL}`;
+    const inspect = `const ownWords = ${this.options.continues === true}, hands = true;${INSPECT_CONTROL}`;
     const facts = (await located.evaluate(new Function("el", "pressed", inspect) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;
@@ -2482,7 +3821,17 @@ export class SessionGuard {
     // Deleting, removing, cancelling: this run cannot tell reliably that what would go is something it made itself
     // in this run, so it removes nothing. Closing a dialog and clearing a filter are not removals. ("Cancel" that
     // only closes a dialog is let through; a cancellation it sends all the same is stopped on its way, `send`.)
-    const named = DESTRUCTIVE.test(facts.name) && !CLEARS_A_FILTER.test(facts.name) && !(DISMISS.test(facts.name) && !posts);
+    // In an agent's functional test it says what the pictures in it are called as well, whatever it shows beside them. What
+    // clears a filter by its whole name may have a picture that says a part of that.
+    const drawn = this.mayChange ? facts.pictured.filter((one) => !(CLEARS_A_FILTER.test(facts.name) && facts.name.toLowerCase().includes(one.toLowerCase()))) : [];
+    const says = [facts.name, ...facts.also, ...drawn];
+    // A button says it by its own name and value too ("btnDelete", "submit=Delete"), whatever its label says.
+    const adds = this.mayChange ? facts.adds.map((text) => words(ofControl(text))) : [];
+    const saysPays = says.some((name) => PAYS.test(name));
+    const host = new URL(this.origin).hostname;
+    const toOthers = says.some((name) => TO_OTHERS.test(name));
+    const namesSomebody = this.mayChange ? says.some((name) => writesToOne(name, host)) : toOthers;
+    const named = [...says, ...adds].some((name) => DESTRUCTIVE.test(name) && !CLEARS_A_FILTER.test(name) && !(DISMISS.test(name) && !posts));
     // Where it sends: a form's action is judged as a write is, by its path; a link only opens a page, which is a read
     // unless opening it acts (`actsWhenOpened`).
     const onOrigin = (address: string): URL | undefined => {
@@ -2495,21 +3844,55 @@ export class SessionGuard {
     };
     const action = facts.submits && facts.action !== null ? onOrigin(facts.action) : undefined;
     const link = facts.href !== null && !facts.submits ? onOrigin(facts.href) : undefined;
-    const addressed = (action !== undefined && DESTRUCTIVE_PATH.test(`${action.pathname}${action.search}`)) || (link !== undefined && actsWhenOpened(`${link.pathname}${link.search}`));
+    const addressed = (action !== undefined && DESTRUCTIVE_PATH.test(`${action.pathname}${action.search}`)) || (link !== undefined && (actsWhenOpened(`${link.pathname}${link.search}`) || (this.mayChange && this.deletesOpened(link.href))));
     // A form that stands for DELETE although it is sent with POST: its `_method` field says so.
     const overridden = facts.submits && facts.fields.some((f) => /(^|\s)_method(\s|$)/.test(f.text) && DESTRUCTIVE_METHOD.test(f.value));
+    // A link to a place on this page scrolls there, and a script may do what its words say as well: that cannot be told
+    // before the press. The place can be seen without one.
+    if (this.mayChange && facts.toAPlace && !facts.submits && (named || namesSomebody || saysPays)) {
+      const why = "this link leads to a place on this page, and by its words it may also delete, pay or send something to somebody as it is pressed. To see that place, scroll there (scroll_to or scroll).";
+      if (named || namesSomebody) this.refuse(named ? "deletes-or-cancels" : "sends-to-others", why, named || toOthers ? undefined : TO_WHOM);
+      this.decline({ kind: "real-payment", detail: "the step would press a link to a place on its page that speaks of paying" });
+      throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
+    }
     if (named || addressed || overridden) this.refuse("deletes-or-cancels", "this control deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
     // Messages to other people: a control or form that sends to someone else, or a form that holds an address the
     // run did not make.
-    // A plain link only opens a page; what that page would send is judged there.
-    const plainLink = facts.href !== null && !facts.submits;
-    if ((TO_OTHERS.test(facts.name) && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
+    // A plain link only opens a page; what that page would send is judged there. One that leads nowhere of its own opens
+    // none: in an agent's functional test it is held to the rules as the button it is.
+    const plainLink = facts.href !== null && !facts.submits && !(this.mayChange && facts.leadsNowhere);
+    if (this.mayChange && plainLink && namesSomebody) {
+      const [here, exactly] = this.pagesHere();
+      // Under the same address, each query is a page of its own.
+      this.leadsToSomebody = pageOf(facts.href!) === here ? { to: withQuery(facts.href!), from: exactly } : { to: pageOf(facts.href!), from: here };
+    }
+    if ((namesSomebody && !plainLink) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
+      if (!toOthers && !TO_OTHERS.test(words(facts.formName))) this.refuse("sends-to-others", `by its words this control writes to somebody, and code cannot tell ${WHO}. This run writes to no person.`, TO_WHOM);
       this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
+    const message = facts.fields.some(({ type, text, value }) => value.trim() !== "" && !["hidden", "submit", "button", "image", "reset", "checkbox", "radio", "select"].includes(type) && (type === "textarea" || MESSAGE_FIELD.test(words(text)) || this.toSomebody?.typed.includes(value)));
+    // A form to sign in or up with, and no more: one that a message goes along with is there for that.
+    const signs = facts.fields.some(({ type }) => type === "password") && !facts.fields.some(({ type, text, value }) => value.trim() !== "" && (type === "textarea" || (type !== "hidden" && MESSAGE_FIELD.test(words(text)))));
+    const toBasket = facts.submits && facts.action !== null && this.basket?.fills(facts.action, "") === true;
+    // To sign in, to open a page, to close what is open and to put a thing into the basket write to nobody.
+    if (this.mayChange && !plainLink && !(toBasket && !message) && !signs && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
+      const headed = (await located.evaluate(new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits)) as string[];
+      if (headed.some((line) => writesToOne(line, host))) this.refuse("sends-to-others", `by its heading or its name this form is there for writing to somebody, and code cannot tell ${WHO}. This run writes to no person.`, TO_WHOM);
+    }
     if (facts.submits) {
-      const toOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));
-      const foreign = facts.fields.some((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.run.owns(address)));
-      if (toOthers || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
+      const forOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));
+      const strange = facts.fields.filter((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.mayReceive(address)));
+      // In an agent's functional test the address of whoever sells a thing may go along with it, where nobody is written to.
+      const beside = ({ type, text }: ControlFacts["fields"][number]): boolean => this.mayChange && type === "hidden" && !RECIPIENT.test(words(text)) && !ONLY_AN_ADDRESS.test(words(text).trim()) && !facts.fields.some((f) => f.type === "textarea" || (f.type !== "hidden" && MESSAGE_FIELD.test(words(f.text))));
+      const foreign = strange.some((f) => !beside(f));
+      if ((forOthers && !this.mayChange) || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.", this.mayChange ? INTERFERENCE["foreign-address"] : undefined);
+      if (this.mayChange && goesToSomebody(facts.fields, (value) => this.isOurs(value))) {
+        if (facts.fields.some(({ text }) => SOMEBODYS.test(words(text)))) this.refuse("sends-to-others", "this form would send to somebody else. This run sends nothing to anyone.");
+        this.refuse("sends-to-others", `by its fields this form says to whom it goes, and code cannot tell ${WHO}. This run writes to no person.`, TO_WHOM);
+      }
+      if (this.onPageToSomebody() && (message || (posts && !toBasket)) && !signs) {
+        this.refuse("sends-to-others", `by its heading or the link that led to it this page is there for writing to somebody, and code cannot tell ${WHO}. Nothing is sent from it but to sign in or to fill the basket.`, TO_WHOM);
+      }
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
     // In a dialog that asks only for a visitor's preferences, the step is refused and nothing is done, and the
@@ -2522,7 +3905,7 @@ export class SessionGuard {
       this.refuse("read-only-write", "this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
     }
     // Payment: only where the page shows a payment provider's test mode.
-    const pays = (PAYS.test(facts.name) && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
+    const pays = (saysPays && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
     if (pays) {
       const mode = await paymentTestMode(this.session.page, located);
       if (!mode.shown) this.raise(this.stopOf("real-payment", `the step would pay, and ${mode.why}`));
@@ -2530,5 +3913,6 @@ export class SessionGuard {
     if (this.run.scope === "functional" && posts && this.run.submissionsLeft <= 0) {
       this.raise(this.stopOf("submission-limit", this.run.writesSent()));
     }
+    this.passed.push({ element: located as unknown as ElementHandle<Element>, facts });
   }
 }

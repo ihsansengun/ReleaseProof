@@ -91,6 +91,12 @@ export type SessionOptions = {
   approvedText?: string[];
   /** The size of the page. Left to the browser when absent. */
   viewport?: { width: number; height: number };
+  /**
+   * The page is a phone's (the agent core's phone: `agent/device.ts`): it is told that it can be touched and that nothing
+   * hovers over it, its screen is `screen`, and the browser names the phone of `userAgent` to the website
+   * (`phoneUserAgent`). Every picture has one dot to a pixel of the page all the same.
+   */
+  phone?: { screen: { width: number; height: number }; userAgent: string };
   /** Says whether the time allowed has run out. A replay asks before every step. */
   expired?: () => boolean;
   /**
@@ -142,9 +148,12 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   const browser = await chromium.launch({ env: browserEnv(process.env) });
   // In a run held to safeguards (a scope), the browser says who it is: its own user-agent, unchanged, with
   // ReleaseProof's suffix added. Nothing else the browser says about itself changes, and it never claims to be another
-  // browser. A run with no scope sends the browser's own user-agent, as before.
-  const userAgent = options.guard ? identifiedUserAgent(await realUserAgent(browser)) : undefined;
-  const context = await browser.newContext({ baseURL: manifest.baseUrl, ...(userAgent ? { userAgent } : {}), ...(options.confine ? { serviceWorkers: "block" as const } : {}), ...(options.viewport ? { viewport: { ...options.viewport } } : {}) });
+  // browser. A run with no scope sends the browser's own user-agent, as before. A phone's session is the one that names
+  // another device than the one it runs on: the phone, and with it the same browser, version and suffix as ever.
+  const own = options.guard || options.phone ? await realUserAgent(browser) : undefined;
+  const device = own !== undefined && options.phone ? phoneUserAgent(options.phone.userAgent, own) : own;
+  const userAgent = device !== undefined && options.guard ? identifiedUserAgent(device) : device;
+  const context = await browser.newContext({ baseURL: manifest.baseUrl, ...(userAgent ? { userAgent } : {}), ...(options.confine ? { serviceWorkers: "block" as const } : {}), ...(options.viewport ? { viewport: { ...options.viewport } } : {}), ...(options.phone ? { hasTouch: true, screen: { ...options.phone.screen } } : {}) });
   const origin = new URL(manifest.baseUrl).origin;
   // Access headers for this application's own origin, if it is theirs; sent nowhere otherwise.
   const access = options.app?.access !== undefined && options.app.access.origin === origin ? options.app.access : undefined;
@@ -180,6 +189,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     ...(options.untrustedPlan ? { untrustedPlan: true } : {}),
     ...(access ? { access } : {}),
     ...(traced ? { traced: true } : {}),
+    ...(options.phone ? { phone: true as const } : {}),
     hiddenEntries: options.hidden ?? [],
     // The scenario's own words count only when the plan is the engine's own: a recorded plan's are not approved text.
     approvedText: [...(options.untrustedPlan ? [] : [scenario.title, scenario.intent, scenario.setup ?? ""]), ...(options.approvedText ?? [])].filter((text) => text.trim() !== ""),
@@ -192,6 +202,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     for (const value of values) session.vault.withhold("access.cookie", value);
     options.live?.log.withhold(values);
   };
+  if (options.phone && userAgent !== undefined) await saysMobile(session, userAgent);
   // From the first request on, the page's open requests for data are counted, for a reading of a sequence to wait on.
   watchRequests(session);
 
@@ -240,6 +251,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
         redirectRefused: pageSentAway,
         refused: (request, why) => session.guard?.refusedOnTheWay(request, why),
         answering: (request) => session.guard?.answering(request),
+        followed: (request, status, next) => session.guard?.followed(request, status, next) ?? true,
         accessCookies: withholdCookies,
       },
       (request) => session.guard?.pageRead(request) ?? false,
@@ -254,9 +266,12 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // where every write may go: with writes "all", to the application's own host when the page is confined, and
   // anywhere when it is not (as before). With any other write policy none is opened, to the application or
   // elsewhere. The policy is read as each socket opens, as the filter reads it per request.
+  // Nor is one opened in an agent's functional test, wherever it leads: what is sent through it could be neither
+  // counted, nor held to the limits, nor told of.
   // Not seen here: a WebSocket a worker opens, whose requests Playwright routes but whose sockets it does not.
   // Closing those is for a filter on the network the browser runs on.
   const host = new URL(manifest.baseUrl).host;
+  const unread = options.guard?.continues === true && options.guard.safeguards.scope === "functional";
   await context.routeWebSocket(/.*/, (socket) => {
     let same = false;
     try {
@@ -264,10 +279,10 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     } catch {
       same = false;
     }
-    if (session.writes === "all" && (same || !options.confine)) return void socket.connectToServer();
+    if (!unread && session.writes === "all" && (same || !options.confine)) return void socket.connectToServer();
     // Kept with what the run refused, where a session goes on after a refusal: the page may have waited on it.
     session.guard?.socketClosed(socket.url());
-    void socket.close({ code: 1008, reason: session.writes === "all" ? "not the application under test" : "not among the writes this run may send" });
+    void socket.close({ code: 1008, reason: unread ? "not opened in this test" : session.writes === "all" ? "not the application under test" : "not among the writes this run may send" });
   });
 
   // The run's safeguards see each request before the filter above does, and every answer.
@@ -404,6 +419,25 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   const signsIn = Object.values(scenario.fixtures).some((type) => manifest.accounts[type] !== undefined || manifest.fixtures[type]?.account === true || isNewAccount(type, manifest.testAccounts));
   if (signsIn || JSON.stringify(fixtures).includes("{{secret:")) session.credentialed = true;
   return { session, browser, manifest, fixtures, sha, expectedSha: options.expectedSha, commitEstablished, serverDate, startedAt };
+}
+
+/**
+ * A phone's user-agent for the browser this engine drives: the phone's own part from the description of it, and the
+ * browser's name and version as the browser itself gives them (`real`), so that nothing in it says it is another browser.
+ */
+export function phoneUserAgent(described: string, real: string): string {
+  const browser = /\S*Chrome\/[\d.]+/.exec(real)?.[0];
+  return browser === undefined ? described : described.replace(/\S*Chrome\/[\d.]+/, browser);
+}
+
+/**
+ * Has the page say of itself, in the hints a website may ask a browser for (`Sec-CH-UA-Mobile`), that it is on a phone, as
+ * its user-agent does: without this the two would say different things, and a website that goes by the hints would send
+ * its desktop page. It holds for as long as the page is open.
+ */
+async function saysMobile(session: Session, userAgent: string): Promise<void> {
+  const control = await session.context.newCDPSession(session.page);
+  await control.send("Emulation.setUserAgentOverride", { userAgent, userAgentMetadata: { mobile: true, platform: "Android", platformVersion: /Android ([\d.]+)/.exec(userAgent)?.[1] ?? "", architecture: "", model: /Android [\d.]+; ([^;)]+)/.exec(userAgent)?.[1] ?? "" } });
 }
 
 /** The user-agent the browser itself sends, as it reports it. */

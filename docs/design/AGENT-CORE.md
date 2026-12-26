@@ -226,8 +226,155 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    that opened, also where that page has gone on to another by the time it is told. Code refuses to record a
    second look made in the session the finding was recorded in, also where the view it names is of an earlier
    one, or in the turn that opened the fresh one (before anything of it was seen), and a test may open two fresh
-   sessions at most. A finding seen twice by the same agent is still an observation, and the report says so; one
+   sessions at most to look again. Those its instructions call for come on top (below), up to eight in all. A finding seen twice by the same agent is still an observation, and the report says so; one
    not seen again is still reported, with both looks.
+   *What the test looks at the website on* is a value of the session. The instructions are read, by the model and
+   before a browser opens, for the devices and window sizes they name: a desktop window of 1280 by 800 where they
+   name none, one of the size they give (from 320 by 480 to 1920 by 1080), a phone, or up to four of these. A size
+   past those bounds is brought within them, and the report says what was asked and what was opened. Each device is
+   looked at in a browser session of its own, so the agent goes from one to another with a fresh session. Every
+   view, answer and finding is kept with the device it was seen on; a second look at a finding is made on the same
+   one; and finish waits once for a device nothing was looked at on, and for an answer that rests on some of the devices alone. A device counts as looked at once the agent has
+   had a turn after it was told something of the website there, by a picture or a reading, whether or not the device
+   is still open by then: one that was opened and closed with nothing but its title told was not looked at, nor was one
+   whose page did not open, until a later step opens one there. An answer
+   keeps every device it was given on for as long as it stays the same: those of the views it names. One that names no
+   view once the website was looked at on two is said to be seen on neither, and the agent is asked for the views. The
+   report names a device never looked at, the checks not said to have been looked at on every device that the website was
+   looked at on, a size not opened as asked and what was left out, and so does the result's own reason, for whoever
+   reads only that.
+
+   Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
+   same eight. The agent is told how many there are, and the report says where not each is reported to have had one:
+   where two were looked at in the same one, or may have been. This goes by what the agent says. A thing to check was
+   looked at in the browser of each view its answers name, of each finding put down against it or named by its answer,
+   and of the second look at one. An answer that names no view was seen in the one browser there was, where there was no
+   more than one. With more, it is not known which of those open by then it was, so it may have been another's. The
+   agent is asked for the view then, and may still say, or the finding that the answer rests on says it. No finding shows
+   that something holds. Where an answer changes, the views of the old one say nothing of the new one, and where the old
+   one never said where it was seen, that stays open. A finding says where a changed answer was seen only if it was put
+   down, looked at again or named by an answer since the answer before, the one that brings the change included. One that
+   an answer named says it for as long as the answer names it. One that could not be told, with no view and no finding,
+   may have been tried anywhere or not at all: that counts for as long as it is the answer. This is worked out again after
+   every answer, finding and second look (`own-sessions.ts`). In a shared test it is worked out as well for a part with
+   one thing to check: it may put down a finding against another part's.
+
+   *A press is made on what was checked.* A click names a place or an element, and the safeguards look at it before
+   anything is done: at what was named, at what the press lands on where that is another thing (a button in the middle of
+   an item, the one a component draws around words given to it), and at what the browser presses for it: what a label is
+   for, or the button that sends a form when Enter is pressed in one of its fields. A page may change between that look
+   and the press, and while the press is under way: a notice closes, a button is drawn under the pointer as it arrives,
+   the same button says something else once the pointer goes down.
+
+   So the press is judged in the page itself, in the instant it is made (`src/agent/press.ts`, the gate). A script of the
+   engine's own is in every page and every frame before any script of the page. It hears each part of a press first: the
+   button going down, coming up, the click, a key. It reads what that is about to land on with the safeguards' own
+   reading, and nothing of the page runs in between. What still reads as what was let through goes on:
+
+   - it is the same control, or one that reads the same, as in a list drawn anew, or the part of the page around it;
+   - it does the same: it sends its form the same way to the same address, or leads to the same page. A link may take a
+     note along as it is pressed ("?from=menu"), as sites do to count visits, if nothing in the note orders, pays or acts;
+   - it says nothing a rule of the safeguards speaks of that it did not say before. A button that goes from "Show more" to
+     "Loading" is still pressed. One that comes to say "Place order" is not, wherever on it that stands.
+
+   Anything else is stopped there, with all that would follow. The page never hears of it, and the agent is told what is
+   there now and that it was not pressed. The run does not press again by itself. Each of two or three clicks is judged
+   by itself, and so are a drag, a box that is ticked, and the keys that press what has the focus. The button or the key
+   coming up is a part of the press like any other: where it comes up on something else, the page does not hear of it.
+   Where the browser made no click of a press, for the page took away what was pressed, the agent is told that as well.
+   The browser follows a link, or sends a form, only once the page has heard of the click. So where it leads is looked
+   at after each thing the page changes meanwhile, and once more as the browser says where it is going.
+
+   This costs a turn on some ordinary pages, and a few presses for good. A button of its own that a row or a card shows
+   while the pointer is on it is no part of what the row says, and changes nothing. Plain words do. A card that comes to
+   say "Buy now" is stopped at the first press. The agent then looks again, and a second press is judged on what the
+   card says by then. A row that comes to say "Delete", or a button with the hint "Edit, share or delete" in it, is
+   stopped at the first press, and the safeguards refuse each one after it. A control that a layer covers for a moment
+   as the pointer comes is stopped once. Where a page lays a layer over what is pressed while the button is down, and
+   waits for it to come up there, the press is stopped and the layer may stay: the page behaves as if the button were
+   still down, until it hears of another press or is loaded again.
+
+   A link that a site gives another address as it is pressed ("/out?url=/teas") is stopped as well, each time it is
+   given another one. The agent is told the address the link had, to open it by itself, where that is a plain path of
+   the site ("/teas/green") and nothing in it names something that acts. One that asks for something ("/teas?page=2"),
+   or that names an order or a basket, is not told: the agent hears that a second press goes where the link leads by
+   then. A form that is given another address is stopped the first time, and a second press sends it where it goes by
+   then. Where a list grows by a link that is given its next address before the page takes the press for itself, it does
+   not grow for the agent.
+
+   A drag is judged where it begins as a press is. Where it ends it is held to the words there: those on the place, and
+   those on the small part of the page around it, whichever card or part they stand on. A place named as one where
+   things are thrown away ("Recycle bin", "Deleted items") counts as one that deletes. So does one with a picture or a
+   note of that on it, or on a part of the page close around it. A button there is another thing, and so is a picture
+   that has the hand pointer for itself: they say nothing of the place, unless all the words beside such a picture ask
+   for something to be let go there ("Drop here"). Any other picture on each card, or on each row of a list, speaks of
+   that card or row alone where the page marks them as of one kind with what is drawn. So a list is put in order as
+   usual where its rows have buttons. Where they have pictures, it is where the browser does the dragging, and not where
+   the page moves the row itself, or a copy of it, along with the pointer: the picture on that lies at the place by
+   then. A press on a folder of such a name is judged as any press is. "Cancel any time" is a promise of the page: on a
+   picture or in a note it counts for nothing where all that is written there is that, a price and other promises ("No
+   contract, cancel any time"). Written on the place itself, or around it, it counts as the rest does.
+
+   Where any of what stands there deletes, pays or the like, the end is kept from the page
+   from the moment the place says so. What the page did while the thing was being moved is done by then, and a place
+   that comes to say so in the middle of the release stops the rest of it alone: the agent is told that the page heard a
+   part, and to see what came of it. The same is done where a drag ends in the page of another frame, outside the page
+   it began in, or at a place that cannot be read. It is the place itself that is judged: what lay there as the drag
+   began, and what has come to lie over it since. The words that stood on what is drawn, or around it, say nothing
+   against that itself, nor against what has come to the place with it. What stood there all along is held to its words,
+   as those behind a row that is swept to the side, and so is what lies hidden behind the row itself, a button or words,
+   once it shows, or where the row is let go of in its own place. So a row with a "Delete" behind it is not swept,
+   although some pages would only show the button. A pointer and a finger are held to the same, on a desktop and on a
+   phone, whichever event the page takes for the end: that the pointer, the button or the finger comes up, that
+   something is dropped, that a drag the browser makes itself is over, or that a pointer is no longer kept for an
+   element. Once one of them was refused, the page hears none of those that follow, and of no move of the pointer, press
+   or key either, until it is loaded again. A place that says so of itself is refused before anything is held, and
+   before the page is told of a finger. Nothing is taken back to where it began: that would press what lies there.
+
+   This costs most on boards and in lists that are put in order by hand. Where the cards speak of none of that, they are
+   dragged as usual. Where one card of a short column says "Pay invoice 12", "Invite Anna to the demo" or "Remove the
+   old banner", no card is let go of anywhere in that column, and one line that says "Cancel the gym" does the same to a
+   short list. That can be common on a real board, and an ordinary drag is then not made. Nothing is dragged into a
+   frame, nor inside one that is drawn larger or smaller than its page. On a phone the same holds of a finger that only
+   moves the page: one that ends on a button that says "Place order", or on a frame, is not made, and the agent can
+   scroll instead. A page may be left holding the card, for it hears of no end at all: not of a touch that was broken
+   off either, as many a page does then what it does at the end of one. So that no later step is taken for that end, a
+   page that heard a drag begin, and not that it was over, hears of nothing more until it is loaded again: every press,
+   key, hover, drag and entry in a field is refused, whatever it is of, and the agent is told to reload the page first.
+   It can still look at the page, scroll it, wait, reload it and open an address. What the page had not saved is lost by
+   that. The agent is told each time that the drag was not done, or that the page heard only a part of it, not to repeat
+   it, and to report what depends on it as something that could not be checked. The report lists it among the actions
+   that were declined, so that nobody reads it as a fault of the site.
+
+   The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
+   frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. The run speaks to the gate from
+   outside the page's own world of script, so the page hears nothing of it, and what the page has done to its own events is
+   not in the way. What a page's script presses by
+   itself is no press of the run: it is held by the request rules, as all a page sends is.
+
+   A phone is the same browser in a window of a phone's size, which tells the website it has a touch screen and nothing
+   hovers. It is pressed and scrolled as with a mouse. A finger's own press is not used: the browser moves it to what
+   can be pressed close by, and looks for what to press only once the finger has lifted, which may be something nobody
+   looked at. What a page listens to a finger for is told to it all the same: the element that was checked, and no
+   other, is sent the events of a touch before it is pressed, and of a finger drawn over it for a drag, for as long as
+   it still reads as what was checked; if it comes to be something else, it is told that the touch was broken off, or,
+   in a drag, nothing more. Where the page takes those for itself, no press or scroll follows, as on a phone. A drag it
+   leaves alone scrolls what a finger there would scroll. A scroll tells of no finger, for what a touch there would set
+   off was not checked. What this does not show: a page that asks whether an event is the browser's own, and one that
+   throws away what is pressed the moment the pointer goes down, which a finger can press and a mouse cannot. The
+   browser names a phone to the website, with its own name, version and the run's suffix as ever. It is not a real phone
+   and not another browser, and the report says so. Two things of a phone are left out, so that a place in a picture is
+   that place in the page, for a click, for the frame around a finding, and for the cover over a field that holds a
+   secret: its two or three picture dots to a pixel, and its way of drawing a page small when the page does not say how
+   wide a phone should draw it. `inspect` says so of such a page.
+
+   *How a cookie notice is answered.* With nothing said, the agent answers with what shares least. Where the
+   instructions name an answer (accept, refuse, or choose in the settings), theirs comes first, in the cases they
+   say it of. It is a reading given to the agent beside the instructions themselves; no code answers a notice. An
+   answer stays for the session, so a case that asks for another one takes a fresh session. Where more answers are named
+   than there were browsers the website was looked at in, on any of the devices, finish waits once, and the report says
+   that not every one was tried from a clean start. It says each time that code did not check whether a notice was
+   answered as asked.
 7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
    as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
    limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
@@ -595,6 +742,15 @@ for this.
 - A control whose element cannot be established is refused, not tried: one in a frame that cannot be read, or
   Enter and Space on a component that holds the focus and shows nothing of its inside. Typing into a field
   inside such a component is not possible.
+- A press is held to what can be read of the page in the instant it is made: words, kind, address, form. What a page's own
+  script then does with a press that was let through cannot be read, and is held by the request rules alone. The words are
+  the safeguards' own lists; a control that says something none of them knows reads as harmless, there and here.
+- What the page changes in a control as it is pressed can keep the press from it although a visitor's would have gone
+  through: a link that leads elsewhere each time it is touched, a part of the page that is another part by the time the
+  button comes up. The agent is told so each time, and may look again and press what is there now.
+- On the phone, a menu that opens as a mouse comes near and closes at a click ends closed, for the pointer comes near
+  before it clicks. Two or three clicks at once tell the page of no finger there. "Phone" is a window of a phone's size:
+  no real phone was tried, and not Safari.
 - A request a page's script sends to another website is refused when it is a write, as in every run. Many
   commercial pages search or load their catalogue that way, so on those the report will carry the "may differ
   from what a visitor sees" line. That is the standing policy, not a choice of this core.
@@ -742,7 +898,7 @@ for this.
 
 ## What stays exactly as it is
 
-Browser isolation and its refusal to run without it. The request filter. Read-only scope and the refusal of
+Browser isolation and its refusal to run without it. The request filter. In a read-only test, the refusal of
 writes. Pacing. Redaction of secrets and of sensitive paths in what is stored and what is sent to a model. No
 customer data, no signed-in page of a real account, in a model request. The cost limit. The rule that a picture or
 a successful navigation never establishes Passed. The existing pipeline, which remains the default until the owner
@@ -751,7 +907,7 @@ has tested the new core and said otherwise.
 ### What this branch changes in code every run shares
 
 The changes this core needed outside `src/agent/`, file by file. Each is an addition, or acts only in an agent
-session, except the last three:
+session, except the last five:
 
 - `cli.ts`: the switch (`--core pipeline|agent`); with `agent` it runs the agent core and writes `run.json`
   and `report.md`. Without it, nothing else runs.
@@ -760,6 +916,9 @@ session, except the last three:
 - `drivers/driver.ts`: a task may be marked as the agent's (it is then routed by the setting above), and a
   driver may hold a conversation with tools (`converse`), which only the agent core calls. The model API
   driver implements it under the same cost limit.
+- `budget.ts`: room can be held for a call while it is open (`reserve`), which only `converse` does. What is held
+  counts against every limit, also for a call of another kind.
+- `live.ts` and `schema.ts`: a step may say which of several browsers took it (`browser`).
 - `pipeline.ts`: one function is exported (`withheldOf`), unchanged.
 - `execute/run.ts`: a session can be opened as one that goes on after a refusal (`continues`), and tells its
   guard of a live connection it closed. Only the agent core asks for such a session.
@@ -771,10 +930,13 @@ session, except the last three:
   is refused and the session is not over; the refused requests, the declined actions and the website's 403
   answers to requests for data are kept for the report; an element handle can be given where a planned
   scenario gives a locator; an element that lies in no control is named by its own words, unless the page
-  draws it as something to press.
+  draws it as something to press; what was read of each control a step was let through on is kept for the
+  gate, with every line written on it, and the reading and its patterns are exported for the gate to use.
 - `execute/safeguards.ts`: four lists of words, for deleting, for an address that deletes, for paying and for
   sending to others, are exported, unchanged (the one for paying under a second name, `PAYS_WORDS`), so that
   the agent core reads a form by the same words.
+- `execute/safeguards.ts` and `execute/run.ts`, only in a session that goes on after a refusal, in a functional run: a
+  limit on accounts or on what is sent refuses the one action, and a page's live connections are closed.
 - `execute/preloading.ts` (new), `execute/run.ts`, `execute/request-policy.ts`, for every session that is
   held to safeguards or limits what may be sent: a page's rules for loading ahead are kept from the browser
   (see "Loading ahead"). This closes a way past the request rules that the default pipeline had too, so it
@@ -789,12 +951,203 @@ session, except the last three:
   inside the word is refused there as "Delete" is. It can only refuse a name that reads as one a rule
   refuses, or let through a name that reads as one a rule lets through ("Cancel" with such a character at
   its end is the "Cancel" that closes a dialog).
+- `execute/safeguards.ts`, for every session: at Enter in a field of a form, the button the browser presses for
+  it is read and judged as well, by the same rules as at a click on it. This changes the default pipeline too.
+- `execute/safeguards.ts`, for every session: a link in a drawing (SVG) and a part of a picture that is a link
+  (an image map) are read as links, with their address. This changes the default pipeline too.
+
+## One test in several browsers at the same time
+
+`--browsers <n>` (1 to 8, default 1) lets one test use several browsers at once, each with an agent of its own
+(`src/agent/team.ts`). With 1, or where a test has nothing to gain from more, it is carried out as described above.
+
+*Where each thing is asked for.* Instructions ask for some things on one device alone, or after one answer to a cookie
+notice alone, and it is often a heading or a column of a table that says so. Only the instructions as a whole tell that,
+so it is read with them, before any browser opens. Where a test may have several browsers the reader says three things
+more: of each check, on which devices and after which answers it is asked for, and of each answer, on which devices. It
+names each place by its position in its own list, counted from 1, and by what stands there (the kind of device, or of
+answer), and an empty list is everywhere. It is told to narrow only what is asked for in one place alone, and to leave
+the list empty in any doubt: what is narrowed by mistake is never tested where it was asked for, and what is asked for
+everywhere by mistake only takes longer. With one browser it is asked none of this, and the request is what it was, to
+the character.
+
+Code holds that reading to the test. A device or an answer that the limits of a test left out, places that leave a check
+with nowhere to be looked at: then the check is asked for everywhere, and the result says so. A position of 0, or one
+where what the reader says does not stand, shows a reader that miscounted, so none of its positions is taken. Code
+cannot see a narrowing that fits the test and is wrong all the same. So it is said of each check that was narrowed,
+whatever came of it: in its row, in one sentence with the others in the result ("Read from the instructions as asked for
+on a phone alone: c2, c5."), and in `run.json` (`askedOnly` on the check, `devices` on an answer to a cookie notice).
+Where a check is asked for after an answer that is itself asked for on some devices alone, the devices named are those
+left once both are put together, and what fell away is said. How well a model reads such wordings can be tried with
+`test/wordings/places.ts`, which asks a real one and is no part of the tests.
+
+An answer to such a check has to rest on something seen where the check is asked for. One that names nothing seen there is
+left as "could not tell" by code, whether it was that the check holds or that it does not, and the agent is told at once
+where to look. A problem it recorded on another device stays recorded. One that it recorded where the check is asked for,
+with no answer from there, is named in the check's row, which says that this alone was seen there.
+
+An answer that a check holds goes further. In a test that several browsers share, what an agent answers is said of every
+device its part has for the check. So the answer has to name something seen on each of them: with one missing the whole
+is left as "could not tell" by code, in a sentence that names the device, and the agent is told at once. What it did see
+is said of the devices it saw it on alone. One device is enough for a problem, and it is said of the devices of the
+findings the answer rests on as well as of those of the views it names. With one browser nothing of this applies: the
+answer stands, and the report says of which checks it is that they are not said to have been looked at on every device
+the website was looked at on.
+
+An answer that does not count is not lost where the agent has looked at the device it is missing: a view it had there can
+still be named. So finish waits for it, also with no browser session left and in a part that was told to end, and the
+agent is told to give it again with the views it rests on. It waits once in a part, for this and for items without an
+answer together, so a part near a limit cannot go round. In the last turn it does not wait for this: no turn is left to
+give the answer in.
+
+*How a test is shared out.* What needs a browser of its own anyway comes first: each device, and on each device each
+answer to a cookie notice, wherever anything is asked for there. A browser is given a check only for the cases it is asked
+for in, and each case of each check belongs to one browser. Two devices, two answers and six things to check everywhere
+are four browsers with six checks each. More browsers than that share the checks of one case, at least three to a browser,
+and where there are fewer, one browser takes several devices or answers in turn, as a test with one browser does, and is
+told in which of them each check is asked for. Where a clean browser for each check is asked for, one check is enough for
+a browser. A look for any problem is never cut up, for no part of it is the whole: it goes to one browser on each device,
+with the first cookie answer it is asked for after. Its note names the answer that browser was told to give, and those that
+no browser was told to give for it.
+Each agent is given the instructions whole, with every limit in them, its own part, and what the others cover. A device
+or a cookie answer that nothing is asked for on or after is given to none, also where one browser carries out the whole
+test, and the report says of it that nothing was read as asked for there.
+
+*Cookie answers.* The result says which answers are not known to have been tried. That goes by the parts, their devices
+and their answers, not by how many browsers there were. An answer that nothing is asked for after is no part's, and is
+among them. A notice is answered once in each browser session. Where a part had fewer of them on a device than answers to
+give there, a check's row does not name the answers as where it was looked at: it says that not each is known to have been
+tried. What was seen to hold still holds, for a notice does not always come up. No code checks how a notice was answered,
+so a part is named by what it was told to do and not by what it did: "Told to refuse cookies: holds." Where a part has
+several devices and it was not told the same for each, that is said of each apart.
+
+*What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
+cases of the calls that are open. One that does not fit only because others are open waits for them. One set of
+safeguards, so one pace toward the website and one count of its refusals, whichever browser met them. One time limit.
+One memory of the secrets that any of them read: from then on it is taken out of every part's words, and the pictures
+that every part has kept of its views so far are let go. A picture already saved with a finding stays, as it does with
+one browser. The browsers open a second and a half apart.
+
+*What each part has to itself.* Its conversation, of up to 60 turns as in any test: turns are not shared, the money, the
+tokens and the time are. Calls that wait for room are let in in the order they asked, so a quick part cannot keep a slow
+one waiting for more than one call of its own. Fresh sessions: what each part's own devices, answers and checks call for
+is its own, the ones to look again at a finding are for whoever asks first, and there are never more than nine browsers
+in all.
+
+*The token limit comes first.* A long test in several browsers can reach the limit on tokens (`--max-tokens`, 3,000,000
+unless set) long before the one on cost. Every call counts its whole conversation again, also what is read from the
+cache at a small part of the price, and more browsers mean more conversations. In trials with a scripted model, thirty
+checks on two devices came to it with between about $0.50 and $1.40 of the $2 spent, with four browsers as with eight.
+For a test of that length it can be set higher: the limit on cost holds as before.
+
+*Ending in good time.* An agent may keep its answers for the end, and one that is stopped at a limit leaves none. So each
+part is told once to end. Money and tokens are spent by all, so it is told when they are enough for only about three more
+turns of every part still going, with room for the dearest answer to the last call. Turns are its own, and the time
+passes for all at once, so there each part goes by three turns of its own: a slow part ends no quick one. It is to answer
+each item with what it has seen, and "could not tell" for what it has not looked at. Finish then waits for nothing more
+to be looked at, but once for an item without an answer, or for an answer that a view the agent had can make good. The
+result names each part that was told to end and the limit that was near, and no more: why an item has no answer is for
+the agent to say. A test with one browser is told nothing of this.
+
+*One report.* A check carried out by several holds only if it held in every part that was asked it. If it did not hold
+in one, it does not hold, and the report names that device; the others are named beside it with their own answer.
+Anything else is "could not tell", or "not checked" where nobody got to it. The parts that were asked are those it was
+read as asked for in, and no agent decides that an item is not its own: one that cannot look at an item of its part
+answers "could not tell", and that is then what the whole says. A problem counts against the item it belongs to,
+whichever part met it: an item answered as holding is then "could not tell", as with one browser. Two findings are
+joined only where code can be sure that they are one (the same page, kind and title, for the same item, on two devices):
+the finding then keeps both devices, places and pictures. Otherwise both stay.
+A part that fails or runs out ends no other. What it had is kept, what it did not get to is not checked, and the
+report says which part ended early and why. The run as a whole then did not finish. Where another part met a problem
+with an item that nobody got to, its row names the finding. A note that is too long for the report is cut in the agents'
+words, never in what code says.
+
+*For whoever watches.* The live log stays one log of one scenario. A step has the number it has in the report, and
+`browser` says which browser took it. A reader that does not know the field can leave it out: each step names its own
+page, picture and box, as before. The limits on the log's length and pictures are those of a run, not of a browser.
+
+## A test that may change the website
+
+A manifest with the scope `functional` lets the agent do what a visitor does: sign up and sign in with made-up
+accounts, send the site's own forms, fill a basket, and buy with a test card. Everything above
+holds for it, and a read-only test is told and does exactly what it did before. What is different:
+
+- *Accounts* (`agent/accounts.ts`). Three made-up people at `example.com` are made once for the run, where the
+  manifest says `testAccounts: "sign-up"`, and are known to every browser session of it. The agent is given
+  placeholders (`{{secret:account1.email}}`) and never a value. The value is put in before the safeguards read what
+  a field would hold. A field takes the focus first, and what goes in is then held to what the field has become. A
+  password goes only into a password field of the website itself, in one step with nothing of the page running in
+  between; the page hears that a key was pressed, and not which. A password that stands in the instructions is not
+  entered, for it may be a real person's, unless its own sentence has it tried and refused ("check that abc is
+  refused"). That one is refused is not enough: people report that of their own.
+- *Limits.* 3 accounts and 20 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
+  the agent is told in one sentence, and the test goes on. So is a request too large to be read. The bound on what a page sends by itself (200) still ends
+  the run. An account is one the website was given, by a made-up address or by a user name with a password, and counts
+  once something was sent. A GraphQL query sent with POST is a read and counts for nothing. What one that is sent by a
+  number asks for cannot be read, and it is told of as not known. A form sent so counts each time. Any other counts once
+  for each number where an action set it off, and not where the page asks it by itself; the same number goes out on no
+  more than 20 presses, and the record says how often it went (`times`). A form the website sends on to a second address is one
+  form, and both addresses are in the record.
+- *What is refused.* Deleting, removing, cancelling, sending to other people, a payment outside a provider's test
+  mode, a card number no provider publishes and a foreign e-mail address, by the code that always refused them. In
+  this kind of test that code reads more, and where it cannot tell, it refuses and the test goes on.
+  - *A deletion* is read where a request says what it does: the button that sends a form, a field for a deed
+    (`action=delete`), a field at the top whose name begins with one, a part of the address, a list or a basket that is
+    cleared, a line that is set to nought (`asksToDelete`); not in a text or a title. Where a framework numbers the
+    fields of a form as it calls a function of its server ("_1_quantity"), each is read by its own name, here and
+    where a rule below reads fields; what is handed over beside the form is one text, and no field of it. An address
+    is not opened where it has a word for deleting, or for calling off, closing or making void, and says of which thing, by a number or a key
+    (`deletesWhenOpened`). A page whose title is
+    about removing something and whose address has a number reads the same, and is not opened either.
+  - *A control* is read by the words on it and by what every picture in it is called: a bin beside a word says that it
+    deletes. A payment logo is no deed.
+  - *A message to somebody.* A control, a form or the heading it stands under that speaks of writing to one of the
+    people a website has ("Ask the seller"), or to somebody by name, sends to somebody else (`writesToOne`). So does a
+    write that holds a message and says to whom, by a user name or a number (`writesToSomebody`), and one that carries
+    another person's e-mail address where the test typed it, where its field says to whom something goes, or where words
+    that the test typed go along (`writesToStranger`). A page for that is known by the link that led to it, by its own
+    heading, or as the next step that its script drew. It may be looked at, and nothing is sent from it that an action
+    sets off, but to sign in or up, where no message goes along, and to fill the basket. A delivery is no message, and the
+    website's own service, its support, its general mailboxes and a guest's own address pass. Where only a heading, a
+    name or a field speaks of somebody, the agent and the report are told that code cannot tell whether that is the
+    company itself or a person.
+  - *A link.* One that only runs a script is the button it is. One to a place on its own page is not pressed where its
+    words speak of any of this or of what the instructions rule out: the agent is told to scroll there.
+- *Nothing is sent twice by the run.* One browser, whatever `--browsers` says. No second look from a clean browser,
+  so `recheck_finding` is not offered. One press for each step, on anything that may send. A page that answered a form is
+  not opened again in a way that sends the form again. The agent is told what each step sent and how it was answered, and to
+  look at the website before it sends anything again.
+- *The instructions tighten it.* With "submit no form" nothing at all is sent that changes the site. What else they
+  rule out (filling a basket, an account, signing in, the checkout, an order, a message, a newsletter) is read by
+  the model with the rest of the brief, as entries of a fixed list, each with the words of the instructions it rests on.
+  One whose words do not stand there is held all the same, and the agent and the report are told so. Code reads the plain
+  forms as well (`agent/ruled-out.ts`). Where it sees a ban and cannot tell whether a case or the whole test is meant,
+  it holds one on ordering and paying, unless the same is asked for elsewhere; any other is not held, and the agent and
+  the report are told of it. What either read is held at the control, by its words, and at the request, by its address
+  and the operation it names. Two are also held by what a request gives, whatever its button and its address are called.
+  With no account to be made, none gives the website one of the test's people, but to sign in, or where an address alone
+  is given for something else, such as an order as a guest: the report then says so beside it. With no message to be
+  sent, no step sends one that takes a message along. The agent and the report are told what was ruled out and on which words, and that code
+  holds the usual buttons and requests for it and cannot know every one. With the order alone ruled
+  out ("go through the checkout, do not place the order") the way there is open and its last step is held.
+- *Live connections.* Where the run sees a page open a WebSocket it closes it, since what goes over one is in no
+  record. The page works otherwise, and the agent and the report say so.
+- *What it changed* (`agent/changed.ts`). `run.json` keeps the safeguards' record as every run does
+  (`safeguards.created`). `agent.changed` says it by step: each account by its placeholder, each form, each other
+  change, and what the pages sent by themselves. Each has how the website took it: `answered`, `error` (a status of
+  400 or more), or `tried`, where no answer was seen. The report has a section on it. Where the record is
+  empty it says that of the record, and where something may have been changed beside it, it says so (`notKnown`). An
+  action the run declined is said at the top of the report as well: what would have followed is not tested.
+
+What it does not do yet: take anything out of a basket or remove what it made, confirm an e-mail address, pay in a
+provider's own frame, use an application whose data comes from another address, or answer the browser's own question
+("Are you sure?") with yes.
 
 ## The switch
 
 `releaseproof run --core agent`, or `RELEASEPROOF_CORE=agent`. The default is `pipeline`, the engine as it was.
 The agent core takes the model API driver only, and the customer's instructions from the ticket's description.
-It carries out read-only tests and no other: a manifest whose scope is not `read_only` is refused before
+It carries out read-only tests and functional ones (above). A manifest that states no scope is refused before
 anything is asked of the website. At its start it is held to what every run is: the access given must be
 taken, the website must run the commit the run is held to (unless `--allow-sha-mismatch`), and a refusal there
 ends the test before the agent takes a turn.

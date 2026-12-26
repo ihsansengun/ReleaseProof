@@ -17,16 +17,17 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # The whole suite takes about an hour (23 December 2026) and grows with every part, so its files are shared out
-    # over as many machines as there are parts in this list, and every file runs in exactly one of them. For another
-    # part, add the next number. The longest part takes about a quarter of an hour. The limit is there to end a job
-    # that hangs, not to fail one that is slow: it is kept at about twice what a run takes.
+    # The whole suite takes about an hour and three quarters (26 December 2026) and grows with every part, so its files
+    # are shared out over as many machines as there are parts in this list, and every file runs in exactly one of them.
+    # For another part, add the next number. The longest file, the one on devices and presses, takes nearly half an hour
+    # by itself, and a part cannot take less than its longest file. The limit is there to end a job that hangs, not to
+    # fail one that is slow: it is kept at about twice what a run takes.
     strategy:
       # A part that fails does not stop the others: one run shows everything that is wrong.
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
-    timeout-minutes: 35
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

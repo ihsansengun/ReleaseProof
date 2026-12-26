@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Views } from "../src/agent/views.ts";
 
-const of = (size: number) => ({ where: "Page: /", step: 1, session: 1, picture: Buffer.alloc(size) });
+const of = (size: number) => ({ where: "Page: /", step: 1, session: 1, device: "d1", picture: Buffer.alloc(size) });
 
 describe("the views of a test", () => {
   test("are numbered from 1, in the order they were taken, and each is known by its number", () => {
     const views = new Views();
-    assert.deepEqual([views.add({ where: "Page: /a", step: 1, session: 1 }).number, views.add({ where: "Page: /b", step: 4, session: 2 }).number], [1, 2]);
+    assert.deepEqual([views.add({ where: "Page: /a", step: 1, session: 1, device: "d1" }).number, views.add({ where: "Page: /b", step: 4, session: 2, device: "d1" }).number], [1, 2]);
     assert.equal(views.named(1)?.where, "Page: /a");
     assert.deepEqual([views.named(2)?.where, views.named(2)?.step, views.named(2)?.session], ["Page: /b", 4, 2]);
     assert.equal(views.named(3), undefined);

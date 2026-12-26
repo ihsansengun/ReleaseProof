@@ -92,6 +92,12 @@ export type FilterNotices = {
    */
   refused?: (request: Request, why: "policy" | "redirect" | "redirects") => void;
   /**
+   * The application answered a request that was sent from here with a redirect the policy allows, and it is about to be
+   * followed to `next`: from here, where it carries a write on, else by the browser. `false`: it is not followed, and
+   * the request ends there.
+   */
+  followed?: (request: Request, status: number, next: BrowserRequest) => boolean;
+  /**
    * The filter is about to give the browser its own answer to a request it sent from here (a navigation, or a write):
    * told before the browser has it. For a document, the moment from which it can begin to load.
    */
@@ -209,6 +215,7 @@ async function answerHere(route: FilterRoute, policy: RequestPolicy, first: Brow
         notices.refused?.(route.request(), "redirect");
         return await route.abort();
       }
+      if (notices.followed?.(route.request(), response.status(), next) === false) return await route.abort();
       if (READS.has(next.method)) break;
       if (carried >= MOST_CARRIED) {
         notices.refused?.(route.request(), "redirects");

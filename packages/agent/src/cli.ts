@@ -12,6 +12,7 @@ import { ApiDriver, type Driver } from "./drivers/driver.ts";
 import { agentRoutingFromEnv, routingFromEnv } from "./routing.ts";
 import { runAgent } from "./agent/core.ts";
 import { agentReport, renderAgentReport } from "./agent/report.ts";
+import { MOST_BROWSERS } from "./agent/team.ts";
 import { loadManifest } from "./env.ts";
 import { manifestPolicy, runScenario } from "./execute/run.ts";
 import { Safeguards } from "./execute/safeguards.ts";
@@ -269,6 +270,14 @@ Options:
                         agent: one AI agent reads the instructions, then tests in one browser
                         session. It reports AI observations only: it gives no verdict, and
                         reads the ticket's description as the instructions for the test
+  --browsers <n>        run, with --core agent: how many browsers may share one test at the same
+                        time, 1 to ${MOST_BROWSERS} (default 1). Each has an agent of its own and a part of the
+                        test, under the one set of limits of the run. A test with nothing to
+                        gain from it is carried out in one, and so is a functional one, whose
+                        parts would each sign up, buy and send. A long test in several browsers can
+                        reach the limit on tokens (--max-tokens) well before the one on cost, as
+                        every call counts its whole conversation again: about 30 checks on two
+                        devices are enough. The parts are then told to finish with what they have
   --questions ask|assume   run: what an open question about the requirements does (default ask).
                         ask: a scenario that depends on one is blocked until someone answers.
                         assume: for a run nobody attends. Each question gets a stated working
@@ -410,6 +419,7 @@ async function main(): Promise<number> {
       "max-minutes": { type: "string" },
       recording: { type: "string" },
       concurrency: { type: "string", default: "3" },
+      browsers: { type: "string", default: "1" },
       "base-ref": { type: "string" },
       "trust-local-docs": { type: "boolean", default: false },
       questions: { type: "string", default: "ask" },
@@ -1133,6 +1143,15 @@ async function main(): Promise<number> {
       console.error(`--core must be "pipeline" or "agent", not "${core}"`);
       return 2;
     }
+    const browsers = Number(values.browsers);
+    if (!/^\d$/.test(values.browsers) || browsers < 1 || browsers > MOST_BROWSERS) {
+      console.error(`--browsers must be a whole number from 1 to ${MOST_BROWSERS}, not "${values.browsers}"`);
+      return 2;
+    }
+    if (browsers > 1 && core !== "agent") {
+      console.error("--browsers is for --core agent alone");
+      return 2;
+    }
     const loaded = await loadTicketWithProvenance(values.ticket);
     const ticket = loaded.ticket;
     const pullRequest = values["pr-file"]
@@ -1148,8 +1167,8 @@ async function main(): Promise<number> {
         console.error("--core agent needs the instructions for the test: the ticket has no description");
         return 2;
       }
-      if (manifest.scope !== "read_only") {
-        console.error('--core agent carries out read-only tests: the manifest must say scope: "read_only"');
+      if (manifest.scope === undefined) {
+        console.error('--core agent needs to know what the test may do: the manifest must say scope: "read_only" or scope: "functional"');
         return 2;
       }
       const agent = agentRoutingFromEnv(process.env);
@@ -1163,6 +1182,7 @@ async function main(): Promise<number> {
           driver,
           budget,
           outDir,
+          browsers,
           ...(values.live ? { live: new LiveLog(values.live) } : {}),
           ...(app ? { app } : {}),
           // As every run is held to the pull request's commit unless it is told not to be.

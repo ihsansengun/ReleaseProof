@@ -10,12 +10,14 @@ export type View = {
   readonly step: number;
   /** Which of the test's browser sessions it is of, counted from 1. */
   readonly session: number;
+  /** What the window was of: the device that session was opened on, by its id (`Device`). */
+  readonly device: string;
   /** The window as it was, with every secret known by then covered. Absent when no picture could be taken that is sure to be of this page, and once it was let go. */
   picture?: Buffer;
 };
 
 /** What the pictures of a test's views may take of memory together, in bytes: about two hundred windows of an ordinary site. */
-const MOST_BYTES = 30_000_000;
+export const MOST_BYTES = 30_000_000;
 
 /** A view's number as the agent may write it: 7, "7", "View 7" or "[View 7.]". */
 const AS_WRITTEN = /^\s*\[?\s*(?:view\s*)?(\d{1,6})\s*\.?\s*\]?\s*$/i;
@@ -51,6 +53,11 @@ export class Views {
     const written = typeof given === "number" ? String(given) : typeof given === "string" ? given.slice(0, 40) : "";
     const number = AS_WRITTEN.exec(written)?.[1];
     return number === undefined ? undefined : this.all[Number(number) - 1];
+  }
+
+  /** The last view taken so far. */
+  latest(): View | undefined {
+    return this.all.at(-1);
   }
 
   private letGo(view: View): void {

@@ -99,10 +99,14 @@ export type ReportedUsage = {
   cache_creation_input_tokens?: number | null;
 };
 
+/** A model call that is under way, or waits for room: the most it can cost, and the most tokens it can take. */
+type OpenCall = { stage: string; usd: number; tokens: number };
+
 /**
  * Counts what a run spends and says when it must stop. Checked before every
  * model call, so a run can overshoot a limit by at most one call per
- * concurrent scenario.
+ * concurrent scenario. Calls that hold their room while they are open
+ * (`reserve`) cannot pass the cost limit together either.
  */
 export class Budget {
   private byStage: Record<string, StageUsage> = {};
@@ -110,6 +114,12 @@ export class Budget {
   private apiErrors: { stage: string; error: string }[] = [];
   private timing: Record<string, StageTiming> = {};
   private readonly startedAt = Date.now();
+  /** The calls under way that hold room, and those that wait for it, the one that asked first in front. */
+  private readonly open = new Set<OpenCall>();
+  private readonly waiting: { call: OpenCall; begin: (done: () => void) => void; refuse: (error: BudgetExceeded) => void }[] = [];
+  private wake: NodeJS.Timeout | undefined;
+  /** The most that any call so far could have cost, as it asked for room. */
+  private dearest = 0;
 
   constructor(
     readonly limits: Limits = DEFAULT_LIMITS,
@@ -136,16 +146,22 @@ export class Budget {
     return (this.byStage[this.stage] ??= empty());
   }
 
-  record(usage: ReportedUsage, model?: string) {
-    const s = this.current();
+  /** What a call cost, at the price of the model that served it. */
+  billOf(usage: ReportedUsage, model?: string): number {
     const prompt = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     const p = pricesFor(model, prompt, this.prices);
-    s.usd +=
+    return (
       (usage.input_tokens * p.input +
         usage.output_tokens * p.output +
         (usage.cache_read_input_tokens ?? 0) * p.cacheRead +
         (usage.cache_creation_input_tokens ?? 0) * p.cacheWrite) /
-      1_000_000;
+      1_000_000
+    );
+  }
+
+  record(usage: ReportedUsage, model?: string) {
+    const s = this.current();
+    s.usd += this.billOf(usage, model);
     s.calls++;
     s.inputTokens += usage.input_tokens;
     s.outputTokens += usage.output_tokens;
@@ -211,34 +227,106 @@ export class Budget {
   /**
    * Whether a call of at most this cost may be made. Asked before every model
    * call, so that the run stops before a limit and not one call after it.
-   * Returns the reason it may not, or undefined if it may.
+   * Returns the reason it may not, or undefined if it may. A call that is open
+   * and holds room (`reserve`) counts at the most it can cost.
    */
   refuses(worstCaseUsd: number): string | undefined {
+    return this.over(worstCaseUsd, this.held(), this.held(this.stage));
+  }
+
+  private over(worstCaseUsd: number, held: number, heldInStage: number): string | undefined {
     const over = this.exceeded();
     if (over) return over;
     const cost = this.costUsd();
     // Written so that a cost that is not a number refuses, as every comparison with one is false.
-    if (!(cost + worstCaseUsd <= this.limits.maxUsd)) {
-      return `cost limit of $${this.limits.maxUsd} would be passed by the next model call (about $${cost.toFixed(2)} spent, up to $${worstCaseUsd.toFixed(2)} more)`;
+    if (!(cost + held + worstCaseUsd <= this.limits.maxUsd)) {
+      return `cost limit of $${this.limits.maxUsd} would be passed by the next model call (about $${cost.toFixed(2)} spent, ${held > 0 ? `up to $${held.toFixed(2)} in calls under way, ` : ""}up to $${worstCaseUsd.toFixed(2)} more)`;
     }
     const cap = this.limits.stageUsd?.[this.stage];
-    if (cap !== undefined && !(this.current().usd + worstCaseUsd <= cap)) {
+    if (cap !== undefined && !(this.current().usd + heldInStage + worstCaseUsd <= cap)) {
       return `the ${this.stage} stage's limit of $${cap} would be passed by the next model call (about $${this.current().usd.toFixed(2)} spent in it)`;
     }
     return undefined;
   }
 
-  /** What is left of the run's cost limit, and of the current stage's if it has one. */
+  /** The most the calls under way that hold room can still cost, in all or in one stage. */
+  private held(stage?: string): number {
+    let usd = 0;
+    for (const call of this.open) if (stage === undefined || call.stage === stage) usd += call.usd;
+    return usd;
+  }
+
+  /**
+   * Room for one model call, where several may be under way at once: from now until its bill is known, or it failed,
+   * the most it can cost counts against every limit. Gives back what ends that, to be called once the bill is recorded.
+   *
+   * A call that does not fit only because others are open waits for them: a call mostly costs far less than its worst
+   * case, so there may well be room once they are billed. Those that wait are served first come, first served, so that
+   * the longest conversation is not passed over for ever. A call that would not fit with nothing else open is refused
+   * (BudgetExceeded) in the words `refuses` has for it, and nobody waits past the run's time limit.
+   */
+  reserve(worstCaseUsd: number, worstCaseTokens = 0): Promise<() => void> {
+    this.dearest = Math.max(this.dearest, worstCaseUsd);
+    return new Promise((begin, refuse) => {
+      this.waiting.push({ call: { stage: this.stage, usd: worstCaseUsd, tokens: worstCaseTokens }, begin, refuse });
+      this.admit();
+    });
+  }
+
+  /** Lets in the calls that wait and now fit, and refuses those that no longer can, the one that asked first in front. */
+  private admit() {
+    clearTimeout(this.wake);
+    this.wake = undefined;
+    for (let next = this.waiting[0]; next !== undefined; next = this.waiting[0]) {
+      const { call, begin, refuse } = next;
+      const never = this.over(call.usd, 0, 0);
+      if (never === undefined && this.open.size > 0 && (this.refuses(call.usd) !== undefined || this.tokensHeld() >= this.limits.maxTokens)) break;
+      this.waiting.shift();
+      if (never !== undefined) {
+        refuse(new BudgetExceeded(never));
+        continue;
+      }
+      this.open.add(call);
+      begin(() => {
+        if (this.open.delete(call)) this.admit();
+      });
+    }
+    // Whoever still waits is told when the time is up, also where the calls under way never end.
+    if (this.waiting.length > 0) this.wake = setTimeout(() => this.admit(), Math.min(2 ** 31 - 1, Math.max(1, Math.ceil((this.limits.maxMinutes - this.minutes()) * 60_000))));
+  }
+
+  /** The tokens spent, and those the calls under way that hold room can still take. */
+  private tokensHeld(): number {
+    let tokens = this.tokens();
+    for (const call of this.open) tokens += call.tokens;
+    return tokens;
+  }
+
+  private tokens(): number {
+    const t = this.total();
+    return t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens;
+  }
+
+  /** What is left of the run's cost limit, and of the current stage's if it has one, beside what calls under way may cost. */
   remainingUsd(): number {
     const cap = this.limits.stageUsd?.[this.stage];
-    const run = this.limits.maxUsd - this.costUsd();
-    return Math.max(0, cap === undefined ? run : Math.min(run, cap - this.current().usd));
+    const run = this.limits.maxUsd - this.costUsd() - this.held();
+    return Math.max(0, cap === undefined ? run : Math.min(run, cap - this.current().usd - this.held(this.stage)));
+  }
+
+  /**
+   * What is left of each limit beside what is spent, for whoever has to end in good time. `dearest`: the most that any
+   * call so far could have cost. A call is let through only with room for that, however little it then costs.
+   */
+  left(): { usd: number; tokens: number; minutes: number; dearest: number } {
+    const cap = this.limits.stageUsd?.[this.stage];
+    const usd = this.limits.maxUsd - this.costUsd();
+    return { usd: cap === undefined ? usd : Math.min(usd, cap - this.current().usd), tokens: this.limits.maxTokens - this.tokens(), minutes: this.limits.maxMinutes - this.minutes(), dearest: this.dearest };
   }
 
   /** The limit that has been reached, in words, or undefined if none has. */
   exceeded(): string | undefined {
-    const t = this.total();
-    const tokens = t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens;
+    const tokens = this.tokens();
     if (tokens >= this.limits.maxTokens) return `token limit of ${this.limits.maxTokens} reached (${tokens} used)`;
     const cost = this.costUsd();
     if (cost >= this.limits.maxUsd) return `cost limit of $${this.limits.maxUsd} reached (about $${cost.toFixed(2)} spent)`;

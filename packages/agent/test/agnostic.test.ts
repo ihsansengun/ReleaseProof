@@ -40,8 +40,24 @@ const ORDER_WORDS = /\borders?\b/gi;
 /** The safeguards' pay-button pattern, found by what its line holds, not by its number. */
 const PAY_BUTTONS = /^const PAYS = \//;
 
+// "order" and "cart" are allowed on one line of agent/press.ts as well, with the
+// owner's approval of 26 December 2026: the pattern of what a control may set off
+// (ACTS), by which a press on a control that says nothing in words is held back.
+const PRESS = path.join("agent", "press.ts");
+const ACTS_LINE = /^export const ACTS = \//;
+const ACTS_WORDS = /\b(?:orders?|cart)\b/gi;
+
+// agent/ruled-out.ts reads what a person's instructions rule out ("do not place
+// an order", "leave the basket alone") on any website. The words for it are its
+// subject, and are allowed in it on any line, with the owner's approval of
+// 26 December 2026. Routes, selectors and every other term are still refused.
+const RULED_OUT = path.join("agent", "ruled-out.ts");
+const RULED_OUT_WORDS = /\b(?:orders?|payments?|cart|checkout|products?|shop|customers?|managers?)\b/gi;
+
 /** A line of the agent's source as the vocabulary check reads it: without the words allowed there. */
 function checked(file: string, line: string): string {
+  if (file === PRESS && ACTS_LINE.test(line)) return line.replace(ACTS_WORDS, " ");
+  if (file === RULED_OUT) return line.replace(RULED_OUT_WORDS, " ");
   if (file !== SAFEGUARDS) return line;
   const read = line.replace(PAYMENT_WORDS, " ");
   return PAY_BUTTONS.test(line) ? read.replace(ORDER_WORDS, " ") : read;
@@ -79,6 +95,24 @@ test("the words allowed in the safeguards are allowed there alone, and nothing e
   const lines = (await readFile(path.join(SRC, SAFEGUARDS), "utf8")).split("\n").filter((line) => PAY_BUTTONS.test(line));
   assert.equal(lines.length, 1);
   assert.match(lines[0]!, /\borders?\b/i);
+});
+
+test("the words allowed in the pattern of what a control may set off are allowed on that line alone, and nothing else with them", async () => {
+  const flagged = (file: string, line: string) => APPLICATION_TERMS.test(checked(file, line));
+  const acts = "export const ACTS = /order|buy|cart|delet/i;";
+  assert.equal(flagged(PRESS, acts), false);
+  for (const line of ["// the order of the steps", "const CART = /cart/;", "export const ACTS = /checkout/i;", `${acts} // shop`]) assert.equal(flagged(PRESS, line), true, line);
+  for (const file of ["press.ts", path.join("agent", "browser.ts"), SAFEGUARDS]) assert.equal(flagged(file, acts), true, file);
+  assert.equal((await readFile(path.join(SRC, PRESS), "utf8")).split("\n").filter((line) => ACTS_LINE.test(line)).length, 1);
+});
+
+test("the words for what instructions rule out are allowed in the file that reads them alone, and no route or selector with them", () => {
+  const flagged = (file: string, line: string) => APPLICATION_TERMS.test(checked(file, line));
+  for (const line of ["const ORDERS = /orders?|payments?/;", "// Do not go to the checkout, and leave the cart alone.", "// the shop's customers"]) {
+    assert.equal(flagged(RULED_OUT, line), false, line);
+    for (const file of ["ruled-out.ts", path.join("agent", "browser.ts"), path.join("agent", "brief.ts")]) assert.equal(flagged(file, line), true, `${file}: ${line}`);
+  }
+  for (const line of ["fetch('/api/orders')", "open('/login')", "[data-testid=cart]", "loyalty points", "the kanban board"]) assert.equal(flagged(RULED_OUT, line), true, line);
 });
 
 test("fixture bodies are templates owned by the application's manifest", () => {
