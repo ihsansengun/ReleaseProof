@@ -974,10 +974,11 @@ export const READ_CONTROL = `
   // An icon font writes the name of its picture as text ("remove" is a minus sign, "delete" a bin): that is no word a
   // visitor sees. Only by the first font of the list, as an ordinary list of fonts often ends in one that draws signs.
   const drawsSigns = (style) => /^["']?material[\\s_-]*(design[\\s_-]*)?(icons?|symbols?)/i.test(style.fontFamily);
-  const signsIn = (node) => [node, ...Array.from(node.querySelectorAll('i, span, mat-icon, md-icon, [class*="material" i]')).slice(0, 100)]
+  const signsAmong = (nodes) => nodes
     .filter((one) => one.childElementCount === 0 && drawsSigns(getComputedStyle(one)))
     .map((one) => squash(one.textContent))
     .filter((text) => /^[a-z0-9_]+$/.test(text));
+  const signsIn = (node) => signsAmong([node, ...Array.from(node.querySelectorAll('i, span, mat-icon, md-icon, [class*="material" i]')).slice(0, 100)]);
   const wordsOf = (node) => squash(signsIn(node).reduce((rest, sign) => rest.replace(sign, " "), String(node.innerText || "")));
   const name = squash(
     pressable
@@ -1045,7 +1046,7 @@ export const READ_CONTROL = `
       names.push(...[...notes(node), ...notesUp.map((one) => one.textContent)].filter(brief));
     }
     // What the page's style writes and draws: words, a sign of an icon font, the file of a picture.
-    const signs = signsIn(lead);
+    const signs = signsAmong([lead, ...inner]);
     const files = [];
     for (const node of [lead, ...inner.slice(0, 50)]) {
       for (const part of ["", "::before", "::after"]) {

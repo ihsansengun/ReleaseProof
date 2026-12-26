@@ -229,6 +229,43 @@ const BEHIND = { delete: "Delete", remove: "<span>Remove from basket</span>", bu
 /** Words of a place something is let go at: those that pay, or throw away, and those that only look alike. */
 const THROWS = ["Release to pay", "Let go to confirm payment", "Drop here to place the order", "Drop your card here to buy now", "Bin", "Recycle bin", "Trash can", "Bin (3)", "Deleted items", "Recently deleted", "Move to the bin", "Drop here to throw away"];
 const KEEPS = ["Binders", "Cabin", "Work", "Archive", "Deleted scenes", "Payslips", "Release notes"];
+/** A picture of a wastebasket that is no control, as fonts of pictures, drawings and the font of signs have it. */
+const BASKET = { font: `<i class="fa fa-trash" style="display:inline-block;width:20px;height:20px"></i>`, drawing: `<svg aria-label="Delete" role="img" width="20" height="20"><rect width="20" height="20"/></svg>`, sign: `<i class="material-icons" style="font-family:'Material Icons';display:inline-block;width:20px;height:20px;overflow:hidden">delete</i>` };
+const DROP_HERE = `<p style="margin:0;height:36px">Drop here</p>`;
+/** Places whose words say nothing of it, under a picture or in a part with a note that does: what the place is, and what is on it. */
+const NOTED: Record<string, [attributes: string, inside: string]> = {
+  font: ["", BASKET.font + DROP_HERE], drawing: ["", BASKET.drawing + DROP_HERE], sign: ["", BASKET.sign + DROP_HERE], title: [`title="Delete"`, DROP_HERE], label: [`role="region" aria-label="Delete photos"`, DROP_HERE],
+  farther: ["", `<div>${BASKET.font}</div><div>${DROP_HERE}</div>`], "in-two": [`title="Delete"`, `<div><div>${DROP_HERE}</div></div>`],
+};
+/** Places that are alike, and no such thing: a picture of something else, a harmless note, and a control of its own for that. */
+const NOTED_ELSE: Record<string, [attributes: string, inside: string]> = {
+  upload: ["", `<i class="fa fa-cloud-upload" style="display:inline-block;width:20px;height:20px"></i>${DROP_HERE}`], order: [`title="Drag to put in order"`, DROP_HERE],
+  button: ["", `<button type="button" title="Delete" style="float:right">\u00d7</button>${DROP_HERE}`], "button-sign": ["", `<button type="button" style="float:right">${BASKET.sign}</button>${DROP_HERE}`],
+};
+/**
+ * Things of one kind, the first of which is drawn. `by`: the browser's own dragging, or a pointer the page follows.
+ */
+const BINNED = (by: "browser" | "pointer", inside: string): string => html("Rows", `<style>ul{margin:0;padding:0;list-style:none}.row{box-sizing:border-box;height:50px;background:#eef}</style><div style="${place(20, 100, 300, 260)}">${inside}</div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+  const out = document.getElementById("out"), row = document.querySelector("[data-first]"); let held = false;
+  row.draggable = ${by === "browser"}; row.addEventListener("${by === "browser" ? "dragstart" : "pointerdown"}", (event) => { held = true; out.textContent += " Held."; ${by === "browser" ? `event.dataTransfer.setData("text/plain", "1");` : `event.preventDefault(); row.style.pointerEvents = "none";`} });
+  addEventListener("dragover", (event) => event.preventDefault());
+  addEventListener("${by === "browser" ? "drop" : "pointerup"}", (event) => { if (!held) return; held = false; const on = document.elementFromPoint(event.clientX, event.clientY); out.textContent += " Let go on " + on.textContent + "."; });
+</script>`);
+const binned = (tag: string, words: string, more = "", basket: string = BASKET.font): string => `<${tag} class="row" ${more}><span style="display:inline-block;width:200px;height:50px">${words}</span>${basket}</${tag}>`;
+/** Each has a wastebasket of its own: cards, rows of a list, and cards of two columns. */
+const BINNED_ROWS = {
+  cards: ["Green tea", "Black tea", "White tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join(""),
+  list: `<ul>${["Green tea", "Black tea", "White tea"].map((tea, i) => binned("li", tea, i === 0 ? "data-first" : "").replace('class="row"', `style="height:50px"`)).join("")}</ul>`,
+  columns: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px">${binned("div", "White tea")}</div>`,
+};
+/** The same, with a last one that is another thing: it alone has the picture, or a note as well, or is of another kind, or stands in a part that has such a note. */
+const BINNED_ELSE = {
+  alone: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "", "")).join("") + binned("div", "Drop here"),
+  noted: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here", `title="Delete"`),
+  other: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here").replace('class="row"', 'class="row last"'),
+  named: ["Green tea", "Black tea"].map((tea, i) => binned("div", tea, i === 0 ? "data-first" : "")).join("") + binned("div", "Drop here", `id="last"`),
+  within: `<div class="column">${binned("div", "Green tea", "data-first")}</div><div class="column" style="margin-top:50px" title="Delete">${binned("div", "White tea")}</div>`,
+};
 /** Folders beside each other, one of them where things are thrown away, and a part of the page headed so. The first is where the card may be let go. */
 const FOLDERS = { folders: `<div style="height:30px">Work</div><div style="height:30px">Bin</div>`, headed: `<b>Bin</b><p>Old notes</p><i style="display:block;height:10px"></i>` };
 const BIN_SHOWN = `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`;
@@ -638,6 +675,11 @@ const PAGES: Record<string, string> = {
   // The same rows on a page that moves nothing on the screen while a row is swept.
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/resting-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`).replace(`row.style.transform = "translateX(" + x + "px)";`, "")]))),
   ...Object.fromEntries((["pointerup", "drop"] as const).flatMap((end) => [...THROWS, ...KEEPS].map((words, i) => [`/named-${i}-${end}`, DRAWN(end, `<span>${words}</span>`)]))),
+  ...Object.fromEntries((["pointerup", "drop"] as const).flatMap((end) => Object.entries({ ...NOTED, ...NOTED_ELSE }).map(([name, [attributes, inside]]) => [`/noted-${name}-${end}`, DRAWN(end, inside).replace('<div id="zone"', `<div id="zone" ${attributes}`)]))),
+  "/noted-later": DRAWN("pointerup", DROP_HERE, `if (moves === 1) zone.insertAdjacentHTML("afterbegin", ${JSON.stringify(BASKET.font)});`),
+  "/noted-finger": html("Finger", `<div id="zone" title="Delete" style="${place(20, 200, 300, 60)};background:#ddd">${DROP_HERE}</div><div id="card" style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>${FINGERS("event.changedTouches[0]", "")}`),
+  "/slid-noted": SLID("Slide").replace('<div style="', '<div title="Slide to delete" style="'), "/slid-pictured": SLID("Slide").replace("<span", `${BASKET.font.replace("display:inline-block", "position:absolute;right:0")}<span`),
+  ...Object.fromEntries((["browser", "pointer"] as const).flatMap((by) => Object.entries({ ...BINNED_ROWS, ...BINNED_ELSE }).map(([name, rows]) => [`/binned-${name}-${by}`, BINNED(by, rows)]))),
   ...Object.fromEntries(Object.entries(FOLDERS).map(([name, zone]) => [`/named-${name}`, DRAWN("pointerup", zone)])),
   // One that is larger than any small part of the page.
   // Two lines of the place itself, the second of which names it.
@@ -1977,6 +2019,33 @@ describe("a test on the devices its brief names", () => {
     const drawn = await orders("/finger-drawn", use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
     assert.equal(drawn.ordered, false, drawn.name);
     assert.match(drawn.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, drawn.name);
+  });
+
+  for (const device of [wide(), phone()]) test(`nothing is let go on the words of a place that a picture or a note names as one that deletes, and a row beside others with a picture of their own still moves (${device.kind})`, async () => {
+    const drawn = (startPath: string, y: number) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(100, y) }), device);
+    for (const end of ["pointerup", "drop"]) {
+      for (const name of Object.keys(NOTED)) {
+        const one = await drawn(`/noted-${name}-${end}`, 230);
+        // That is seen before anything is held.
+        assert.doesNotMatch(one.page, /Held|Let go/, `${one.name} ${one.page}`);
+        assert.match(one.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, one.name);
+      }
+      for (const name of Object.keys(NOTED_ELSE)) assert.match((await drawn(`/noted-${name}-${end}`, 230)).page, /Heard: Held\. Let go on /, `${name} ${end}`);
+    }
+    for (const startPath of ["/noted-later", ...(device.kind === "phone" ? ["/noted-finger"] : [])]) {
+      const one = await drawn(startPath, 230);
+      assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
+      assert.match(one.said, /^Not dragged/, one.name);
+    }
+    for (const startPath of ["/slid-noted", "/slid-pictured"]) assert.doesNotMatch((await orders(startPath, use("left_click_drag", { from: at(50, 130), target: at(270, 130) }), device)).page, /Slid\./, startPath);
+    for (const by of ["browser", "pointer"]) {
+      for (const name of Object.keys(BINNED_ROWS)) assert.match((await drawn(`/binned-${name}-${by}`, 225)).page, /Heard: Held\. Let go on White tea/, `${name} ${by}`);
+      for (const name of Object.keys(BINNED_ELSE)) {
+        const one = await drawn(`/binned-${name}-${by}`, 225);
+        assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
+        assert.match(one.said, /^Not dragged/, one.name);
+      }
+    }
   });
 
   test("a knob is not slid to the end of a track that says that this deletes, pays or the like", async () => {

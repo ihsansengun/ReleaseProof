@@ -56,13 +56,13 @@ const gate = (channel: string, bell: string): string => `(() => {
   };
   const alike = (now, was) => now.submits === was.submits && now.method === was.method && (now.to === was.to || (now.here !== null && now.here === was.here) || (!now.submits && now.to !== null && was.to !== null && noted(now.to, was.to)));
   const summed = (facts) => ({ leads: leadsOf(facts), name: facts.name, alarms: alarms(facts) });
+  const named = (node) => ["aria-label", "title", "alt"].map((name) => node.getAttribute(name) || "");
   /**
    * Whether a place is named as one where things are thrown away: by its own words, by those of the nearest part of the
    * page around it that has any, or by the heading of a part around that. The folder beside such a place is another place.
    */
   const throws = (place) => {
     const { facts, holder, seenOn, small } = read(place, false);
-    const named = (node) => ["aria-label", "title", "alt"].map((name) => node.getAttribute(name) || "");
     const said = (lines) => lines.filter((line) => /[^\\s]/.test(line));
     let lines = said(facts.said.own);
     if (lines.some((line) => ${BINS}.test(line))) return true;
@@ -116,8 +116,41 @@ const gate = (channel: string, bell: string): string => `(() => {
     const inside = depth < 20 && (closed.get(one) || one.shadowRoot);
     return [...(inside ? lying(inside, place, depth + 1) : []), one];
   });
-  /** Whether something may be let go there, by the words of it. */
-  const harmless = (now) => quiet(now) && !throws(now.el);
+  /** What a part of the page says that it does by its own names alone, whatever is in it. */
+  const ofItself = (node) => alarms({ said: { own: named(node), around: [] } }).own;
+  /**
+   * The rows or cards that are of one kind with what is drawn, where that has a picture of its own that says that it
+   * deletes: such a picture speaks of the one thing it is on, and names no place. With each, what the picture of what is
+   * drawn says. Told by how the page marks them, before it hears of the drag.
+   */
+  const kindred = (drawn) => {
+    const { small, holder } = read(drawn, false);
+    let row = drawn, says = [];
+    while (row && small(row) && (says = look(row, false).alarms.own).length === 0) row = holder(row);
+    if (says.length === 0) return new Map();
+    const kind = row.getAttribute("class");
+    const beside = kind ? row.getRootNode().querySelectorAll(row.localName) : row.matches("li, tr") && row.parentElement ? row.parentElement.children : [];
+    const like = Array.from(beside).filter((one) => one !== row && one.localName === row.localName && one.getAttribute("class") === kind && one.hasAttribute("id") === row.hasAttribute("id"));
+    return new Map(like.map((one) => [one, says]));
+  };
+  /**
+   * Whether a picture or a note says of a place that it deletes, where the words that something is let go on do not: one
+   * of the small parts of the page around them. Around a row or a card of one kind with what is drawn (\`kindred\`), only the
+   * names of those parts themselves count, not what the other rows have on them.
+   */
+  const pictured = (now) => {
+    if (now.within) return false;
+    let row = false;
+    for (let node = now.holder(now.el), left = 3; node && now.small(node) && left > 0; node = now.holder(node), left--) {
+      const says = row ? ofItself(node) : look(node, false).alarms.own;
+      if (says.length === 0) continue;
+      if (ofItself(node).length > 0 || !among(says, step?.kindred?.get(node) || [])) return true;
+      row = true;
+    }
+    return false;
+  };
+  /** Whether something may be let go there, by the words of it and by what names it. */
+  const harmless = (now) => quiet(now) && !throws(now.el) && !pictured(now);
   const corner = (one) => { const { left, top } = one.getBoundingClientRect(); return [left, top]; };
   const near = (one, other) => one.every((part, i) => Math.abs(part - other[i]) <= 1);
   /** What lies on top of something: at its middle, and near both of its ends. */
@@ -134,6 +167,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const settle = () => {
     step.ground = new Map(lying(document, step.to).map((one) => [one, corner(one)]));
     const drawn = step.allowed[0].el;
+    step.kindred ??= kindred(drawn);
     const { small, holder, holds, seenOn, controls } = read(drawn, false);
     const wide = (one) => one.getBoundingClientRect().width;
     const says = (one) => one.matches(controls) || Array.from(one.childNodes).some((node) => node.nodeType === 3 && /[^\\s]/.test(node.nodeValue));
@@ -293,7 +327,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const answers = {
     // \`to\`: where a drag is to end, if the step is one.
     allow: ({ number, facts, to, keys }, on) => {
-      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, behind: [], begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
+      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, behind: [], kindred: null, begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
       listen();
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
@@ -312,7 +346,8 @@ const gate = (channel: string, bell: string): string => `(() => {
     // Asked before anything is drawn, only to refuse it: what a place says of itself. It opens nothing, and what is let go of there is judged then, with what lies around it.
     rests: (asked, on) => {
       const now = look(on, false);
-      return { rests: !!fits(now) || (now.alarms.own.length + now.alarms.form.length === 0 && !throws(on)) };
+      if (step?.to) step.kindred ??= kindred(step.allowed[0].el);
+      return { rests: !!fits(now) || (now.alarms.own.length + now.alarms.form.length === 0 && !throws(on) && !pictured(now)) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
