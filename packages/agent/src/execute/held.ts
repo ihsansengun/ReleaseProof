@@ -301,16 +301,20 @@ const NAMES_NO_SECRET = /^((max|maximum|min|minimum|total) (input |output |compl
 const WHOLE_NAMES = /^((api|client|access) ?)?credentials?$/;
 /**
  * The keys in what a list offers, or the button that opens one shows, where most words are ordinary ones ("Read-only",
- * "eu-west-1"): each long word with a piece in it that mixes letters and digits, or with letters and four digits or
- * more, and each number as long as a card's. A function made of text, as `FIELD_FACTS` is, for the page asks it too.
+ * "RSA-4096", "eu-west-1", "31-Dec-2027"): each word in which letters and digits change places as they do in no
+ * ordinary one, and each number written as a card's is. A key that is not written so is not known there. A function
+ * made of text, as `FIELD_FACTS` is, for the page asks it too.
  */
 export const KEYS_IN = new Function(
   "text",
   String.raw`
-  const key = /^(?=.{8})(?=.*\p{L})(?:(?=.*(?<![\p{L}\d])(?=[\p{L}\d]*\p{L})(?=[\p{L}\d]*\d)[\p{L}\d]{4})|(?=(?:\D*\d){4}))/u;
-  const words = text.slice(0, 4000);
-  const cards = words.match(/(?<!\d)\d(?:[ -]?\d){11,18}(?!\d)/g) || [];
-  return [...new Set([...cards, ...words.split(/\s+/).map((word) => word.replace(/^[^\p{L}\d]+|[^\p{L}\d=]+$/gu, "")).filter((word) => key.test(word))])];
+  const isKey = (word) => {
+    const mixed = (word.match(/[\p{L}\d]{4,}/gu) || []).filter((piece) => /\p{L}/u.test(piece) && /\d/.test(piece));
+    return mixed.join("").length >= 8 && mixed.some((piece) => /\p{L}\d+\p{L}|\d\p{L}+\d/u.test(piece));
+  };
+  const all = text.slice(0, 4000);
+  const cards = all.match(/(?<![\d+])\d{4}([ -]?)\d{4}\1\d{4}\1\d{1,7}(?!\d)/g) || [];
+  return [...new Set([...cards, ...all.split(/\s+/).map((word) => word.replace(/^[^\p{L}\d]+|[^\p{L}\d=]+$/gu, "")).filter(isKey)])];
 `,
 ) as (text: string) => string[];
 /** Whether a line of text names a secret, as the name of a field does. */

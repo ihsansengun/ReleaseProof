@@ -462,12 +462,11 @@ function valuesOf({ written, kind, lines = [] }: SecretField): string[] {
 /**
  * Takes what fields that hold a secret have in them out of every text from here on (`SecretVault.learn`): what stands
  * out wherever it is, and anything else beside a word that names a secret. The choice of a list is hidden on the
- * list's own lines. What the run chose in a list itself says nothing of the others in it.
+ * list's own lines. That the run chose in a list itself says nothing of what else is in it.
  */
 export function learnFields(session: Pick<Session, "vault"> & Partial<Pick<Session, "given">>, fields: readonly SecretField[]): void {
   const others = fields.filter(({ kind, written }) => kind === "choice" || !isGiven(session, written));
-  const own = (value: string) => (session.given ?? []).some((given) => given.includes(value));
-  session.vault.learn(others.flatMap((field) => valuesOf(field).filter((value) => standsOut(value, field.kind) && !(field.kind === "choice" && own(value)))));
+  session.vault.learn(others.flatMap((field) => valuesOf(field).filter((value) => standsOut(value, field.kind))));
   session.vault.learnBeside(others.filter(({ kind }) => kind !== "choice").flatMap(valuesOf));
 }
 

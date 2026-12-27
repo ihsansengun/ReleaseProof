@@ -504,7 +504,7 @@ test("a field is known by the names such fields have, and not by what is chosen 
 <label>API keys <textarea>key-one-1234</textarea></label><input id="apiKey1" name="apiKey1" aria-label="First" value="key-two-1234">
 ${[1, 2, 3].map((n) => `<input id="otp${n}" aria-label="Box ${n}" value="${n + 5}">`).join("")}
 ${field("Recovery code", "rec-ov-1234")}${field("Enter the 6-digit code", "604 913")}${field("Credential", "cred-en-1234")}${field("SSH keys", "ssh-ke-1234")}
-<button role="combobox" aria-label="Access token">key-box-12a4</button><div role="searchbox" tabindex="0" aria-label="PIN">9 4 7 1</div>
+<button role="combobox" aria-label="Access token">key-box-12a4b67c</button><div role="searchbox" tabindex="0" aria-label="PIN">9 4 7 1</div>
 ${field("Max tokens *", "128000")}${field("Token name", "ci-deploy-7")}${field("One-time donation", "250000")}
 <p data-testid="room">Room for 128000 words, 250000 given by ci-deploy-7</p>
 <label>Pay with <select data-testid="way"><option>Credit card</option><option selected>By hand</option></select></label>
@@ -573,9 +573,49 @@ ${Object.entries(texts).map(([id, text]) => `<p data-testid="${id}">${text}</p>`
   });
 });
 
+test("what an ordinary list offers is no key, whatever letters and digits are in it", async () => {
+  const lists = {
+    "SSH key type": ["RSA-4096", "ssh-ed25519", "ecdsa-sha2-nistp256"],
+    "Token expiry date": ["31-Dec-2027", "2027-12-31T23:59:59Z"],
+    "Token model": ["gpt-4o-2024-08-06", "mixtral-8x7b-instruct"],
+    "API key version": ["2024-10-01-preview", "3.0.0-rc.1"],
+    "Secret region": ["us-central1", "northamerica-northeast1"],
+    "Send the verification code to": ["+44 7700 900123", "0044 7700 900123"],
+    "Credit card": ["XXXX-XXXX-XXXX-4242", "Visa ending in 4242"],
+    "Token kind": ["oauth2-client", "INV-2027-00123", "ISO27001", "WPA2-PSK"],
+  };
+  const offered = Object.values(lists).flat();
+  const body = `<!doctype html><h1>Settings</h1>${Object.entries(lists).map(([name, all]) => `<label>${name} <select>${all.map((one) => `<option>${one}</option>`).join("")}</select></label><button role="combobox" aria-label="${name} now">${all[0]}</button>`).join("")}
+${offered.map((one, i) => `<p data-testid="t${i}">${one}, 3 left</p>`).join("")}`;
+  await planned(body, [{ id: "A1", kind: "text_equals", expected: { literal: `${offered[0]}, 3 left` } }], async (session) => {
+    startCovering(session);
+    const { output } = await runTool(session, "navigate", { path: "/" });
+    // Only the one chosen is hidden, on its list's own line.
+    for (const one of offered) assert.ok(output.includes(`${one}, 3 left`), `${one}: ${output}`);
+    for (const one of Object.values(lists).flatMap((all) => all.slice(1))) assert.ok(output.includes(`option "${one}"`), `${one}: ${output}`);
+    const { ok, output: said } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "t0" } });
+    assert.ok(ok, said);
+    const [result] = session.assertionResults;
+    assert.deepEqual([result?.pass, result?.noScreenshot], [true, undefined]);
+  });
+});
+
+test("a key that comes into a list once the run has chosen in it is known", async () => {
+  const theirs = "tok_live_99Zz88Yy";
+  const body = `<!doctype html><h1>Keys</h1><select aria-label="API key" onchange="this.add(new Option('${theirs}')); document.querySelector('#now').textContent = 'New: ${theirs.slice(0, 9)}' + '${theirs.slice(9)}'"><option>Choose one</option><option>Mine</option></select><p id="now"></p>`;
+  const kept = await planned(body, [], async (session) => {
+    await runTool(session, "navigate", { path: "/" });
+    const { ok, output } = await runTool(session, "select", { element: label("API key"), option: "Mine" });
+    assert.ok(ok, output);
+    assert.match(output, /New: \[not shown\]/);
+    assert.ok(!output.includes(theirs), output);
+  });
+  assert.ok(!kept.includes(theirs));
+});
+
 test("a closed list of keys is covered in the picture, and a page that shows one of them leaves none", async () => {
-  const list = `<h1>Keys</h1><label>API key <select><option>key_live_11Aa</option><option>key_test_22Bb</option></select></label><p data-testid="doors">7 doors</p>`;
-  for (const [more, shown] of [["", false], ["<p>Yours: key_test_22Bb</p>", true], ["<label>Used <select><option>key_test_22Bb</option></select></label>", true], ["<p>Yours: key_test_22Bb</p><label>PIN <select><option>2</option></select></label>", true]] as const) {
+  const list = `<h1>Keys</h1><label>API key <select><option>key_live_11Aa88Ww</option><option>key_test_22Bb77Qq</option></select></label><p data-testid="doors">7 doors</p>`;
+  for (const [more, shown] of [["", false], ["<p>Yours: key_test_22Bb77Qq</p>", true], ["<label>Used <select><option>key_test_22Bb77Qq</option></select></label>", true], ["<p>Yours: key_test_22Bb77Qq</p><label>PIN <select><option>2</option></select></label>", true]] as const) {
     await planned(`<!doctype html>${list}${more}`, [{ id: "A1", kind: "number_equals", expected: { literal: 7 } }], async (session) => {
       startCovering(session);
       const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "doors" } });
@@ -626,8 +666,8 @@ test("an open list of keys is covered in the picture, whether one is chosen or n
 });
 
 test("a key is known inside what a list or its button shows, with other words around it", async () => {
-  const shown = { "API key": "Production (tok_live_99Zz88Yy)", "Access token": "tok_test_11Aa22Bb ▾", "License key": "ACME-4471-8820", "Card number": "Visa 4111 1111 1111 1111" };
-  const values = ["tok_live_99Zz88Yy", "tok_test_11Aa22Bb", "ACME-4471-8820", "4111 1111 1111 1111"];
+  const shown = { "API key": "Production (tok_live_99Zz88Yy)", "Access token": "tok_test_11Aa22Bb ▾", "License key": "9F2KA-77QXB-10ZPC", "Card number": "Visa 4111 1111 1111 1111" };
+  const values = ["tok_live_99Zz88Yy", "tok_test_11Aa22Bb", "9F2KA-77QXB-10ZPC", "4111 1111 1111 1111"];
   const kinds = {
     button: (name: string, value: string) => `<button role="combobox" aria-label="${name}">${value}</button>`,
     // The one chosen says nothing: the key is among the others.
@@ -644,8 +684,8 @@ test("a key is known inside what a list or its button shows, with other words ar
 });
 
 test("a list that holds a key tells neither the one chosen nor the others, drawn open or closed", async () => {
-  const options = (ids: string) => ["tok_live_99Zz", "tok_test_11Aa"].map((one, i) => `<option data-testid="${ids}${i}"${i === 0 ? " selected" : ""}>${one}</option>`).join("");
-  const body = `<!doctype html><h1>Tokens</h1><label>Access token <select>${options("closed")}</select></label><label>Access token to end <select size="3">${options("open")}</select></label><p data-testid="used">Using tok_live_99Zz now</p>
+  const options = (ids: string) => ["tok_live_99Zz88Yy", "tok_test_11Aa22Bb"].map((one, i) => `<option data-testid="${ids}${i}"${i === 0 ? " selected" : ""}>${one}</option>`).join("");
+  const body = `<!doctype html><h1>Tokens</h1><label>Access token <select>${options("closed")}</select></label><label>Access token to end <select size="3">${options("open")}</select></label><p data-testid="used">Using tok_live_99Zz88Yy now</p>
 <label>Token of the day <select size="3"><option data-testid="plan" selected>Plan 7</option><option>Plan 8</option></select></label><p>Plan 7 is new</p>`;
   const kept = await planned(body, [], async (session) => {
     const { output } = await runTool(session, "navigate", { path: "/" });
