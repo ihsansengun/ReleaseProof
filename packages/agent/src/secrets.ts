@@ -1,3 +1,5 @@
+import { Held } from "./execute/held.ts";
+
 /**
  * Keeps credential values away from the model and out of stored output.
  *
@@ -107,6 +109,8 @@ export class SecretVault {
    * can have one typed into a page.
    */
   private withheldForms: [name: string, form: string][] = [];
+  /** Values read from fields of a page that hold a secret. Made with the first of them. */
+  private learned?: Held;
 
   private register(name: string, value: string): string {
     this.byName.set(name, value);
@@ -158,6 +162,21 @@ export class SecretVault {
     for (const form of secretForms(value)) this.withheldForms.push([name, form]);
   }
 
+  /**
+   * Keeps values read from a page's fields that hold a secret (`FIELD_FACTS`), to be taken out of every text that is
+   * scrubbed: `[not shown]` stands for each. They are the page's, and not the run's: nothing resolves to one, and no
+   * decision of the run takes one for a value of its own (`scrubOwn`).
+   */
+  learn(values: readonly string[]): void {
+    const fresh = values.filter((value) => value.trim().length >= 3);
+    if (fresh.length > 0) (this.learned ??= new Held()).add(fresh);
+  }
+
+  /** Whether a text holds a value learned from a page (`learn`). */
+  holdsLearned(text: string): boolean {
+    return this.learned?.found(text) ?? false;
+  }
+
   /** Whether any value is withheld (`withhold`). */
   get withholds(): boolean {
     return this.withheldForms.length > 0;
@@ -188,14 +207,20 @@ export class SecretVault {
   /**
    * Whether a text is, holds or is part of a value this vault keeps, declared and withheld ones included (a withheld
    * value in each of its forms), in any case. Parts are looked for only from four characters on; shorter texts must be
-   * the whole value.
+   * the whole value. So are values learned from a page.
    */
   touches(text: string): boolean {
-    return overlaps(text, [...this.byName.values(), ...this.public.values(), ...this.withheldForms.map(([, form]) => form)]);
+    return overlaps(text, [...this.byName.values(), ...this.public.values(), ...this.withheldForms.map(([, form]) => form), ...(this.learned?.all() ?? [])]);
   }
 
-  /** Replaces real values with their placeholders in text about to leave the process. */
+  /** Replaces real values with their placeholders in text about to leave the process, and takes out what was learned from a page. */
   scrub(text: string): string {
+    const own = this.scrubOwn(text);
+    return this.learned?.scrub(own) ?? own;
+  }
+
+  /** The same without what was learned from a page: also how to tell whether a text holds a value of the run's own. */
+  scrubOwn(text: string): string {
     let out = text;
     // Longest first, so a secret that contains another is replaced whole.
     // A form that is a word of the placeholder itself would be replaced in it again.

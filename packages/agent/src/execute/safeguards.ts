@@ -3615,7 +3615,7 @@ export class SessionGuard {
   }
 
   private admitAccount({ by, value }: { by: "address" | "name"; value: string }, read?: { status?: number }): boolean {
-    const shown = this.session.vault.scrub(value);
+    const shown = this.session.vault.scrubOwn(value);
     const account = { address: shown !== value ? shown : by === "name" ? "a user name" : "a made-up address", ...this.where(), ...(read ? { read } : {}) };
     if (!this.run.admitAccount(value, account)) return false;
     this.accounts.push(account);
@@ -3869,7 +3869,7 @@ export class SessionGuard {
   /** Whether whom a message goes to is the test itself, or a mailbox that nobody in particular reads. */
   private isOurs(value: string): boolean {
     const addresses = value.match(ADDRESS) ?? [];
-    return this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase()) || (addresses.length > 0 && addresses.every((one) => this.mayReceive(one)));
+    return this.session.vault.scrubOwn(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase()) || (addresses.length > 0 && addresses.every((one) => this.mayReceive(one)));
   }
 
   /** Whether the window is on a page that a link which names somebody to write to has opened. */

@@ -58,6 +58,9 @@ async function app(): Promise<{ baseUrl: string; server: Server }> {
           observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });</script>`);
     }
     if (url.pathname === "/framed") return html(`<h1 style="margin:0;height:100px">Framed</h1><iframe src="/sign-in" style="display:block;border:0;width:1280px;height:600px"></iframe>`);
+    // A key in a plain field, by its label alone; one with nothing in it; and an ordinary field.
+    if (url.pathname === "/key") return html(`<style>input { display: block; width: 1200px; height: 150px; font-size: 100px; border: 0; background: #fff }</style><label>API key <input value="made-up-key-1"></label><label>New API key <input></label><label>City <input value="Leeds"></label>`);
+    if (url.pathname === "/framed-key") return html(`<h1 style="margin:0;height:100px">Framed</h1><iframe src="/key" style="display:block;border:0;width:1280px;height:600px"></iframe>`);
     if (url.pathname === "/words") {
       return html(`<h1>Words</h1><script>
         for (let i = 0; i < 5; i++) console.error("token".repeat(800));
@@ -254,6 +257,16 @@ test("a password field inside a frame is covered too, with the whole of its fram
   const file = path.join(dir, result.capture!.steps[0]!.screenshot!);
   assert.deepEqual(await pixel(file, 600, 400), [0x3a, 0x3a, 0x3a], "inside the frame");
   assert.notDeepEqual(await pixel(file, 600, 50), [0x3a, 0x3a, 0x3a], "the page above the frame is as it was");
+});
+
+test("a field that holds a key by its label alone is covered, also in a frame; an empty one and any other field are not", async () => {
+  const { result, dir } = await run([step("navigate", { path: "/key" }), step("navigate", { path: "/framed-key" }), FINISH], true);
+  const [own, framed] = result.capture!.steps.map(({ screenshot }) => path.join(dir, screenshot ?? "none"));
+  assert.deepEqual(await pixel(own!, 1100, 100), [0x3a, 0x3a, 0x3a], "the key");
+  assert.notDeepEqual(await pixel(own!, 1100, 270), [0x3a, 0x3a, 0x3a], "the empty field");
+  assert.notDeepEqual(await pixel(own!, 1100, 440), [0x3a, 0x3a, 0x3a], "the city");
+  assert.deepEqual(await pixel(framed!, 600, 400), [0x3a, 0x3a, 0x3a], "inside the frame");
+  assert.notDeepEqual(await pixel(framed!, 600, 50), [0x3a, 0x3a, 0x3a], "the page above the frame");
 });
 
 // ---- time: each pattern once found slow, with a limit ------------------------------------

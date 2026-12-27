@@ -18,7 +18,8 @@
  *     step and a count. An endpoint is named only when the path asked for is
  *     exactly one a trusted list gives a name to (`kept.ts`);
  *   - a picture cannot be redacted after it is taken, so before each one
- *     every password, card and one-time-code field in the page itself, and
+ *     every password, card and one-time-code field in the page itself, every
+ *     field that holds a secret by its name or its label (a key, a token), and
  *     every field the executor typed a secret into, is covered where the
  *     page says it is. The page is asked, so a page that answers falsely
  *     can leave a field showing: this is not safe against a hostile page.
@@ -29,8 +30,9 @@
  *     limit left out is counted and said, never dropped silently.
  */
 import path from "node:path";
-import type { ConsoleMessage, Locator, Page, Request, Response, ElementHandle } from "playwright";
+import type { ConsoleMessage, Frame, Locator, Page, Request, Response, ElementHandle } from "playwright";
 import { ask, askAll, askPage } from "./apart.ts";
+import { FIELD_FACTS_SOURCE } from "./held.ts";
 import { endpointOf, MOST_COUNTED, type EvidenceRoute } from "./kept.ts";
 import type { Session } from "./tools.ts";
 
@@ -314,6 +316,37 @@ export async function captureStep(session: Session, began: number, mayPicture: {
 
 /** Fields that hold a secret by their kind. */
 export const SECRET_FIELDS = ["input", "select", "textarea"].map((tag) => `${tag}[autocomplete*="password" i], ${tag}[autocomplete*="cc-" i], ${tag}[autocomplete*="one-time-code" i]`).join(", ") + ', input[type="password"]';
+/**
+ * A field that holds a secret by its purpose (`FIELD_FACTS`): what it holds, as it stands there; what kind it is, a
+ * password, a choice from a list, a text that is edited in place, or any other field; and where it is drawn.
+ */
+export type SecretField = { written: string; kind: "password" | "choice" | "text" | "field"; box: Area };
+const READ_SECRET_FIELDS = new Function(
+  "elements",
+  "kinds",
+  `
+  const ask = ${FIELD_FACTS_SOURCE};` +
+    String.raw`
+  const found = [];
+  for (const node of elements) {
+    const facts = ask(node, kinds);
+    if (!facts || !facts.secret) continue;
+    const tag = node.tagName;
+    const chosen = tag === "SELECT" ? node.selectedOptions && node.selectedOptions[0] : null;
+    const written = tag === "SELECT" ? (chosen && chosen.textContent) || "" : tag === "INPUT" || tag === "TEXTAREA" ? node.value || "" : Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "";
+    const kind = tag === "SELECT" ? "choice" : tag === "INPUT" ? ((node.getAttribute("type") || "").toLowerCase() === "password" ? "password" : "field") : tag === "TEXTAREA" ? "field" : "text";
+    found.push({ written: String(written), kind, box: facts.box });
+  }
+  return found;
+`,
+) as (elements: Element[], kinds: string) => SecretField[];
+/** Everything that may be a field, as `FIELD_FACTS` counts one. */
+const MAY_BE_FIELDS = 'input, select, textarea, [contenteditable], [role="textbox"]';
+/** Those of the elements a locator finds that are fields which hold a secret. */
+export const secretFieldsOf = (of: Locator): Promise<SecretField[]> => askAll(of, READ_SECRET_FIELDS, SECRET_FIELDS);
+/** The fields of a page, or of a frame in it, that hold a secret. */
+export const secretFieldsIn = (of: Page | Frame): Promise<SecretField[]> => secretFieldsOf(of.locator(MAY_BE_FIELDS));
+
 /** More fields or frames than this, and no picture is kept: there is a limit to what can be covered with care. */
 const MOST_AREAS = 2_000;
 const MOST_FRAMES = 40;
@@ -386,6 +419,9 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   const page = session.page;
   if (page.frames().length > MOST_FRAMES + 1) throw new Error("too many frames to look into");
   const areas: Area[] = await askAll(page.locator(SECRET_FIELDS), rectsOf);
+  // And those that hold one by their name or their label. The agent looks for them itself, in more places (`moreSecretAreas`).
+  const byPurpose = async (of: Page | Frame) => (session.moreSecretAreas ? [] : (await secretFieldsIn(of)).filter(({ written }) => written !== "").map(({ box }) => box));
+  areas.push(...(await byPurpose(page)));
   if (collector.uncoverable) throw new Error("a field that holds a secret could not be taken hold of");
   // A held element is let go only when the browser has reported a new document since it was noted. In the same
   // document it is asked where it is, and a failure to ask, whatever the cause, is a failure to cover: no
@@ -425,7 +461,7 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
     if (frame === page.mainFrame()) continue;
     // A frame changes its view like a page does, and is asked the same.
     if ((secretTyped || settled) && (await askPage(frame, changingView))) throw new Error("the view before may still be showing in a frame");
-    const inside = (await frame.locator(SECRET_FIELDS).count()) + (typed.length > 0 ? (await askAll(frame.locator(FIELDS), fieldsOf)).filter(([held]) => typeof held === "string" && holdsTyped(held)).length : 0);
+    const inside = (await frame.locator(SECRET_FIELDS).count()) + (await byPurpose(frame)).length + (typed.length > 0 ? (await askAll(frame.locator(FIELDS), fieldsOf)).filter(([held]) => typeof held === "string" && holdsTyped(held)).length : 0);
     if (inside === 0) continue;
     // A field in a frame is somewhere inside the frame's own box. The whole box is covered.
     const box = await (await frame.frameElement()).boundingBox();

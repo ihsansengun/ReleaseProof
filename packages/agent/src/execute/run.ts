@@ -483,6 +483,7 @@ export async function closeSession(
     ? {}
     : {
         ...Object.fromEntries(session.uninformative ?? []),
+        ...Object.fromEntries(session.notRead ?? []),
         ...Object.fromEntries(
           (session.sequenceObservations ?? []).map((observed) => [
             observed.assertionId,
