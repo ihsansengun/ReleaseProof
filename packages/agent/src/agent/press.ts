@@ -450,10 +450,10 @@ const TELL_FINGER = `(one, [kind, x, y], fits, drawn) => {
 }`;
 
 /**
- * How the run speaks to the gate, and has it answer: in the world of script the browser library has for itself
- * (`execute/apart.ts`). So nothing of the page hears what is said, nor can say anything itself, and nothing the page has
- * done to its own events is in the way. An event that both of the engine's worlds can hear carries the words, and the
- * element they are of.
+ * How the run speaks to the gate, and has it answer: from the world of script the browser library has for itself
+ * (`execute/apart.ts`). So nothing of the page hears what is said, nor can say
+ * anything itself or write over the answer, and nothing the page has done to its own events is in the way. An event that
+ * both of the engine's worlds can hear carries the words, and the element they are of.
  */
 const LETTER = `
   const letter = new DragEvent(channel, { relatedTarget: on, dataTransfer: new DataTransfer() });

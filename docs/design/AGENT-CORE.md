@@ -737,6 +737,10 @@ within itself. The build step wraps a named inner function in a helper that does
 call fails there, and a check that fails silently reads as "nothing found". A test scans the page functions
 for this.
 
+Another: what the code asks of a page is to be asked apart from the page's own script, through
+`src/execute/apart.ts` or in the run's own world of script. It then runs on the same document, where nothing the
+page's script has replaced is in the way.
+
 ## What it cannot do yet
 
 - A control whose element cannot be established is refused, not tried: one in a frame that cannot be read, or
@@ -780,17 +784,8 @@ for this.
   committed tests cover frames of the site itself, which share the page's process. An independent review ran
   the same paths with a frame in its own process (the browser started with site isolation forced) and they
   held; no committed test does, because the test site is local and the filter refuses a local frame.
-- Page markup can take the place of what the run reads of a page: an element named `body`, `title` or
-  `activeElement` is found where the document's own property was meant (`document.body` is then that
-  element). The run may then misdescribe the page (a wrong title, the focus where it is not, a page one
-  pixel long), or be unable to do a thing it can do on any other page: typing is refused where the focus
-  cannot be read, and no picture is given where the page's elements cannot be listed. A page built this way
-  can so keep the agent from testing it; the report then says what could not be done, not that all is well.
-  No limit is passed by it: the limits are held at the request and by the browser's own channel, not by
-  these readings.
-  The fields are read in a world of script of the run's own, which markup of this kind reaches too; where the
-  reading of many fields at once could be misled by it, the functions are taken from where the page cannot
-  reach. Moving the other page functions to such a world is a follow-up.
+- A page's title, and how far down the page the window is said to be, are the page's own word: they are asked
+  beside its script, and held to be a text and numbers.
 - Secrets, what is not found:
   - what a canvas draws, and text a style sheet makes (`content`): neither is text of the page, so a kept
     value shown that way is in the picture;

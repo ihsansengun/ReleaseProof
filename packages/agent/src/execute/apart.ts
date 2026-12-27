@@ -1,16 +1,19 @@
-// One way to ask a page something.
+// Asking a page something where the page's own script does not run.
 //
-// A question is code, and what the code is given. It is asked in the world of script the browser library has for its
-// own work: through a selector engine registered here, which runs the code on the document, or on elements of it, and
-// hands back what the code returned.
+// `evaluate` runs its code beside the page's own script, with whatever that script has put in place of the browser's
+// functions: a page can then answer for the code, with something well formed that is not so. The browser also keeps a
+// world of script apart, on the same document, for the browser library's own work. A selector engine of the library's
+// may run there, so one is registered here that finds nothing: it runs the code it is given and hands back what the
+// code returned. The checks before a step, the pictures, the press and most readings of a page ask this way.
 import { randomUUID } from "node:crypto";
 import { selectors, type ElementHandle, type Frame, type Locator, type Page } from "playwright";
 
 const ENGINE = "rpask";
 /**
  * What a question holds: code (a function, as text) and what it is given; or an element or elements to keep under a
- * name for the question that follows. An answer that is plain data comes with an element made for it, and is read under a
- * name made for the one question (`sign`).
+ * name for the question that follows. An answer comes with an element made for it. The library shows that element to the
+ * page before it is read here, so nothing is written on it: the answer is known to the world apart alone, under a name
+ * made for the one question (`sign`).
  */
 type Question = { keep?: string; code?: string; given?: unknown; all?: string; beside?: string; element?: boolean; sign?: string };
 const ENGINE_SOURCE = `({
