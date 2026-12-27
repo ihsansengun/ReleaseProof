@@ -5,7 +5,7 @@ import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
 import { ExecutorBlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type SequenceObservation, type SequenceValue, type Step, type StepFailure } from "../schema.ts";
-import { overlaps, type SecretVault } from "../secrets.ts";
+import { overlaps, readForms, type SecretVault } from "../secrets.ts";
 import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
@@ -355,15 +355,26 @@ const LOCATE_TIMEOUT_MS = 3_000;
 const SETTLE_TIMEOUT_MS = 10_000;
 const STABLE_TIMEOUT_MS = 5_000;
 const TYPING_PAUSE_MS = 400;
+/** How long a page is given to say what its fields hold: as long as the browser gives it for its text. */
+const ANSWER_TIMEOUT_MS = 30_000;
+
+/** What a page answers. One that is frozen answers nothing, and is given up on. */
+const inTime = <T>(answer: Promise<T>): Promise<T> =>
+  Promise.race([answer, new Promise<T>((_resolve, reject) => setTimeout(() => reject(new browserErrors.TimeoutError(`The page gave no answer within ${ANSWER_TIMEOUT_MS / 1_000} seconds.`)), ANSWER_TIMEOUT_MS).unref())]);
 
 export async function describePage(session: Pick<Session, "page" | "vault">): Promise<string> {
   const { page } = session;
   const url = new URL(page.url());
+  // Whatever sits in a password field is hidden, whether or not we know it. The fields are asked for before the text is
+  // read and after: the page may be replaced by another in between, or a field change.
+  const typed = () => askAll(page.locator('input[type="password"]'), (inputs) => inputs.map((i) => (i as HTMLInputElement).value).filter((v) => v.length > 0));
+  // A page that is just going on to another answers once it is there.
+  const before = await inTime(typed().catch(typed));
   // Icon glyphs are left out: they carry no meaning as text and cannot be repeated back.
   let snapshot = session.vault.scrub(await page.locator("body").ariaSnapshot()).replace(ICON_GLYPHS, "");
-  // Whatever sits in a password field is hidden, whether or not we know it.
-  const typed = await askAll(page.locator('input[type="password"]'), (inputs) => inputs.map((i) => (i as HTMLInputElement).value).filter((v) => v.length > 0));
-  for (const value of typed) snapshot = snapshot.split(value).join("[REDACTED]");
+  // The longest first: one value may be the beginning of another.
+  const held = new Set([...before, ...(await inTime(typed()))].flatMap(readForms));
+  for (const form of [...held].sort((a, b) => b.length - a.length)) snapshot = snapshot.split(form).join("[REDACTED]");
   const body =
     snapshot.length > SNAPSHOT_LIMIT
       ? `${snapshot.slice(0, SNAPSHOT_LIMIT)}\n[snapshot cut at ${SNAPSHOT_LIMIT} of ${snapshot.length} characters]`

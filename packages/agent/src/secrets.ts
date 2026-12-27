@@ -63,6 +63,15 @@ function withoutForms(text: string, forms: readonly (readonly [form: string, sho
   return parts.join(CUT_MARK);
 }
 
+/**
+ * How the browser's reading of a page (`ariaSnapshot`) writes a value: as it is, or with its runs of spaces joined;
+ * and where it writes it in quotes, with a backslash before each quote and backslash, and a single quote twice.
+ */
+export function readForms(value: string): string[] {
+  const inQuotes = [value, value.replace(/\s+/g, " ").trim()].flatMap((form) => [form, JSON.stringify(form).slice(1, -1)]);
+  return [...new Set(inQuotes.flatMap((form) => [form, form.replaceAll("'", "''")]))].filter((form) => form !== "");
+}
+
 /** Replaces each of `values`, in each of its forms (`secretForms`), with `[withheld]`. Longest first. */
 export function withheldScrubber(values: readonly string[], placeholder: (index: number) => string = () => "[withheld]"): (text: string) => string {
   const forms = values.flatMap((value, index) => (value === "" ? [] : secretForms(value).map((form) => [form, placeholder(index)] as const)));
@@ -189,7 +198,9 @@ export class SecretVault {
   scrub(text: string): string {
     let out = text;
     // Longest first, so a secret that contains another is replaced whole.
-    const entries = [...this.byName, ...this.withheldForms].sort((a, b) => b[1].length - a[1].length);
+    // A form that is a word of the placeholder itself would be replaced in it again.
+    const given = [...this.byName].flatMap(([name, value]) => readForms(value).filter((form) => form === value || !`{{secret:${name}}}`.includes(form)).map((form) => [name, form] as const));
+    const entries = [...given, ...this.withheldForms].sort((a, b) => b[1].length - a[1].length);
     for (const [name, value] of entries) out = out.split(value).join(`{{secret:${name}}}`);
     // And the start of a withheld value that a cut left.
     return this.withheldForms.length === 0 ? out : withoutForms(out, this.withheldShown());
