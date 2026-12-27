@@ -422,37 +422,308 @@ const PROVIDER_TEST_MODE: readonly [RegExp, string][] = [
 ];
 /** Signs that a payment provider on the page takes real payments. */
 const PROVIDER_LIVE = /\bpk_live_[A-Za-z0-9]{8,}|\brzp_live_[A-Za-z0-9]{6,}|\bproduction_[a-z0-9]{8}_[a-z0-9]{16}\b/;
-/** Words with which a payment form says its payments are not real. Read in that form only, never elsewhere on the page. */
-const TEST_MODE_WORDS: readonly RegExp[] = [
-  /\b(test|testing|sandbox|demo)\s+mode\b/i,
-  /\b(test|sandbox)\s+environment\b/i,
-  /\btest\s+(card|cards|card\s+numbers?|payments?)\b/i,
-  /\bsimulated\b[^.\n]{0,40}\bpayments?\b/i,
-  /\bpayments?\b[^.\n]{0,40}\bsimulated\b/i,
+/**
+ * Words about a test on one line of a payment form. A form that sells a test has them too ("Eye test payment"), and one
+ * may say that it is not in a test mode: so they allow the typing of a published test card number, and never a payment.
+ */
+const TEST_WORDS: readonly RegExp[] = [
+  /\b(?:test|testing|sandbox|demo)[ \u00a0]+mode\b/i,
+  /\b(?:test|sandbox)[ \u00a0]+environment\b/i,
+  /\btest[ \u00a0]+(?:cards?|card[ \u00a0]+numbers?|payments?)\b/i,
+  /\bsimulated\b[^.\t\n]{0,40}\bpayments?\b/i,
+  /\bpayments?\b[^.\t\n]{0,40}\bsimulated\b/i,
 ];
+/** Whether a payment form's text speaks of a test. Read line by line: words of two lines or two cells are not one phrase. */
+export const speaksOfATest = (text: string): boolean => TEST_WORDS.some((words) => words.test(text));
 
-/** The text of the form an element is in, as a person reads it. Empty when it is in no form. Run in the page. */
-const FORM_TEXT = `
-  const form = el.closest("form, [role=form]") || (el.form instanceof HTMLFormElement ? el.form : null);
-  return form ? String(form.innerText || "").slice(0, 20000) : "";
+/** Words for a card the website has kept, which pays with no number typed. */
+const KEPT_CARD: readonly RegExp[] = [
+  /\b(?:saved|stored|existing|default|registered|usual|current|previous|previously used|last|last used|same) (?:[\p{L}-]+ ){0,2}?(?:cards?|payment (?:methods?|details|options?))\b/iu,
+  /\bcards? (?:is |already |\(|- )?(?:saved|stored)\b|\bon file\b|\bending\b|\bends (?:in|with)\b|\b(?:1|one)[ -](?:click|tap)\b|\b(?:express|quick|fast|instant) (?:pay|check[ -]?out)\b|\b(?:face|touch) id\b/i,
+  /(?:…|[•●∙·*.]{2}|\bx{2,})[ -]{0,3}\d{2,4}(?!\d)|\bx\d{4}(?!\d)/i,
+  /\b(?:visa|master ?card|amex|american express|maestro|discover|diners|jcb|cards?)\b(?: (?:debit|credit))?[^\p{L}\p{Sc}\d\n]{0,12}\d{4}(?!(?:[ -]?|[.,])\d)/iu,
+];
+/**
+ * Ways to pay other than by a card typed into the form, each by a name of its own. Chosen in the form, or named by what
+ * is pressed, such a way is what pays, whatever the card's field holds. A word that is as often about something else
+ * counts only in the words around it that make it one: "Use my saved card", and not "Use saved address".
+ */
+const OTHER_WAYS: readonly RegExp[] = [
+  // Later, or on account. To pay an invoice is what is done, not by what.
+  /(?<!\bpay (?:the |this |your |my )?)\binvoices?\b(?! (?:address|details|e-?mail)\b)|\binvoices? later\b|\bon (?:account\b(?! of\b)|credit\b)|\b(?:trade|credit|house) account\b|\b(?:charge|bill)(?: \S+){0,3} (?:account|room|tab|company)\b|\b(?:add|put) (?:it |this )?(?:to|on) (?:my |your |the )?(?:account|room|tab|bill)\b|\bbill me\b|\bnet \d{2}\b/i,
+  /\bpay(?:ing|ment|able)? later\b|\bbuy now,? pay\b|(?<!\b(?:1|one) )\binstal?lments?\b|\bpay(?:ment)? in (?:\d+|two|three|four|six|twelve|parts)\b|\binterest[ -]free\b|\bfinanc(?:e|ing)\b/i,
+  // Somewhere else than in this form.
+  /\b(?:cards?|pay(?:ing|ment|able)?|paid)(?: in full)? (?:in (?:person|stores?|branch)|(?:at|on|upon) (?:the )?(?:counter|till|desk|reception|venue|property|hotel|door|site|collection|delivery|arrival|receipt|pick-?up|check-?in)|when you|(?:the|your) (?:driver|courier|host)|(?:by|over the) (?:tele)?phone)\b|\bcash\b|\bcollect on delivery\b|\boffline\b|\b(?:phone|mobile|carrier) (?:bill|billing)\b/i,
+  /\bC\.?O\.?D\b|^cod$|\biDEAL\b/m,
+  // From a bank.
+  /^bank(?: account\b|$)|\bbank payments?\b|\bach\b|\bsepa\b|\b(?:bank|wire|credit|giro) transfer\b|^transfer$|\bdirect debit\b|\b(?:online|internet|open|instant|net) ?bank(?:ing)?\b|\b(?:eft|bacs|upi|pix|blik|trustly|lastschrift|rechnung|vorkasse|nachnahme|virement|transferencia)\b|berweisung\b|\bcheques?\b|\be-?checks?\b|^(?:personal |paper |mailed )?checks?(?:$| (?:by|or|payments?)\b| \()/im,
+  // By a service.
+  /\b(?:pay ?pal|venmo|klarna|clear ?pay|after ?pay|affirm(?! (?:that|i|my|to)\b)|sezzle|ali ?pay|g ?pay|(?:apple|google|amazon|samsung) pay|cash app|bancontact|giro ?pay|sofort|interac|laybuy|swish|vipps|twint|we ?chat|paytm|boleto|oxxo|przelewy24|multibanco|skrill|neteller|payoneer|zelle|bizum|tabby|tamara|bitcoin|crypto(?:currency)?)\b/i,
+  /\b(?!(?:To|And|Or|You|We|Will|Now|Can|Must|Please|Then|Only|Just|Card|Secure|Securely|Safely|Confirm|Complete|Submit|Proceed|Continue)\b)[A-Z][a-z]+ Pay\b(?! [A-Za-z])/,
+  // From what the site holds for the visitor.
+  /\b(?:store|account|site|available|my|your|use(?: \S+){0,3}) credits?\b(?! ?\/| (?:cards?|or|and|&))|\b(?:use|apply|from|with|store) (?:my |your |the )?(?:account |store |wallet )?balance\b|^(?:account )?balance(?:$| ?[:(])|^account balance\b|\bredeem\b|^wallet(?:$| ?[:(])|\b(?:use|the|my|your|digital|mobile|from|with|crypto|e-?) ?wallets?\b|\bwallet (?:balance|credit)\b|\bgift (?:cards?|certificates?)\b|\bvouchers?\b/im,
+  // By a card it has kept.
+  ...KEPT_CARD,
+  // "Pay with ...": anything that is not a card, nor the service that takes one.
+  /\b(?:pay(?:ing)?|buy|purchase|donate)(?: (?:now|today|online|securely|safely|(?:the |this |your |my )?invoices?|usd|eur|gbp|\S*\d\S*)){0,4} (?:with|via|using|from|by(?! (?:the\b|\d)))\b(?![^\n]{0,30}\b(?:(?:credit|debit)?cards?|visa|master ?card|amex|american express|maestro|stripe)\b)/i,
+];
+/** Whether a text matches any of some patterns, as it is written or with the words its writer ran together set apart: "bank_transfer", "payWithPayPal". */
+const reads = (patterns: readonly RegExp[], text: string): boolean => [text, words(text)].map((one) => one.replace(/[^\S\n]+/g, " ")).some((one) => patterns.some((pattern) => pattern.test(one)));
+/** Whether a text names a way to pay other than by a card typed into the form. */
+export const namesAnotherWay = (text: string): boolean => reads(OTHER_WAYS, text);
+/** A choice of paying by a card, which pays nothing by itself. */
+const BY_CARD = /\b(?:credit|debit|bank)?[ -]?cards?\b|\b(?:visa|master ?card|amex|american express|maestro|discover|diners|jcb)\b|\bcredit ?(?:\/|,|&|or|and) ?debit\b|\bdebit ?(?:\/|,|&|or|and) ?credit\b/i;
+/** The same in the other languages whose ways to pay are known here. Only as the whole of what is said: with more words it may be a card the site has kept, or a gift card. */
+const BY_CARD_ABROAD =
+  /^(?:(?:(?:kredit|debit|bank) *(?:oder|und|\/|,) *)?(?:kredit|debit|bank)karten?|(?:krediet|debet|bank|betaal)kaart|(?:tarjeta|car(?:te|ta|tão))(?: (?:bancaire|bancaria|bleue|de|di|cr[eé]dito?|d[eé]bito?|paiement|pagamento|ou|o|et|y|e))*)$/iu;
+/** Of several cards to choose from, the one that is still to be typed. The others are cards the site has kept. */
+const NEW_CARD = /\b(?:new|another|different|add|enter)\b[^\n]{0,20}\bcards?\b/i;
+/** The end of a card's number, by which a page that shows no more of it names the card: "ending in 4242", "•••• 4242", "Visa 4242". Never a part of a whole number, or of an amount. */
+const CARD_END =
+  /(?:\bend(?:ing|s)\b(?:\s+(?:in|with))?[^\p{L}\p{Sc}\d]{0,12}(?=\d{4})|(?:…|[•●∙·*#.]{2}|\bx{2})[•●∙·*#.…x -]{0,40}|(?<=\b(?:visa|master ?card|amex|american express|maestro|discover|diners|jcb|cards?)(?: (?:debit|credit))?)[^\p{L}\p{Sc}\d\n]{0,12}(?=\d{4})|\bx(?=\d{4}))(\d{2,4})(?!\d|[ -]\d{4}|[.,]\d)/giu;
+/** What asks how to pay: whatever is chosen there is a way to pay, by any name. */
+const HOW_TO_PAY = /\b(?:payment|pay(?:ing)?) (?:methods?|types?|options?|ways?|modes?|means|with|by|using|via)\b|\bmethods? of payment\b|\bways? to pay\b|\bhow\b[^\n]{0,30} pay\b/i;
+/** What says when to pay, or how much at once, and not by what: "Pay now", "Online payment", "1 installment of $62". Only as the whole of what is said. */
+const WHEN_TO_PAY = /^(?:pay (?:now|online|today|in full|monthly|yearly|annually)|online payment|(?:pay in )?(?:1|one) instal?lment)(?: (?:of )?[\p{Sc}A-Z]{0,3} ?\d[\d.,]*(?: ?[\p{Sc}A-Z]{1,3})?)?$/iu;
+/** A field that is not for the number of the card that pays, whatever is typed into it. */
+const NOT_THE_CARDS = /\b(?:gift|rewards?|member(?:ship)?|club|vouchers?|coupons?|promo(?:tion)?|phone|mobile|notes?|comments?|messages?|reference)\b/i;
+
+/** A field for a card's number, by its words, by an example of one, or by what it holds. */
+const CARD_NUMBER_FIELD =
+  /\b(?:card|cc) ?(?:number|num|no|nr|info(?:rmation)?|details?)\b|(?:^|\b(?:your|credit|debit|bank|test|payment) )cards?$|\bpan\b|^(?:number|nummer)$|\b(?:karten|kaart)nummer\b|\bn[uú]m[eé]ro\b[^\n]{0,12}\b(?:tarjeta|car(?:te|ta|tão))|[•●∙·*#]{4}|\bx{4}|\d{4}[ -]?\d{4}[ -]?\d{4}/imu;
+
+/** Something that can be chosen: the words a person reads of it, and the value it stands for. */
+type Choice = readonly [says: string, value: string];
+/** One choice made in a form: what asks for it, what is chosen, and all that could be. For a box to tick, the box alone. */
+type Chosen = { asks: string; chosen: Choice[]; among: Choice[] };
+/**
+ * Whether a choice made in a form is another way to pay than a card typed into it, or may be. Where a card is one of the
+ * things to choose from, or another known way to pay is, or the question is how to pay, everything that is not plainly a
+ * card to type is another way. So is, of several cards, each that is not the new one, and what nobody can read. What says
+ * only when to pay is none, but where a card is offered beside it: one to type, and not one that is taken on delivery.
+ */
+function mayPayOtherwise({ asks, chosen, among }: Chosen): boolean {
+  const all = among.flat();
+  const offersCard = all.some((one) => reads([BY_CARD, BY_CARD_ABROAD], one) && !namesAnotherWay(one));
+  const ways = offersCard || reads([HOW_TO_PAY], asks) || all.some(namesAnotherWay);
+  const card = all.some((one) => reads([NEW_CARD], one)) ? [NEW_CARD] : [BY_CARD, BY_CARD_ABROAD];
+  return chosen.some(([says, value]) => namesAnotherWay(says) || namesAnotherWay(value) || (says === "" && !/\p{L}/u.test(value)) || (ways && !reads(card, says || value) && !(WHEN_TO_PAY.test(says) && (!offersCard || reads(card, value)))));
+}
+
+/** How a card that this test typed itself is read where only the end of its number is shown: as the one that was just typed. */
+const TYPED_CARD = " new card ";
+/** The dots a card's number is hidden behind: with them, its end is a card's by itself. */
+const HIDDEN = /[•●∙·*]{2}|x{3}/i;
+/** A text with each end of a number that is one of those typed put as the card it names. */
+const withTyped = (text: string, typed: readonly string[]): string =>
+  text
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(CARD_END, (whole: string, end: string) => (end.length === 4 && typed.some((number) => number.endsWith(end)) ? (HIDDEN.test(whole) ? `${TYPED_CARD}card ` : TYPED_CARD) : whole));
+
+/** Whether the end of a number on a line (`TYPED_CARD`) is a card's, by the rest of the line: that of a phone or a reference is not. */
+function saysCard(line: string): boolean {
+  const rest = line.replaceAll(TYPED_CARD, " ").trim();
+  return !/\p{L}/u.test(rest) || reads([BY_CARD, BY_CARD_ABROAD], rest);
+}
+/** What says by what is paid, up to the answer: "Payment method: ", "You are paying by ". Not what asks for one of several, nor a button. */
+const PAID_BY = /^[^\p{L}\p{N}]*(?:(?:method of )?payment(?: (?:method|type|option|mode|by|with|via|using))?|[^\n]{0,40}\b(?:paying|paid|will pay) (?:by|with|via|using))(?![\p{L}\p{N}])[^\p{L}\p{N}]*(?:(?:change|edit)\W*$)?/iu;
+/** An answer to that, as the whole of what is said: a name of up to three words, or when it is paid. Not "Add a voucher", "Pay with PayPal", "Invoice #1042" or "Voucher: none". */
+const AN_ANSWER = /^(?:pay (?:at|in|later|on|upon)\b[^\n\d:]{0,40}|(?!(?:add|apply|enter|have|no|other|pay|redeem|use) )[\p{L}'’&-]{1,30}(?: [\p{L}'’&-]{1,30}){0,2})\W{0,5}$/iu;
+/** Whether a line says that something else than a card pays, itself or with the line below it. */
+function saysOtherPays(line: string, below = ""): boolean {
+  const said = PAID_BY.exec(line)?.[0];
+  const answer = said === undefined ? "" : line.slice(said.length).trim() || below.trim();
+  return AN_ANSWER.test(answer) && namesAnotherWay(answer);
+}
+
+/**
+ * Whether a form shows that a card typed before is what pays, once its text and its choices are read `withTyped`: the
+ * card stands in the text, on lines that speak of a card and name no other way. Where it is chosen, its line may name
+ * what else could be, but never call it a card the site has kept; where it is not, no line may say that something else
+ * pays. And no end of another card's number is in the form.
+ */
+function showsTyped(text: string, made: readonly Chosen[]): boolean {
+  const chosen = made.some((one) => one.chosen.some(([says]) => says.includes(TYPED_CARD)));
+  const all = text.split("\n").filter((line) => !/^\s*(?:change|edit)?\s*$/i.test(line));
+  const lines = all.filter((line) => line.includes(TYPED_CARD));
+  const others = [text, ...made.flatMap((one) => one.among.map(([says]) => says))].some((one) => one.search(CARD_END) >= 0);
+  return lines.length > 0 && lines.every((line) => saysCard(line) && !reads(chosen ? KEPT_CARD : OTHER_WAYS, line)) && !others && (chosen || !all.some((line, at) => saysOtherPays(line, all[at + 1])));
+}
+
+/** How much of a form's text is read. */
+const FORM_TEXT = 20_000;
+
+/** What an element stands for where it is one of several to choose from (`way`, `offered`): choosing pays nothing by itself. Run in the page. */
+const OFFERED = `
+  const nearest = el.closest("a[href], button, input, label, [role=button], [role=link], [role=menuitem], [role=option], [role=radio], [role=tab]");
+  const way = nearest instanceof HTMLLabelElement ? nearest.control : nearest;
+  const offered = Boolean(way) && ((way instanceof HTMLInputElement && way.type === "radio") || (way.matches("[role=radio], [role=tab]") && !["submit", "image"].includes(way.type)));
 `;
 
 /**
- * Whether the page shows a payment provider's test mode, and whose. A provider's test or live key, or its sandbox, is
- * read anywhere in the page's source: that is the provider's own sign. Words that say the payments are not real, and
- * a published test card number shown, count only inside the payment form itself (the form `element` is in), never
- * anywhere else on the page: a page can say "test card" or "demo mode" about anything.
+ * What the form an element is in says and holds: its text as a person reads it; the words of each field that is seen and
+ * can be typed into and holds one of the numbers given (`typed`); every choice made in it, however it is made up (null
+ * where there are more than are read); the words of each field a person sees there, with what it holds (`holds`, null
+ * where there are too many); what the element itself says and where it sends the form (`names`); and, where it
+ * is one of several to choose from, what it says of that (`chooses`). Nothing where it is in no form, or sends another
+ * form than the one it stands in. Run in the page.
  */
-export async function paymentTestMode(page: Page, element?: Locator): Promise<{ shown: boolean; provider?: string; why: string }> {
+const FORM_SAYS = `
+  ${NATIVE}
+  const near = el.closest("form, [role=form]") || (el.form instanceof HTMLFormElement ? el.form : null);
+  if (!near) return null;
+  const form = near.closest("form") || near;
+  const sender = el.closest("button, input, select, label");
+  if (sender && sender.form instanceof HTMLFormElement && sender.form !== form) return null;
+  const fields = "input, select, textarea, button";
+  const all = form instanceof HTMLFormElement ? Array.from(native(form, "elements")) : Array.from(form.querySelectorAll(fields));
+  // The form, and what stands in it inside a component of the page's own: its choices count, though its fields are not the form's.
+  const roots = [form];
+  for (const root of roots) for (const one of root.querySelectorAll("*")) if (native(one, "shadowRoot")) roots.push(native(one, "shadowRoot"));
+  const find = (selector) => roots.flatMap((root) => Array.from(root.querySelectorAll(selector)));
+  const every = [...new Set([...all, ...find(fields)])];
+  const attr = (one, name) => one.getAttribute(name) || "";
+  const lines = (...texts) => [...new Set(texts.map((text) => String(text || "").replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").trim().slice(0, 400)).filter(Boolean))].join("\\n").slice(0, 2000);
+  // Cut before it is worked on: one long text may name many.
+  const textOf = (id) => String((document.getElementById(id) || {}).innerText || "").slice(0, 400);
+  const byId = (one) => attr(one, "aria-labelledby").split(/\\s+/).filter(Boolean).slice(0, 5).map(textOf).join(" ");
+  const labels = (one) => Array.from(one.labels || []);
+  const pictures = (one) => Array.from(one.querySelectorAll("img[alt], [aria-label], svg title")).slice(0, 20).map((part) => attr(part, "alt") || attr(part, "aria-label") || part.textContent);
+  // What nothing names is read by what stands behind it, up to the next field, and by the part of the form it has to itself.
+  const beside = (one) => {
+    const behind = [];
+    for (let next = one.nextSibling; next && !(next instanceof Element && (next.matches(fields) || next.querySelector(fields))); next = next.nextSibling) behind.push(next.textContent);
+    let around = one;
+    while (around.parentElement && around.parentElement !== form && around.parentElement.querySelectorAll(fields).length <= 1) around = around.parentElement;
+    return [behind.join(" "), around === one ? "" : around.innerText];
+  };
+  let left = 5000;
+  const read = (one) => {
+    if (left-- <= 0) return ["", ""];
+    if (one instanceof HTMLOptionElement) return [lines(one.textContent, one.label) || "none", attr(one, "value")];
+    const says = lines(byId(one), ...[one, ...labels(one)].flatMap((part) => [part.innerText, attr(part, "aria-label"), attr(part, "title"), ...pictures(part)]));
+    return [says || lines(...beside(one)), attr(one, "value")];
+  };
+  const kinds = "[role=radiogroup], [role=tablist], [role=listbox], [role=menu], [role=group], fieldset";
+  // The part of the form that holds the choices one belongs to: a group of its own, or all there is.
+  const within = (one) => {
+    const box = one.closest(kinds);
+    const root = one.getRootNode();
+    return root instanceof ShadowRoot ? box || root : box && form.contains(box) ? box : form;
+  };
+  const headOf = (box) => [attr(box, "aria-label"), byId(box), ...Array.from(box.querySelectorAll("legend")).slice(0, 1).map((one) => one.innerText)];
+  const made = [];
+  const choice = (asks, chosen, among) => made.push({ asks: lines(...asks), chosen: chosen.map(read), among: among.map(read) });
+  const radios = every.filter((one) => one instanceof HTMLInputElement && one.type === "radio");
+  for (const name of new Set(radios.filter((one) => one.checked).map((one) => one.name))) {
+    const among = radios.filter((one) => one.name === name);
+    const box = among[0].closest(kinds);
+    const own = box && within(among[0]) === box && radios.every((one) => one.name === name || !box.contains(one));
+    choice([name, ...(own ? headOf(box) : [])], among.filter((one) => one.checked), among);
+  }
+  for (const one of every.filter((one) => one instanceof HTMLSelectElement)) choice([one.name, one.id, attr(one, "aria-label"), byId(one), ...labels(one).map((label) => label.innerText)], Array.from(one.selectedOptions), Array.from(one.options));
+  // The same, made up of other elements that say what is chosen.
+  const marked = find('[aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]').filter((one) => !(one instanceof HTMLInputElement));
+  for (const kind of ["[role=radio]", "[role=tab]", "[role=option]", "[role=menuitemradio]", "[aria-pressed]"]) {
+    const boxes = new Map();
+    for (const one of marked.filter((one) => one.matches(kind))) boxes.set(within(one), [...(boxes.get(within(one)) || []), one]);
+    for (const [box, chosen] of boxes) choice(roots.includes(box) ? [] : headOf(box), chosen, Array.from(box.querySelectorAll(kind)));
+  }
+  for (const one of find("[role=combobox], [aria-haspopup=listbox], input[list]")) {
+    if (one instanceof HTMLSelectElement) continue;
+    made.push({ asks: lines(attr(one, "name"), one.id, attr(one, "aria-label"), byId(one), ...labels(one).map((label) => label.innerText)), chosen: [[lines(one.value, one.innerText) || "none", ""]], among: [] });
+  }
+  for (const one of [...every.filter((one) => one instanceof HTMLInputElement && one.type === "checkbox" && one.checked), ...marked.filter((one) => one.matches("[role=checkbox], [role=switch], [role=menuitemcheckbox]"))]) {
+    const [says, value] = read(one);
+    made.push({ asks: "", chosen: [[says, value + "\\n" + attr(one, "name")]], among: [] });
+  }
+  // Kept where a person does not see it. Most of what such a field holds is for the site alone: it counts where it names a way.
+  for (const one of every) if (one instanceof HTMLInputElement && one.type === "hidden" && /pay/i.test(one.name)) made.push({ asks: "", chosen: [["none", lines(one.value)]], among: [] });
+  const seen = (one) => {
+    if (!one.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const small = (part) => { const { width, height } = part.getBoundingClientRect(); return width <= 1 || height <= 1; };
+    const { right, bottom } = one.getBoundingClientRect();
+    if (small(one) || right + scrollX <= 0 || bottom + scrollY <= 0) return false;
+    // Folded away: what holds it has no room, and shows nothing past its edge.
+    for (let around = one.parentElement; around && around !== document.body; around = around.parentElement) if (small(around) && getComputedStyle(around).overflow !== "visible") return false;
+    return true;
+  };
+  const wordsOf = (one) => [...["name", "id", "placeholder", "aria-label", "autocomplete", "title"].map((name) => attr(one, name)), byId(one), ...labels(one).map((label) => label.innerText)];
+  const takesText = (one) => one instanceof HTMLInputElement && ["text", "tel", "password", "number"].includes(one.type);
+  const typed = all
+    .filter((one) => takesText(one) && !one.matches(":disabled") && !one.readOnly && seen(one) && numbers.includes(String(one.value || "").replace(/\\D/g, "")))
+    .map((one) => lines(...wordsOf(one)));
+  const [texts, frames] = [every.filter(takesText), find("iframe")];
+  const holds = texts.length + frames.length > 1000 ? null : [...texts.filter(seen).map((one) => lines(...wordsOf(one), one.type === "password" ? "" : one.value)), ...frames.filter(seen).map((one) => lines(...wordsOf(one))).filter(Boolean)];
+  ${OFFERED}
+  const chooses = offered ? read(way) : null;
+  const names = el instanceof HTMLSelectElement ? "" : [...read(way || el), attr(way || el, "formaction")].join("\\n");
+  return { text: String(near.innerText || "").slice(0, ${FORM_TEXT}), typed, holds, made: left < 0 ? null : made, chooses, names };
+`;
+type FormSays = { text: string; typed: string[]; holds: string[] | null; made: Chosen[] | null; chooses: Choice | null; names: string };
+
+/** A page's source without its comments and its <meta> elements: what stands there runs nothing. The browser writes "<" and ">" inside an attribute as "&lt;" and "&gt;", so an element ends at its first ">". A gap is left in their place: two pieces are not one key. */
+export function whatRuns(html: string): string {
+  let out = "";
+  let at = 0;
+  for (let next = html.indexOf("<!--"); next !== -1; next = html.indexOf("<!--", at)) {
+    const end = html.indexOf("-->", next + 4);
+    if (end === -1) break;
+    out += `${html.slice(at, next)} `;
+    at = end + 3;
+  }
+  return (out + html.slice(at)).replace(/<meta\b[^<>]*>/gi, " ");
+}
+
+/**
+ * Whether a payment form may be used, for a provider's test mode or for a test card, and whose. A provider's live key is
+ * read anywhere in the page's source, its test key or its sandbox in what the page runs: that is the provider's own
+ * sign, and with a test one nothing real is paid, whatever is pressed.
+ *
+ * Without it nothing says for certain that a form takes no money. What is certain is that a published test card number
+ * pays nothing anywhere. So such a number may be typed (`byCard`), and paying by card be chosen (`option`: of a list),
+ * where the payment form itself (the form `element` is in, never the page around it) speaks of a test or shows such a
+ * number. A press that pays is let through only while a field of that form holds one and nothing else would pay: no other
+ * way to pay is chosen there, or named by what is pressed (`says`). Words alone never pay, however plainly they say it: a
+ * press may pay with no card typed, by one the site has kept or on account.
+ *
+ * The number may have been typed a step earlier (`typedBefore`: those this session typed on this site, in a form let
+ * through as a test one). Where the form has no field for a number any more, it counts as long as the form shows by the
+ * end of the number that this very card is what pays (`showsTyped`); named so, it is no other way to pay.
+ *
+ * `cardFirst`: a typed test card is all that is missing ("type"), or a card can still be chosen as what pays ("choose").
+ */
+export async function paymentTestMode(page: Page, element?: Locator, { byCard = false, option, says = [], typedBefore = [] }: { byCard?: boolean; option?: string; says?: readonly string[]; typedBefore?: readonly string[] } = {}): Promise<{ shown: boolean; provider?: string; why: string; cardFirst?: "type" | "choose" }> {
   const html = await askPage(page, () => (document.documentElement ? document.documentElement.outerHTML.slice(0, 3000000) : "")).catch(() => "");
   if (PROVIDER_LIVE.test(html)) return { shown: false, why: "the page carries a payment provider's live key" };
-  for (const [marker, provider] of PROVIDER_TEST_MODE) {
-    if (marker.test(html)) return { shown: true, provider, why: `the page runs ${provider} in its test mode` };
-  }
-  const form = element ? await ask(element, new Function("el", FORM_TEXT) as (el: Element) => string).catch(() => "") : "";
-  if (TEST_MODE_WORDS.some((words) => words.test(form))) return { shown: true, why: "the payment form says its payments are in a test mode or simulated" };
-  if (cardNumbersIn(form).some((n) => ANY_TEST_CARD.has(n))) return { shown: true, why: "the payment form shows a published test card number" };
-  return { shown: false, why: "the page shows no payment provider's test mode" };
+  const runs = whatRuns(html);
+  // A provider's sign counts for paying only in what runs. Wherever it stands, only that provider's numbers may be typed.
+  const signs = PROVIDER_TEST_MODE.filter(([marker]) => marker.test(html));
+  const own = signs.length > 0 ? { provider: signs[0]![1] } : {};
+  const running = signs.find(([marker]) => marker.test(runs));
+  if (running) return { shown: true, ...own, why: `the page runs ${running[1]} in its test mode` };
+  const form = element ? await ask(element, new Function("el", "numbers", FORM_SAYS) as (el: Element, numbers: string[]) => FormSays | null, [...ANY_TEST_CARD]).catch(() => null) : null;
+  const test = form !== null && (speaksOfATest(form.text) || cardNumbersIn(form.text).some((n) => ANY_TEST_CARD.has(n)));
+  if (!test) return { shown: false, why: "the page shows no payment provider's test mode" };
+  const typed = form.typed.some((field) => !reads([NOT_THE_CARDS], field));
+  const later = !typed && typedBefore.length > 0 && form.holds !== null && !form.holds.some((field) => field === "" || (reads([CARD_NUMBER_FIELD], field) && !reads([NOT_THE_CARDS], field)));
+  const plain = (text: string): string => (later ? withTyped(text, typedBefore) : text);
+  const choice = ([words, value]: Choice): Choice => [plain(words), plain(value)];
+  // What would be chosen: an option of a list, or what is pressed where it is one of several.
+  const offers = option === undefined ? form.chooses : ([option, ""] as const);
+  const offer = offers === null ? null : choice(offers);
+  // Chosen among ways to pay, what says only when to pay pays nothing by itself either: "Pay online", and not on delivery.
+  const isWay = (words: string): boolean => WHEN_TO_PAY.test(words) && (form.made ?? []).some(({ among }) => among.some(([one]) => one === words) && among.flat().some(namesAnotherWay));
+  const chooses = offer !== null && !offer.some(namesAnotherWay) && (reads([BY_CARD], offer[0] || offer[1]) || isWay(offer[0]));
+  if (byCard || chooses) return { shown: true, ...own, why: "the payment form speaks of a test, and nothing is paid yet" };
+  if ([form.names, ...says, option ?? ""].map(plain).some(namesAnotherWay)) return { shown: false, why: "what would be pressed names another way to pay than a typed test card" };
+  const made = form.made?.map(({ asks, chosen, among }) => ({ asks, chosen: chosen.map(choice), among: among.map(choice) })) ?? null;
+  if (made === null || made.some(mayPayOtherwise)) return { shown: false, why: "another way to pay than a typed test card is chosen in the payment form, or may be", cardFirst: "choose" };
+  if (later && form.text.length < FORM_TEXT && showsTyped(plain(form.text), made)) return { shown: true, ...own, why: "the payment form shows that the test card typed before is what pays" };
+  if (later) return { shown: false, why: "the payment form has no field for a card number, and does not show that the test card typed before is what pays" };
+  if (!typed) return { shown: false, why: "no published test card number is typed in the payment form yet", cardFirst: "type" };
+  return { shown: true, ...own, why: "a published test card number is typed in the payment form, and nothing else would pay" };
 }
 
 /** The published test card numbers a page in test mode accepts: its provider's, or any provider's. */
@@ -2181,6 +2452,10 @@ export function refusalKey(method: string, address: string): string {
 
 /** The stops that refuse one action and no more, in a session that goes on after a refusal. */
 const ACTION_STOPS: ReadonlySet<string> = new Set(["human-check", "real-payment"]);
+/** What such a session is told of an action refused by one of them: it is not tried in another way. */
+const NEVER_AROUND = "This is never worked around; what it would have shown stays untested.";
+/** The same, of a payment for which a card may still be chosen and a test one typed. */
+const CARD_FIRST = "It may be tried again once a card is what pays in that form (chosen there, where it asks how to pay) and a published test card number, for example 4242 4242 4242 4242, is typed in its card field. Where it has no such field, it stays untested.";
 /** The limits on what a run may send. In such a session each refuses the one action that would pass it, and says so in one sentence. */
 const LIMIT_REACHED: Readonly<Partial<Record<StopKind, string>>> = {
   "account-limit": `this test has already used the ${WRITE_LIMITS.accounts} made-up accounts it may use`,
@@ -2578,7 +2853,13 @@ export class SessionGuard {
   private readonly writes: ActionWrite[] = [];
   private readonly interference: Interference[] = [];
   /** Actions a safeguard refused in a session that goes on after a refusal. */
-  private readonly declined: { kind: StopKind; detail: string; step: number }[] = [];
+  private declined: { kind: StopKind; detail: string; step: number; again?: string }[] = [];
+  /** The published test card numbers this session typed into a form that was let through as a test one, by the site the form is on. */
+  private readonly testCards = new Map<string, Set<string>>();
+  /** The numbers being typed into such a form, while the step is under way, and the site it is on. */
+  private typingCards: { site: string; cards: readonly string[] } | undefined;
+  /** The press that pays that was let through (`pressHere`), while its step is under way. */
+  private paid: string | undefined;
   /** Whether what this session sees decides a verdict. Discovery maps pages and compares nothing. */
   private readonly judged: boolean;
   /** What the page sent by itself that the record names (`notePage`), and the keys of those it has named. */
@@ -2741,20 +3022,27 @@ export class SessionGuard {
     return this.options.continues === true && this.run.scope === "functional";
   }
 
-  /** Keeps an action refused in a session that goes on, for its report. */
-  private decline(stop: Pick<SafeguardStop, "kind" | "detail">): void {
-    this.declined.push({ kind: stop.kind, detail: stop.detail, step: this.session.steps.length + 1 });
+  /** Keeps an action refused in a session that goes on, for its report. `again`: the press it was (`pressHere`), where a typed test card is all it waits for. */
+  private decline(stop: Pick<SafeguardStop, "kind" | "detail">, again?: string): void {
+    this.declined.push({ kind: stop.kind, detail: stop.detail, step: this.session.steps.length + 1, ...(again === undefined ? {} : { again }) });
   }
 
-  private raise(stop: SafeguardStop): never {
+  /** A press on the page the window is on, by the page and the control's name: the same one made again has the same. */
+  private pressHere(name: string): string {
+    const at = this.session.page.url();
+    return `${URL.canParse(at) ? new URL(at).origin + new URL(at).pathname + new URL(at).search : at}\n${name}`;
+  }
+
+  /** Ends the scenario, or refuses the action alone in a session that goes on. `then`: what such a session is told of doing it again, where it may. `again`: see `decline`. */
+  private raise(stop: SafeguardStop, then: string = NEVER_AROUND, again?: string): never {
     const limit = LIMIT_REACHED[stop.kind];
     if (this.options.continues && limit !== undefined) {
       this.decline(stop);
       throw new ActionRefused(`Not done: ${limit}. Nothing was pressed, and the test goes on without it.`);
     }
     if (this.options.continues && ACTION_STOPS.has(stop.kind)) {
-      this.decline(stop);
-      throw new ActionRefused(`Refused by a safeguard: ${stop.words} (${stop.detail}). Nothing was done. This is never worked around; what it would have shown stays untested.`);
+      this.decline(stop, again);
+      throw new ActionRefused(`Refused by a safeguard: ${stop.words} (${stop.detail}). Nothing was done. ${then}`);
     }
     const kept = this.end(stop);
     throw new SafeguardStopped(`Stopped by a safeguard: ${kept.words} (${kept.detail}). The scenario ends here.`);
@@ -3437,6 +3725,8 @@ export class SessionGuard {
       this.wasOnOne = this.onPageToSomebody();
     }
     this.went = false;
+    this.paid = undefined;
+    if (tool === "fill") this.typingCards = undefined;
     this.passed = [];
     this.keptBack = undefined;
     this.own = undefined;
@@ -3472,6 +3762,10 @@ export class SessionGuard {
    */
   async after(tool: string, output: string): Promise<string> {
     if (tool === "api_request") this.answerOwn(output);
+    // Pressed after all: what was held back only until a test card was typed was not left out. Any other payment was.
+    if (this.paid !== undefined) this.declined = this.declined.filter((one) => one.again !== this.paid);
+    // Only once it was typed: what is typed with a line break after it presses Enter in between.
+    if (tool === "fill" && this.typingCards !== undefined) this.testCards.set(this.typingCards.site, new Set([...(this.testCards.get(this.typingCards.site) ?? []), ...this.typingCards.cards]));
     await this.settled();
     await this.settleAnswer();
     if (this.leadsToSomebody !== undefined) {
@@ -3753,10 +4047,25 @@ export class SessionGuard {
     const payment = PAYMENT_FIELD.test(words(field.text));
     const cards = cardNumbersIn(text);
     if (!payment && cards.length === 0) return;
-    const mode = await paymentTestMode(this.session.page, located);
+    const mode = await paymentTestMode(this.session.page, located, { byCard: true });
     if (payment && !mode.shown) this.raise(this.stopOf("real-payment", `card details were to be entered, and ${mode.why}`));
     if (cards.length > 0 && !mode.shown) this.refuse("card-number", "the text holds a card number, and the page shows no payment provider's test mode.");
     this.checkCards(text, mode.provider, "The text");
+    if (cards.length === 0 || reads([NOT_THE_CARDS], field.text)) return;
+    const site = await this.siteOf(located);
+    if (site !== undefined) this.typingCards = { site, cards };
+  }
+
+  /** The site an element's own page is from, which in a frame may be another than the window's. None where the browser gives it none. */
+  private async siteOf(located: Locator): Promise<string | undefined> {
+    const site = await ask(located, () => location.origin).catch(() => "null");
+    return site === "null" ? undefined : site;
+  }
+
+  /** The test cards typed before on the site an element is on. */
+  private async typedBefore(located: Locator): Promise<string[]> {
+    if (this.testCards.size === 0) return [];
+    return [...(this.testCards.get((await this.siteOf(located)) ?? "") ?? [])];
   }
 
   /**
@@ -3770,8 +4079,9 @@ export class SessionGuard {
     if (named) this.refuse("deletes-or-cancels", "this choice deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
     if (TO_OTHERS.test(option)) this.refuse("sends-to-others", "this choice would send something to another person. This run sends nothing to anyone.");
     if (PAYS.test(option)) {
-      const mode = await paymentTestMode(this.session.page, await this.find(element));
-      if (!mode.shown) this.raise(this.stopOf("real-payment", `the choice would pay, and ${mode.why}`));
+      const located = await this.find(element);
+      const mode = await paymentTestMode(this.session.page, located, { option, typedBefore: await this.typedBefore(located) });
+      if (!mode.shown) this.raise(this.stopOf("real-payment", `the choice would pay, and ${mode.why}`), mode.cardFirst && CARD_FIRST);
     }
   }
 
@@ -3904,11 +4214,13 @@ export class SessionGuard {
     if (this.run.scope === "read_only" && posts) {
       this.refuse("read-only-write", "this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
     }
-    // Payment: only where the page shows a payment provider's test mode.
+    // Payment: only where the page runs a payment provider's test mode, or with a typed test card.
     const pays = (saysPays && !plainLink) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
     if (pays) {
-      const mode = await paymentTestMode(this.session.page, located);
-      if (!mode.shown) this.raise(this.stopOf("real-payment", `the step would pay, and ${mode.why}`));
+      const mode = await paymentTestMode(this.session.page, located, { says: [facts.name, ...facts.also, ...facts.pictured, ...facts.adds], typedBefore: await this.typedBefore(located) });
+      const press = this.pressHere(facts.name);
+      if (!mode.shown) this.raise(this.stopOf("real-payment", `the step would pay, and ${mode.why}`), mode.cardFirst && CARD_FIRST, mode.cardFirst === "type" ? press : undefined);
+      if (!(await ask(located, new Function("el", `${OFFERED} return offered;`) as (el: Element) => boolean).catch(() => true))) this.paid = press;
     }
     if (this.run.scope === "functional" && posts && this.run.submissionsLeft <= 0) {
       this.raise(this.stopOf("submission-limit", this.run.writesSent()));

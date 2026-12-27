@@ -20,17 +20,21 @@ import {
   firewallBlock,
   HIDDEN_PATH,
   luhn,
+  namesAnotherWay,
   Pacer,
   PAGE_WRITE_LIMIT,
+  paymentTestMode,
   PACING,
   REFUSALS,
   Safeguards,
   scopeOf,
   SessionGuard,
   setsEndedState,
+  speaksOfATest,
   TEST_CARDS,
   USER_AGENT_SUFFIX,
   USER_AGENT_TOKEN,
+  whatRuns,
   WRITE_LIMITS,
   type Scope,
 } from "../src/execute/safeguards.ts";
@@ -73,14 +77,14 @@ const FUNCTIONAL = { writes: "all", testAccounts: "sign-up", scope: "functional"
 /** Safeguards with a pace too fast to notice, for tests about everything but the pace. */
 const quick = (scope: Scope) => new Safeguards(scope, undefined, { pacer: new Pacer(1000, 1000) });
 
-async function open(baseUrl: string, safeguards: Safeguards | undefined, settings: Record<string, unknown>, fixtures: Record<string, string> = {}, assertions: Assertion[] = []) {
+async function open(baseUrl: string, safeguards: Safeguards | undefined, settings: Record<string, unknown>, fixtures: Record<string, string> = {}, assertions: Assertion[] = [], continues = false) {
   const manifest = Manifest.parse({ baseUrl, ...settings });
   const opened = await openSession({
     scenario: { id: "S1", title: "t", basis: "requirement", requirementIds: [], intent: "i", fixtures, assertions },
     manifest,
     outDir: mkdtempSync(path.join(tmpdir(), "rp-safeguards-")),
     ...manifestPolicy(manifest),
-    ...(safeguards ? { guard: { safeguards, attempt: "first" as const } } : {}),
+    ...(safeguards ? { guard: { safeguards, attempt: "first" as const, ...(continues ? { continues } : {}) } } : {}),
   });
   return {
     session: opened.session,
@@ -921,31 +925,824 @@ test("payments: card details only where the page shows a provider's test mode, a
   }
 });
 
-test("payments: a form that says only “Test mode” is a test one, and the demonstration shop's payment form says itself that its payments are simulated", async () => {
-  const card = `<label>Card number <input name="card"></label><button>Pay now</button>`;
+/** A payment form to try: what stands in it, the card typed into it (none: no card), what is chosen before, and what is pressed. */
+type Try = { form: string; card?: string | null; into?: string; choose?: Record<string, string>[]; press?: Record<string, string>; enter?: string };
+const CARD_FIELD = `<label>Card number <input name="cardnumber"></label>`;
+const PAY_NOW = `<button>Pay now</button>`;
+
+/**
+ * Tries each form in one agent's session, which goes on after a refusal, and closes it before anything is asserted.
+ * `sent`: how often the website was sent that form.
+ */
+async function tried<K extends string>(tries: Record<K, Try>): Promise<Record<K, { typed?: string; pressed: string; sent: number }>> {
+  const names = Object.keys(tries) as K[];
+  const app = await site((hit, response) => {
+    const at = names[Number(hit.path.slice(1))];
+    page(response, hit.method === "POST" || at === undefined ? "<title>Paid</title><h1>Paid</h1>" : `<title>Pay</title><h1>Pay</h1><form method="post" action="${hit.path}">${tries[at].form}</form>`);
+  });
+  const said: { typed?: string; pressed: string }[] = [];
+  try {
+    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [], true);
+    try {
+      for (const [at, name] of names.entries()) {
+        const { card = "4242 4242 4242 4242", into = "Card number", choose = [], press = button("Pay now"), enter } = tries[name];
+        await s.run("navigate", { path: `/${at}` });
+        const typed = card === null ? undefined : await s.run("fill", { element: field(into), text: card });
+        const chosen: string[] = [];
+        for (const element of choose) chosen.push(...[await s.run("click", { element })].flatMap((one) => (one.ok ? [] : [one.output])));
+        const pressed = enter === undefined ? await s.run("click", { element: press }) : await s.run("press", { element: field(enter), key: "Enter" });
+        const refusal = (output: string) => output.replace(/^Error: /, "");
+        said.push({ ...(typed ? { typed: typed.ok ? "typed" : refusal(typed.output) } : {}), pressed: chosen.length > 0 ? `not chosen: ${chosen.join(" ")}` : pressed.ok ? "paid" : refusal(pressed.output) });
+      }
+    } finally {
+      await s.close();
+    }
+  } finally {
+    app.close();
+  }
+  return Object.fromEntries(names.map((name, at) => [name, { ...said[at]!, sent: app.hits.filter((hit) => hit.method === "POST" && hit.path === `/${at}`).length }])) as Record<K, { typed?: string; pressed: string; sent: number }>;
+}
+const REAL_PAYMENT = /^Refused by a safeguard: a real payment would be needed \(/;
+const AGAIN = "Nothing was done. It may be tried again once a card is what pays in that form (chosen there, where it asks how to pay) and a published test card number, for example 4242 4242 4242 4242, is typed in its card field. Where it has no such field, it stays untested.";
+const NO_CARD_YET = `Refused by a safeguard: a real payment would be needed (the step would pay, and no published test card number is typed in the payment form yet). ${AGAIN}`;
+
+test("payments: a form that speaks of a test takes a test card, the demonstration shop's among them, and is paid only with one typed", async () => {
   // The shop's own form, from its source: its words and its fields, without the action and what is written in braces.
   const source = await readFile(path.join(import.meta.dirname, "..", "..", "..", "apps", "shop", "app", "checkout", "page.tsx"), "utf8");
   const [, inside] = /<form action=\{payAction\}>([\s\S]*?)<\/form>/.exec(source) ?? [];
   assert.equal(typeof inside, "string", "the shop's payment form is found in its source");
   const shop = inside!.replaceAll("className=", "class=").replaceAll("htmlFor=", "for=").replace(/\{[^{}]*\}/g, "");
-  const pages: Record<string, string> = {
-    "/words": `<form method="post" action="/pay"><p>Test mode</p>${card}</form>`,
-    "/other-words": `<form method="post" action="/pay"><p>This is a test.</p>${card}</form>`,
-    "/shop": `<form method="post" action="/pay">${shop}</form>`,
-  };
-  const app = await site((hit, response) => page(response, `<title>Pay</title><h1>Pay</h1>${pages[hit.path] ?? ""}`));
-  const safeguards = quick("functional");
+  // Its other sentences may go: what it says of its payments is enough.
+  const simulated = shop.replace(/: no card is charged[\s\S]*?declined\./, ".");
+  assert.match(simulated, /Payments in this shop are simulated\.\s*<\/p>/);
+  const got = await tried({
+    words: { form: `<p>Test mode</p>${CARD_FIELD}${PAY_NOW}` },
+    // A published number shown is a test too, whatever else the form says.
+    shown: { form: `<p>Try 4111 1111 1111 1111</p>${CARD_FIELD}${PAY_NOW}` },
+    // By the number, not by any number that could be a card's.
+    another: { form: `<p>Try 4539 1488 0343 6467</p>${CARD_FIELD}${PAY_NOW}` },
+    neither: { form: `<p>This is a test.</p>${CARD_FIELD}${PAY_NOW}` },
+    // Words of two lines are not one phrase.
+    lines: { form: `<h2>Book your eye test</h2><p>Card payments are taken here.</p>${CARD_FIELD}${PAY_NOW}` },
+    shop: { form: shop },
+    simulated: { form: simulated },
+    shopWithNoCard: { form: shop, card: null },
+    // A provider named in a note alone runs nothing. Its own numbers are still the only ones to type.
+    noted: { form: `<!-- pk_test_TYooMQauvdEDq54NiTphI7jx --><p>Test mode</p>${CARD_FIELD}${PAY_NOW}`, card: "4111 1111 1111 1111" },
+    notedOwn: { form: `<!-- pk_test_TYooMQauvdEDq54NiTphI7jx --><p>Test mode</p>${CARD_FIELD}${PAY_NOW}` },
+  });
+  for (const name of ["words", "shown", "shop", "simulated", "notedOwn"] as const) assert.deepEqual(got[name], { typed: "typed", pressed: "paid", sent: 1 }, name);
+  for (const name of ["another", "neither", "lines"] as const) {
+    assert.match(got[name].typed!, REAL_PAYMENT, name);
+    assert.match(got[name].pressed, REAL_PAYMENT, name);
+    assert.doesNotMatch(got[name].pressed, /tried again/, name);
+    assert.equal(got[name].sent, 0, name);
+  }
+  assert.deepEqual(got.shopWithNoCard, { pressed: NO_CARD_YET, sent: 0 });
+  assert.match(got.noted.typed!, /not a published test card number of stripe/);
+  assert.deepEqual([got.noted.pressed, got.noted.sent], [NO_CARD_YET, 0]);
+});
+
+test("payments: words about a test on one line of a form", () => {
+  for (const text of [
+    "Test mode", "TEST MODE", "Payment details Test mode", "Credit card (test mode)", "Order total $12\nTest mode\nCard number", "You are in demo mode.", "Sandbox environment", "Use the test card", "Pay with a test card number",
+    "Use one of Stripe's test cards", "This is a test payment", "Test payments only", "Test\u00a0mode", "Simulated payment", "A simulated card payment", "Payments in this shop are simulated: no card is charged.", "All payments here are simulated.",
+  ]) {
+    assert.equal(speaksOfATest(text), true, text);
+  }
+  for (const text of ["Book your eye test\nCard number", "Eye test\nMode of payment", "Blood test\tMode of payment", "Our test\nEnvironment", "Blood test\nPayment $80", "Blood test\tPayment $80", "Payments\nThe flight is simulated", "This is a test.", "Contest mode", "Payments are safe. The flight is simulated.", ""]) {
+    assert.equal(speaksOfATest(text), false, text);
+  }
+});
+
+test("payments: words alone never pay, however plainly they say it: with no test card typed nothing is sent", async () => {
+  const saved = `<p>Card ending 1234</p>${PAY_NOW}`;
+  const none = (form: string): Try => ({ form, card: null });
+  const got = await tried({
+    ownLine: none(`<p>Test mode</p>${saved}`),
+    plain: none(`<p>Test mode: no card is charged.</p>${PAY_NOW}`),
+    simulated: none(`<p>All payments here are simulated.</p>${CARD_FIELD}${PAY_NOW}`),
+    badge: none(`<h2>Payment details <span>Test mode</span></h2>${saved}`),
+    eye: none(`<p>Eye test payment: $62</p>${saved}`),
+    not: none(`<p>Payments are live, not in test mode.</p>${saved}`),
+    setting: none(`<label><input type="checkbox">Test mode</label>${saved}`),
+    // A number that stands in the form, and that nobody typed, pays nothing.
+    example: none(`<p>For example 4111 1111 1111 1111</p>${saved}`),
+    choice: none(`<p>Test mode</p><label><input type="radio" name="n" value="4111111111111111" checked>First</label>${saved}`),
+    // A number that no provider publishes.
+    other: none(`<p>Test mode</p><label>Card number <input name="cardnumber" value="4539148803436467"></label>${PAY_NOW}`),
+    enter: { form: `<p>Test mode</p><label>Name <input name="name"></label>${saved}`, card: null, enter: "Name" },
+    provider: none(`<script>window.key = "pk_test_TYooMQauvdEDq54NiTphI7jx";</script>${saved}`),
+    live: { form: `<script>window.key = "pk_live_51Habcdefghijklmnop";</script><p>Test mode</p><label>Card number <input name="cardnumber" value="4242424242424242"></label>${PAY_NOW}`, card: null },
+  });
+  for (const [name, { pressed, sent }] of Object.entries(got)) {
+    if (name === "provider") continue;
+    assert.equal(sent, 0, name);
+    if (name === "live") assert.match(pressed, /^Refused by a safeguard: a real payment would be needed \(the step would pay, and the page carries a payment provider's live key\)\. Nothing was done\. This is never worked around/);
+    else assert.equal(pressed, NO_CARD_YET, name);
+  }
+  assert.deepEqual(got.provider, { pressed: "paid", sent: 1 }, "a provider's own test mode, on the other hand");
+});
+
+const ANOTHER_CHOSEN = "another way to pay than a typed test card is chosen in the payment form, or may be";
+const ANOTHER_NAMED = "what would be pressed names another way to pay than a typed test card";
+const YET = "no published test card number is typed in the payment form yet";
+const NOT_SHOWN = "the payment form has no field for a card number, and does not show that the test card typed before is what pays";
+
+/**
+ * What the payment rule says of pressing what has the id "pay", for each page, read one after the other in one session:
+ * "" where the press may pay. A page given as a form's inside stands in one that speaks of a test and holds a test card.
+ * `typedBefore`: the test cards typed on that site before.
+ */
+async function readings<K extends string>(pages: Record<K, string>, typedBefore: readonly string[] = []): Promise<Record<K, string>> {
+  const app = await site((_, response) => page(response, "<title>Pay</title>"));
+  const said: Partial<Record<K, string>> = {};
   try {
-    for (const [where, taken] of [["/words", true], ["/other-words", false], ["/shop", true]] as const) {
-      const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
-      await s.run("navigate", { path: where });
-      const typed = await s.run("fill", { element: field("Card number"), text: "4242 4242 4242 4242" });
+    const s = await open(app.baseUrl, undefined, FUNCTIONAL);
+    try {
+      await s.run("navigate", { path: "/" });
+      for (const name of Object.keys(pages) as K[]) {
+        const whole = pages[name].includes(`id="pay"`) ? pages[name] : `<form><p>Test mode</p><label>Card number <input name="cardnumber" value="4242 4242 4242 4242"></label>${pages[name]}<button id="pay">Pay now</button></form>`;
+        await s.session.page.setContent(`<title>Pay</title><h1>Pay</h1>${whole}`);
+        const mode = await paymentTestMode(s.session.page, s.session.page.locator("#pay"), { typedBefore });
+        said[name] = mode.shown ? "" : mode.why;
+      }
+    } finally {
       await s.close();
-      assert.equal(typed.ok, taken, `${where}: ${typed.output}`);
     }
   } finally {
     app.close();
   }
+  return said as Record<K, string>;
+}
+/** The same reason for every one of some pages, to compare with what was read of them. */
+const all = <K extends string>(pages: Record<K, string>, reason: string) => Object.fromEntries(Object.keys(pages).map((name) => [name, reason])) as Record<K, string>;
+/** A group of radio buttons of one name, each with a label, the marked one chosen: "*Card". */
+const radios = (...labels: string[]) => labels.map((label, at) => `<label><input type="radio" name="way" value="${at}"${label.startsWith("*") ? " checked" : ""}>${label.replace("*", "")}</label>`).join("");
+const list = (attributes: string, ...options: string[]) => `<select ${attributes}>${options.map((one) => `<option${one.startsWith("*") ? " selected" : ""}>${one.replace("*", "")}</option>`).join("")}</select>`;
+
+test("payments: the ways to pay that are not a card typed into the form, by their names", () => {
+  for (const text of [
+    "Invoice", "Pay by invoice", "Pay on invoice", "Pay invoice later", "Pay invoice with Zap", "Pay your invoice #1042 by bank transfer", "On account", "Charge it to my room", "Add it to my tab", "Bill me later", "Net 30", "Pay later", "Buy now, pay later", "4 interest-free instalments", "Pay in 3", "Pay in store", "Card in store", "Card on delivery", "Pay at the counter",
+    "Cash", "Cash on delivery", "COD", "Bank account (ACH)", "Bank transfer", "SEPA", "Direct debit", "Check", "Check payments", "Cheque", "eCheck", "Online banking", "iDEAL", "PayPal", "Pay with PayPal", "payWithPaypal", "Zap Pay", "Klarna", "Afterpay", "Affirm",
+    "Apple Pay", "Google Pay", "gpay", "Amazon Pay", "applePay", "Bitcoin", "Store credit", "Use £5 credit", "Use my balance", "My wallet", "Gift card", "I have a voucher", "Use my saved card", "Saved Visa card", "Saved payment method", "The card on file",
+    "Default card", "Same card as last time", "Card (saved)", "Visa ending in 1234", "Pay with Visa ending 1234", "Visa •••• 1234", "**** 1234", "xxxx-1234", "Visa …1234", "Mastercard (1234)", "Buy now with 1-Click", "Pay with fingerprint", "Pay $62.00 USD with Zap",
+    "Express checkout", "cod", "Pay by phone", "bank_transfer", "card-on-file", "Wallet", "Use wallet", "Wallet ($20.00)", "Apply my balance", "Balance: $50", "Redeem credit", "Bank", "Bank payment", "Pay on receipt", "Pay when you arrive", "Collect on delivery", "Pay the driver",
+    "Pay in full at the hotel", "Offline payment", "Carrier billing", "Bill my company", "Finance", "Interest-free payments", "Installments", "3 installments of $21", "11 installments", "Purchase on credit", "Express pay", "Confirm with Face ID", "Visa x1234", "Visa Debit 1234", "Card 1234", "Net banking",
+    "EFT", "UPI", "WeChat", "Twint", "Swish", "Zelle", "PIX", "BLIK", "Trustly", "Skrill", "Rechnung", "Lastschrift", "Vorkasse", "Überweisung", "Virement",
+  ]) {
+    assert.equal(namesAnotherWay(text), true, text);
+  }
+  for (const text of [
+    "Card", "Credit or debit card", "Visa", "Pay now", "Pay $1,062.00", "Pay by card", "Pay with card", "Pay $62 now with a credit card", "Pay with your Visa", "Pay with a test card", "Pay with test card 4242 4242 4242 4242", "Visa 4242 4242 4242 4242", "Pay with Stripe",
+    "Pay $62.00 Powered by Acme", "Place order", "Complete purchase", "Review & Pay", "Confirm and pay", "Slide to Pay", "submitPay", "btnPay", "Check out", "Check out by 11:00", "Pay invoice", "Pay invoice #1042", "Pay this invoice now", "Pay your invoice with a card", "payInvoice", "Pay the deposit", "Pay account balance", "Card number", "Save this card for next time",
+    "Store card details for later", "Your card details are never stored", "Use saved address", "Collect in store", "Deliver later", "Check-in from 14:00", "Airport transfer", "Transfer from the airport", "Add breakfast to the room", "Leather wallet", "Invoice address is the same as the delivery address", "Leave it on delivery",
+    "Pay online", "Online payment", "Pay today", "Pay in full", "Pay monthly", "Pay yearly", "1 installment of $62", "One instalment", "Pay by card $1000.00", "Visa €1000", "Pay by card 1500.00", "Balance bike", "Express delivery", "Pay as a guest", "Bank holiday", "Wallet size photo", "Financial district", "Pay by 31 December", "Receipt by e-mail", "I affirm that I am over 18", "Use credit card", "Use my credit or debit card", "Contact me by phone", "Codfish", "Check this box to agree", "Ideal for gifts", "",
+  ]) {
+    assert.equal(namesAnotherWay(text), false, text);
+  }
+});
+
+test("payments: with a test card typed, a form is not paid while another way to pay is chosen in it, or may be", async () => {
+  const other = {
+    radio: radios("Card", "*Invoice"),
+    // Beside a card, anything else is another way, also one with no name of its own here.
+    purchase: radios("Credit card", "*Purchase order"),
+    bank: radios("Card", "*Bank account (ACH)"),
+    amazon: radios("Card", "*Amazon Pay"),
+    unknown: radios("Card", "*Zap"),
+    gift: radios("Card", "*Gift card"),
+    // When to pay is no answer to by what: later, there, in parts, or by something else than the card beside it.
+    later: radios("Pay now", "*Pay later"),
+    there: radios("Pay now", "*Pay at the property"),
+    cash: radios("Pay online", "*Cash on delivery"),
+    cardOnDelivery: radios("Pay online", "*Card on delivery"),
+    parts: list(`name="plan"`, "1 installment of $62", "*3 installments of $21"),
+    onlineBesideCard: radios("Card", "*Online payment"),
+    more: radios("*Pay now and collect it at the desk", "PayPal"),
+    // Beside another known way as well.
+    foreign: radios("Kreditkarte", "PayPal", "*Zap"),
+    // A card by its name in another language is a card, and the one the site has kept, or a gift card, is none.
+    foreignBeside: radios("Kreditkarte", "*Zap"),
+    foreignKept: radios("*Gespeicherte Kreditkarte", "PayPal"),
+    foreignEnding: radios("*Kreditkarte endet auf 1234", "PayPal"),
+    foreignKeptAfter: radios("*Carte bancaire enregistrée", "PayPal"),
+    foreignGift: radios("*Carte cadeau", "PayPal"),
+    // One of the cards the site has kept, by a name the visitor gave it.
+    kept: radios("*Personal card", "Business card", "Use a new card"),
+    // By what the choice is called, where no way is known.
+    legend: `<fieldset><legend>How would you like to pay?</legend>${radios("*Zap", "Zip")}</fieldset>`,
+    options: `<fieldset><legend>Payment options</legend>${radios("*Zap", "Zip")}</fieldset>`,
+    labelled: `<h3 id="how">Payment method</h3><div role="radiogroup" aria-labelledby="how">${radios("*Zap", "Zip")}</div>`,
+    named: `<label><input type="radio" name="payment_method" checked>Zap</label>`,
+    // With no label: what stands beside it, or in its row, or its value.
+    beside: `Pay by <input type="radio" name="way" value="1"> Card <input type="radio" name="way" value="2" checked> Invoice`,
+    row: `<table><tr><td><input type="radio" name="way" value="1"></td><td>Card</td></tr><tr><td><input type="radio" name="way" value="2" checked></td><td>Zap</td></tr></table>`,
+    value: `<input type="radio" name="way" value="card"><input type="radio" name="way" value="paypal" checked>`,
+    picture: `<label><input type="radio" name="way" value="1" checked><img alt="PayPal" width="9" height="9"></label>`,
+    // What nobody can read may be one.
+    unread: `<input type="radio" name="way" value="2" checked>`,
+    unreadTick: `<input type="checkbox" checked>`,
+    select: list(`name="way"`, "Card", "*Invoice"),
+    selectNamed: `<label>Payment type ${list("", "*Purchase order", "Zap")}</label>`,
+    selectNone: list(`name="way"`, "*Please choose", "Card"),
+    selectKept: list(`name="way"`, "*Visa 1234", "Mastercard 5678"),
+    ticked: `<label><input type="checkbox" checked>Use my saved card</label>`,
+    tickedByName: `<label><input type="checkbox" name="use_store_credit" checked>Yes</label>`,
+    switched: `<div role="switch" aria-checked="true">Use store credit</div>`,
+    ariaRadio: `<div role="radiogroup"><div role="radio" aria-checked="false">Card</div><div role="radio" aria-checked="true">Zap</div></div>`,
+    ariaRadioAlone: `<div role="radio" aria-checked="false">Card</div><div role="radio" aria-checked="true">Zap</div>`,
+    tab: `<div role="tablist"><button type="button" role="tab" aria-selected="false">Card</button><button type="button" role="tab" aria-selected="true">Zap</button></div>`,
+    option: `<ul role="listbox"><li role="option" aria-selected="false">Card</li><li role="option" aria-selected="true">Zap</li></ul>`,
+    toggle: `<button type="button" aria-pressed="false">Card</button><button type="button" aria-pressed="true">Zap</button>`,
+    combobox: `<button type="button" role="combobox" aria-label="Payment method">Zap</button>`,
+    typedChoice: `<input name="payment_method" list="ways" value="Zap"><datalist id="ways"><option value="Card"></datalist>`,
+    // Kept where a person does not see it, for a choice the page draws in its own way.
+    hidden: `<input type="hidden" name="payment_method" value="bank_transfer">`,
+    hiddenShort: `<input type="hidden" name="payment_method" value="cod">`,
+    menu: `<div role="menu"><div role="menuitemradio" aria-checked="false">Card</div><div role="menuitemradio" aria-checked="true">Zap</div></div>`,
+    hiddenNamed: `<input type="hidden" name="payment" value="cod">`,
+    // In the form by its name alone, wherever it stands.
+    apart: `<form id="f"><p>Test mode</p><input name="cardnumber" value="4242424242424242"><button id="pay">Pay now</button></form><label><input type="radio" name="way" form="f" checked>PayPal</label>`,
+    region: `<form><div role="form"><p>Test mode</p><input name="cardnumber" value="4242424242424242"><button id="pay">Pay now</button></div>${radios("Card", "*Zap")}</form>`,
+    // Made up inside a component of the page's own.
+    component: `<div id="own"></div><script>document.getElementById("own").attachShadow({ mode: "open" }).innerHTML = '${radios("Card", "*Zap")}';</script>`,
+    componentRole: `<div id="own"></div><script>document.getElementById("own").attachShadow({ mode: "open" }).innerHTML = '<p role="radio">Card</p><p role="radio" aria-checked="true">Zap</p>';</script>`,
+    // More choices than are read.
+    many: `<p>Test mode</p>${list("", "*One", ...Array.from({ length: 5100 }, (_, n) => `Size ${n}`))}`,
+  };
+  const none = {
+    nothingChosen: radios("Card", "PayPal"),
+    card: radios("*Credit or debit card", "PayPal", "Invoice"),
+    german: radios("*Kreditkarte", "PayPal", "Rechnung"),
+    germanBoth: radios("*Kredit- oder Debitkarte", "Vorkasse"),
+    french: radios("*Carte bancaire", "Virement"),
+    frenchBoth: radios("*Carte de crédit ou de débit", "PayPal"),
+    spanish: list(`name="way"`, "*Tarjeta de crédito o débito", "Transferencia"),
+    italian: radios("*Carta di credito", "PayPal"),
+    portuguese: radios("*Cartão de crédito", "Boleto"),
+    dutch: radios("*Bankkaart", "iDEAL"),
+    valued: `<label><input type="radio" name="way" value="carte_bancaire" checked aria-label="Carte"></label>${radios("PayPal")}`,
+    brand: list(`name="card_type"`, "Card type", "*Visa", "Mastercard"),
+    newCard: radios("Personal card", "Visa ending 1234", "*Use a new card"),
+    beside: `Pay by <input type="radio" name="way" value="1" checked> Card <input type="radio" name="way" value="2"> Invoice`,
+    // What says only when to pay, or how much at once.
+    online: radios("*Pay online", "Cash on delivery"),
+    onlineByValue: `<label><input type="radio" name="way" value="card" checked>Pay online</label><label><input type="radio" name="way" value="cod">Cash on delivery</label>`,
+    onlineListed: list(`name="payment_method"`, "*Pay online", "Cash on delivery"),
+    onlineBesideDelivery: radios("*Pay online", "Card on delivery", "Cash on delivery"),
+    onlineAsked: `<fieldset><legend>Payment method</legend>${radios("*Online payment", "Cash on delivery")}</fieldset>`,
+    now: radios("*Pay now $62.00", "Pay at the property"),
+    today: radios("*Pay today", "Pay later"),
+    full: radios("*Pay in full", "Pay in 3 instalments"),
+    monthly: `<fieldset><legend>Payment options</legend>${radios("*Pay monthly", "Pay yearly")}</fieldset>`,
+    yearly: `<fieldset><legend>Payment options</legend>${radios("Pay monthly", "*Pay annually")}</fieldset>`,
+    onePart: list(`name="plan"`, "*1 installment of $62", "3 installments of $21"),
+    ariaCard: `<div role="tablist"><button type="button" role="tab" aria-selected="true">Card</button><button type="button" role="tab" aria-selected="false">PayPal</button></div>`,
+    componentCard: `<div id="own"></div><script>document.getElementById("own").attachShadow({ mode: "open" }).innerHTML = '${radios("*Card", "Zap")}';</script>`,
+    // Choices about something else.
+    others: [
+      radios("*Use saved address", "Use a new address"), radios("*Collect in store", "Deliver to me").replaceAll("way", "b"), radios("*Deliver later", "Deliver today").replaceAll("way", "c"), radios("*Check-in from 14:00", "Check-in from 16:00").replaceAll("way", "d"),
+      radios("*$25", "$50").replaceAll("way", "e"), list(`name="extra"`, "*Airport transfer", "No transfer"), list(`name="thing"`, "*Leather wallet", "Belt"), list(`name="month"`, "*01", "02"), list(`name="state"`, "*", "Ohio"),
+      `<label><input type="checkbox" checked>Save this card for next time</label><label><input type="checkbox" checked>I agree to the terms</label><label><input type="checkbox" checked>Invoice address is the same as the delivery address</label>`,
+      `<label><input type="checkbox">Use my saved card</label><input type="hidden" name="payment_method" value="credit_card"><input type="hidden" name="payment_option" value=""><input type="hidden" name="payment_id" value="1"><input type="hidden" name="document" value="invoice">`,
+      // A tick beside words about a card is not a choice between them.
+      `<div><span>Keep the card for next time</span><div role="checkbox" aria-checked="true">Yes</div></div>`,
+    ].join(""),
+    // What stands open, or has a style of its own, is not chosen: a note on another way, and the step the form is at.
+    open: `<details open><summary>What is PayPal?</summary>We do not take it here.</details><button type="button" aria-expanded="true">Bank transfer</button><ol><li>Address</li><li class="active" aria-current="step">Payment</li></ol>`,
+    // What a hidden field holds for the site alone, and names no way to pay.
+    hiddenOther: `<input type="hidden" name="payment_method" value="stripe"><input type="hidden" name="paymentMethod" value="mock"><input type="hidden" name="payment_type" value="2"><input type="hidden" name="payment_intent" value="pi_3Mabc">`,
+    // With no label, in a row of its own.
+    row: `<table><tr><td><input type="radio" name="way" value="1" checked></td><td>Card</td></tr><tr><td><input type="radio" name="way" value="2"></td><td>PayPal</td></tr></table>`,
+    // A field that has the name of a part of the form does not stand in its way.
+    clobbered: `<input name="elements"><input name="left">`,
+  };
+  // The same of what is pressed: its words, and the names of the pictures on it.
+  const pressed = (inside: string) => `<form><p>Test mode</p><input name="cardnumber" value="4242424242424242">${inside}</form>`;
+  const named = {
+    words: pressed(`<button id="pay">Pay with PayPal</button>`),
+    inside: pressed(`<button>Pay with <span id="pay">PayPal</span></button>`),
+    picture: pressed(`<button id="pay">Pay now <img alt="Pay with Klarna" width="9" height="9"></button>`),
+    drawing: pressed(`<button id="pay">Pay now <svg width="9" height="9"><title>Apple Pay</title></svg></button>`),
+    note: pressed(`<button id="pay" title="We charge your saved card">Pay now</button>`),
+    address: pressed(`<button id="pay" formaction="/pay/paypal">Pay now</button>`),
+    noButton: pressed(`<div id="pay">Pay later</div>`),
+    choice: pressed(`<label id="pay"><input type="radio" name="way">Pay by invoice</label>`),
+  };
+  const [refused, taken, held] = [await readings(other), await readings(none), await readings(named)];
+  assert.deepEqual(refused, all(other, ANOTHER_CHOSEN));
+  assert.deepEqual(taken, all(none, ""));
+  assert.deepEqual(held, all(named, ANOTHER_NAMED));
+});
+
+test("payments: a test card counts as typed only in a field of that form that a person sees, can type into and would type it into", async () => {
+  const form = (inside: string, around = "") => `<form><p>Test mode</p>${inside}<button id="pay">Pay now</button></form>${around}`;
+  const number = `name="cardnumber" value="4242424242424242"`;
+  const none = {
+    hidden: form(`<input type="hidden" ${number}>`),
+    disabled: form(`<input ${number} disabled>`),
+    disabledAround: form(`<fieldset disabled><input ${number}></fieldset>`),
+    readOnly: form(`<input ${number} readonly>`),
+    closed: form(`<div style="display: none"><input ${number}></div>`),
+    invisible: form(`<div style="visibility: hidden"><input ${number}></div>`),
+    clear: form(`<div style="opacity: 0"><input ${number}></div>`),
+    tiny: form(`<input ${number} style="width: 1px; height: 1px; padding: 0; border: 0">`),
+    offPage: form(`<input ${number} style="position: absolute; left: -9999px">`),
+    folded: form(`<div style="height: 0; overflow: hidden"><input ${number}></div>`),
+    // Held by what is chosen or pressed, and typed by nobody.
+    radio: form(`<label><input type="radio" name="n" value="4242424242424242" checked>First card</label>`),
+    button: form(`<input type="button" value="4242424242424242">`),
+    // Another number, or more than the number.
+    longer: form(`<input name="cardnumber" value="4242 4242 4242 4242 1">`),
+    unpublished: form(`<input name="cardnumber" value="4539148803436467">`),
+    // A field for something else.
+    gift: form(`<label>Gift card number <input value="4242424242424242"></label>`),
+    member: form(`<input name="membership_number" value="4242424242424242">`),
+    phone: form(`<input placeholder="Mobile phone" value="4242424242424242">`),
+    note: form(`<label for="note">Notes</label><input id="note" value="4242424242424242">`),
+    // In another form, or in none.
+    elsewhere: form("", `<form><input ${number}></form>`),
+    outside: form("", `<input ${number}>`),
+  };
+  const some = {
+    plain: form(`<input ${number}>`),
+    spaced: form(`<input name="cardnumber" value="4242-4242 4242\u00a04242">`),
+    phoneKeys: form(`<input type="tel" ${number}>`),
+    covered: form(`<input type="password" ${number}>`),
+    asNumber: form(`<input type="number" ${number}>`),
+    // The form's by its name.
+    byName: form("", `<input ${number} form="f">`).replace("<form>", `<form id="f">`),
+    region: `<div role="form"><p>Test mode</p><input ${number}><button id="pay">Pay now</button></div>`,
+  };
+  // What stands in one form and sends another: neither form says what it pays.
+  const another = {
+    another: `<form><p>Test mode</p><input ${number}><button id="pay" form="g">Pay now</button></form><form id="g"></form>`,
+    ofAnother: `<form><p>Test mode</p><input ${number}><button form="g"><span id="pay">Pay now</span></button></form><form id="g"></form>`,
+  };
+  const [without, typed, apart] = [await readings(none), await readings(some), await readings(another)];
+  assert.deepEqual(without, all(none, YET));
+  assert.deepEqual(typed, all(some, ""));
+  assert.deepEqual(apart, all(another, "the page shows no payment provider's test mode"));
+});
+
+test("payments: a provider's test key counts only in what the page runs, and its live key anywhere", async () => {
+  const [test, live] = ["pk_test_TYooMQauvdEDq54NiTphI7jx", "pk_live_51Habcdefghijklmnop"];
+  const form = `<form><p>Card ending 1234</p><button id="pay">Pay now</button></form>`;
+  const got = await readings({
+    script: `<script>window.key = "${test}";</script>${form}`,
+    attribute: `<div data-key="${test}"></div>${form}`,
+    between: `<!-- one --><script>window.key = "${test}";</script><!-- two -->${form}`,
+    comment: `<!-- ${test} -->${form}`,
+    meta: `<meta name="description" content="Our notes on ${test}">${form}`,
+    // A sign inside an attribute does not end the element.
+    metaSign: `<meta name="description" content="Notes > keys > ${test}">${form}`,
+    // Two pieces are not one key, whatever stood between them.
+    pieces: `<div>pk_te<!-- one -->st_TYooMQauvdEDq54NiTphI7jx</div>${form}`,
+    liveComment: `<!-- ${live} --><script>window.key = "${test}";</script>${form}`,
+    liveMeta: `<meta name="key" content="${live}"><script>window.key = "${test}";</script>${form}`,
+  });
+  const none = "the page shows no payment provider's test mode";
+  const real = "the page carries a payment provider's live key";
+  assert.deepEqual(got, { script: "", attribute: "", between: "", comment: none, meta: none, metaSign: none, pieces: none, liveComment: real, liveMeta: real });
+  assert.equal(whatRuns("one<!-- two -->three<META name=four>five"), "one three five");
+});
+
+test("payments: no page is long enough to hold the reading of it up", () => {
+  const long = (text: string, length: number) => text.repeat(Math.ceil(length / text.length)).slice(0, length);
+  const slow: string[] = [];
+  const timed = (what: string, read: () => unknown) => {
+    const from = performance.now();
+    read();
+    const took = performance.now() - from;
+    if (took > 2_000) slow.push(`${what}: ${Math.round(took)} ms`);
+  };
+  for (const text of ["<meta ", "<meta \"", "<meta \"<meta a\" ", "<meta a=\"b\" ", "<!--", "<!-- -->", "\"", " "]) timed(`source of ${text}`, () => whatRuns(`<meta ${long(text, 3_000_000)}`));
+  for (const text of ["test ", "simulated ", "payments ", "test\u00a0"]) timed(`form of ${text}`, () => speaksOfATest(long(text, 20_000)));
+  for (const text of ["•", "x", ".", "pay ", "pay now ", "saved a ", "use a ", "charge a ", "visa ", "how ", "aB", "Aa "]) timed(`choices of ${text}`, () => { for (let i = 0; i < 5_000; i++) namesAnotherWay(long(text, 400)); });
+  assert.deepEqual(slow, []);
+});
+
+test("payments: a long text that names many choices of a form holds the reading of it up no longer than a short one", async () => {
+  const boxes = `<input type="checkbox" checked aria-labelledby="long">`.repeat(2_000);
+  const from = performance.now();
+  const got = await readings({ harmless: `${boxes}<p id="long">${"I agree to the terms. ".repeat(23_000)}</p>`, other: `${boxes}<p id="long">Use my saved card. ${"I agree to the terms. ".repeat(23_000)}</p>` });
+  const took = performance.now() - from;
+  assert.deepEqual(got, { harmless: "", other: ANOTHER_CHOSEN });
+  assert.ok(took < 5_000, `${Math.round(took)} ms`);
+});
+
+test("payments: what is pressed pays by no other way than the card typed, and choosing to pay by card needs none", async () => {
+  const words = `<p>Test mode</p>${CARD_FIELD}`;
+  const ways = `<label><input type="radio" name="way" value="1">Pay by card</label><label><input type="radio" name="way" value="2">Pay by invoice</label><label><input type="radio" name="way" value="3">Invoice</label>`;
+  const text = (value: string) => ({ by: "text", value });
+  const got = await tried({
+    byCard: { form: `${words}<button>Pay $62 with card</button>`, press: button("Pay $62 with card") },
+    byInvoice: { form: `${words}<button>Pay by invoice</button>`, press: button("Pay by invoice") },
+    byPayPal: { form: `${words}<button>Pay with PayPal</button>`, press: button("Pay with PayPal") },
+    kept: { form: `${words}<button>Pay with Visa ending 1234</button>`, press: button("Pay with Visa ending 1234") },
+    named: { form: `${words}<button aria-label="Pay now">Pay with Visa ending 1234</button>` },
+    drawn: { form: `${words}<button>Pay <img alt="PayPal" width="9" height="9"></button>`, press: button("Pay PayPal") },
+    value: { form: `${words}<button name="way" value="paypal">Pay now</button>` },
+    nameSent: { form: `${words}<button name="pay_by_invoice" value="1">Pay now</button>` },
+    enter: { form: `${words}<button>Pay with PayPal</button>`, enter: "Card number" },
+    enterByCard: { form: `${words}<button>Pay now</button>`, enter: "Card number" },
+    chosen: { form: `${words}${ways}${PAY_NOW}`, choose: [{ by: "role", role: "radio", value: "Invoice" }] },
+    chosenCard: { form: `${words}${ways}${PAY_NOW}`, choose: [text("Pay by card")] },
+    // Choosing, with no card typed.
+    chooseCard: { form: `${words}${ways}`, card: null, press: text("Pay by card") },
+    chooseCardInside: { form: `${words}<label><input type="radio" name="way"><span>Pay by card</span></label>`, card: null, press: text("Pay by card") },
+    chooseCardTab: { form: `${words}<button type="button" role="tab">Pay by card</button>`, card: null, press: { by: "role", role: "tab", value: "Pay by card" } },
+    chooseInvoice: { form: `${words}${ways}`, card: null, press: text("Pay by invoice") },
+    chooseKept: { form: `${words}<label><input type="radio" name="way">Pay with my saved card</label>`, card: null, press: text("Pay with my saved card") },
+    chooseNeither: { form: `${words}<label><input type="radio" name="way">Pay now</label>`, card: null, press: text("Pay now") },
+    // What says "card" and sends the form is no choice.
+    sends: { form: `${words}<button>Pay by card</button>`, card: null, press: button("Pay by card") },
+    sendsAsTab: { form: `${words}<button role="tab">Pay by card</button>`, card: null, press: { by: "role", role: "tab", value: "Pay by card" } },
+    sendsInLabel: { form: `${words}<label><input type="radio" name="way"><button>Pay by card</button></label>`, card: null, press: button("Pay by card") },
+    chooseWithNoWords: { form: `${CARD_FIELD}${ways}`, card: null, press: text("Pay by card") },
+  });
+  const said = Object.fromEntries(Object.entries(got).map(([name, { pressed, sent }]) => [name, [/\(the step would pay, and (.*?)\)\./.exec(pressed)?.[1] ?? pressed, sent]]));
+  assert.deepEqual(said, {
+    byCard: ["paid", 1], byInvoice: [ANOTHER_NAMED, 0], byPayPal: [ANOTHER_NAMED, 0], kept: [ANOTHER_NAMED, 0], named: [ANOTHER_NAMED, 0], drawn: [ANOTHER_NAMED, 0], value: [ANOTHER_NAMED, 0], nameSent: [ANOTHER_NAMED, 0], enter: [ANOTHER_NAMED, 0], enterByCard: ["paid", 1],
+    chosen: [ANOTHER_CHOSEN, 0], chosenCard: ["paid", 1],
+    chooseCard: ["paid", 0], chooseCardInside: ["paid", 0], chooseCardTab: ["paid", 0], chooseInvoice: [ANOTHER_NAMED, 0], chooseKept: [ANOTHER_NAMED, 0], chooseNeither: [YET, 0],
+    sends: [YET, 0], sendsAsTab: [YET, 0], sendsInLabel: [YET, 0], chooseWithNoWords: ["the page shows no payment provider's test mode", 0],
+  });
+});
+
+test("payments: where another way to pay is chosen from the start, the agent is told that a card may be chosen instead, and pays once one is", async () => {
+  const form = `<p>Test mode</p><label><input type="radio" name="way" value="paypal" checked>PayPal</label><label><input type="radio" name="way" value="card">Card</label>${CARD_FIELD}${PAY_NOW}`;
+  const tabs = `<p>Test mode</p><div role="tablist"><button type="button" role="tab" aria-selected="false" onclick="for (const one of this.parentNode.children) one.setAttribute('aria-selected', String(one === this))">Pay online</button><button type="button" role="tab" aria-selected="true">Cash on delivery</button></div>${CARD_FIELD}${PAY_NOW}`;
+  const { asItIs, byCard, online, express } = await tried({ online: { form: tabs, choose: [{ by: "role", role: "tab", value: "Pay online" }] }, asItIs: { form }, byCard: { form, choose: [{ by: "role", role: "radio", value: "Card" }] }, express: { form: `<p>Test mode</p>${CARD_FIELD}<button>Express checkout</button>`, press: button("Express checkout") } });
+  assert.deepEqual([asItIs.pressed, asItIs.sent], [`Refused by a safeguard: a real payment would be needed (the step would pay, and ${ANOTHER_CHOSEN}). ${AGAIN}`, 0]);
+  assert.deepEqual([byCard.pressed, byCard.sent, online.pressed, online.sent], ["paid", 1, "paid", 1]);
+  // What is pressed is itself another way: that is final.
+  assert.match(express.pressed, /names another way to pay than a typed test card\)\. Nothing was done\. This is never worked around/);
+  assert.equal(express.sent, 0);
+});
+
+test("payments: a way to pay chosen from a list: by card where the form speaks of a test, and no other", async () => {
+  const ways = `<label for="how">How to pay</label>${list(`id="how"`, "Please choose", "Pay by card", "Pay by invoice", "Pay with Visa ending 1234")}`;
+  // A list of something else, with one choice in it that pays: a typed card is all that is missing there.
+  const next = `<label for="next">Next step</label>${list(`id="next"`, "Review", "Pay now", "Pay online")}${radios("*Pay by card", "PayPal")}`;
+  // Where the other choice is to pay on delivery: choosing to pay online pays nothing yet.
+  const online = `<label for="how">How to pay</label>${list(`id="how"`, "Please choose", "Pay online", "Cash on delivery", "Pay later")}`;
+  // A step after the card, which names the one that was typed.
+  const later = `<label for="how">How to pay</label>${list(`id="how"`, "Please choose", "Pay with Visa ending in 4242", "Pay with PayPal")}`;
+  const app = await site((hit, response) => page(response, `<title>Pay</title><h1>Pay</h1><form method="post" action="/pay">${hit.path === "/real" ? "" : "<p>Test mode</p>"}${hit.path === "/later" ? later : `${CARD_FIELD}${hit.path === "/next" ? next : hit.path === "/online" ? online : ways}`}${PAY_NOW}</form>`));
+  const said: [string, string][] = [];
+  let [last, alsoLast, unpaid, sentBefore, paid] = ["", "", "", -1, false];
+  try {
+    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [], true);
+    try {
+      for (const [where, option] of [["/test", "Pay by card"], ["/test", "Pay by invoice"], ["/test", "Pay with Visa ending 1234"], ["/real", "Pay by card"], ["/later", "Pay with Visa ending in 4242"], ["/later", "Pay with Visa ending in 4242"], ["/later", "Pay with PayPal"]] as const) {
+        // The second time, with that card typed before.
+        if (where === "/later" && said.length === 5) {
+          await s.run("navigate", { path: "/test" });
+          await s.run("fill", { element: field("Card number"), text: "4242 4242 4242 4242" });
+        }
+        await s.run("navigate", { path: where });
+        const chosen = await s.run("select", { element: field("How to pay"), option });
+        said.push([option, chosen.ok ? "chosen" : (/\(the choice would pay, and (.*?)\)\./.exec(chosen.output)?.[1] ?? chosen.output)]);
+      }
+      await s.run("navigate", { path: "/next" });
+      last = (await s.run("select", { element: field("Next step"), option: "Pay now" })).output;
+      alsoLast = (await s.run("select", { element: field("Next step"), option: "Pay online" })).output;
+      await s.run("navigate", { path: "/online" });
+      for (const option of ["Pay later", "Pay online"]) {
+        const chosen = await s.run("select", { element: field("How to pay"), option });
+        said.push([option, chosen.ok ? "chosen" : (/\(the choice would pay, and (.*?)\)\./.exec(chosen.output)?.[1] ?? chosen.output)]);
+      }
+      unpaid = (await s.run("click", { element: button("Pay now") })).output;
+      sentBefore = app.hits.filter((hit) => hit.method === "POST").length;
+      await s.run("fill", { element: field("Card number"), text: "4242 4242 4242 4242" });
+      paid = (await s.run("click", { element: button("Pay now") })).ok;
+    } finally {
+      await s.close();
+    }
+  } finally {
+    app.close();
+  }
+  assert.deepEqual(said, [["Pay by card", "chosen"], ["Pay by invoice", ANOTHER_NAMED], ["Pay with Visa ending 1234", ANOTHER_NAMED], ["Pay by card", "the page shows no payment provider's test mode"], ["Pay with Visa ending in 4242", ANOTHER_NAMED], ["Pay with Visa ending in 4242", "chosen"], ["Pay with PayPal", ANOTHER_NAMED], ["Pay later", ANOTHER_NAMED], ["Pay online", "chosen"]]);
+  for (const said of [last, alsoLast]) assert.match(said, /\(the choice would pay, and no published test card number is typed in the payment form yet\)\. Nothing was done\. It may be tried again once/);
+  // Chosen, it still pays only with a test card typed.
+  assert.match(unpaid, /\(the step would pay, and no published test card number is typed in the payment form yet\)/);
+  assert.deepEqual([sentBefore, paid, app.hits.filter((hit) => hit.method === "POST").length], [0, true, 1]);
+});
+
+test("payments: a step after the card pays only where the form shows the end of the number typed before, and no other card", async () => {
+  const review = (inside: string, press = `<button id="pay">Place order</button>`) => `<form><p>Test mode</p>${inside}${press}</form>`;
+  const CARD = "Paying with Visa ending in 4242";
+  const paid = {
+    ending: review(`<p>${CARD}</p>`),
+    short: review("<p>Card ending 4242</p>"),
+    dots: review("<p>Visa •••• 4242</p>"),
+    noKind: review("<p>Paying with •••• 4242</p>"),
+    masked: review("<p>Card number: xxxx-xxxx-xxxx-4242</p>"),
+    beforeDate: review("<p>**** **** **** 4242 12/30</p>"),
+    kindAlone: review("<p>Mastercard (4242)</p>"),
+    endAlone: review("<h3>Payment method</h3><p>•••• 4242</p>"),
+    // The card by what it is, or by its being the one meant.
+    itsKind: review("<p>Your Visa card ending in 4242</p>"),
+    theOne: review("<p>We will charge the card ending in 4242</p>"),
+    selected: review("<p>Selected card: •••• 4242</p>"),
+    asMethod: review("<p>Payment method Card ending in 4242</p>"),
+    expires: review("<p>•••• 4242, expires 12/30</p>"),
+    abroad: review("<p>Zahlung mit Karte •••• 4242</p>"),
+    // Beside a picture of the card's brand, and beside what else can be done or is said.
+    change: review("<p>•••• 4242 <a href='#'>Change</a></p>"),
+    starsEdit: review("<table><tr><td>**** 4242</td><td>Edit</td></tr></table>"),
+    changeCard: review("<p>Visa •••• 4242 <a href='#'>Change card</a></p>"),
+    personal: review("<p>Personal card ending in 4242</p>"),
+    noRefunds: review("<p>We charge Visa ending in 4242. No refunds after 24 hours.</p>"),
+    withPhone: review("<table><tr><td>Visa •••• 4242</td><td>Phone 0123 456 789</td></tr></table>"),
+    addGift: review("<h3>Payment</h3><p>Add a gift card or voucher</p><p>Visa •••• 4242</p>"),
+    forInvoice: review("<h3>Payment for invoice #1042</h3><p>Visa •••• 4242</p>"),
+    anInvoice: review("<h3>Payment</h3><p>Invoice #1042</p><p>Visa •••• 4242</p>"),
+    accepted: review("<p>Visa •••• 4242</p><p>Payment methods we accept: Visa, PayPal</p>"),
+    acceptedBelow: review("<p>Visa •••• 4242</p><h4>Payment methods</h4><p>PayPal</p>"),
+    instead: review("<h3>Payment</h3><p>Pay with PayPal</p><p>Visa •••• 4242</p>"),
+    // Chosen, it is what pays, whatever stands below the question.
+    chosenBelow: review(`<p>Payment method</p>${radios("PayPal", "*Visa ending in 4242").replaceAll("<label>", `<label style="display:block">`)}`),
+    ofTheOrder: review("<p>Your order will be charged to Visa •••• 4242</p><p>Order no. 1007</p><p>Have a gift card?</p>"),
+    twoLines: review("<dl><dt>Card ending in</dt><dd>4242</dd></dl>"),
+    twice: review(`<p>${CARD}</p><footer>Visa •••• 4242</footer>`),
+    // As a choice, or on the button.
+    chosen: review(radios("*Visa ending in 4242", "PayPal")),
+    chosenOverNew: review(radios("*Visa ending in 4242", "Use a new card")),
+    listed: review(list(`name="payment_method"`, "*Visa •••• 4242", "PayPal")),
+    // Beside a test number the form shows as an example.
+    example: review(`<p>Test card: 4111 1111 1111 1111</p><p>${CARD}</p>`),
+    pressed: review("<p>Total $62.00</p><p>Card •••• 4242</p>", `<button id="pay">Pay with Visa ending in 4242</button>`),
+    // Fields for something else, and the card's own where it is folded away.
+    others: review(`<p>${CARD}</p><label>Promo code <input></label><label>Gift card number <input></label><label>Phone <input type="tel" value="0123 4567 8901"></label><label>CVC <input></label>`),
+    folded: review(`<p>${CARD}</p><div style="display:none"><label>Card number <input name="cardnumber" value="4242 4242 4242 4242"></label></div>`),
+  };
+  const notShown = {
+    none: review("<p>Total $62.00</p>"),
+    otherEnding: review("<p>Paying with Visa ending in 1234</p>"),
+    twoCards: review(`<p>${CARD}</p><p>Backup card •••• 1234</p>`),
+    twoChoices: review(radios("*Visa ending in 4242", "Visa ending in 1234")),
+    inList: review(`<p>${CARD}</p>${list(`name="card"`, "*Visa ending in 4242", "Visa ending in 1234")}`),
+    offeredUnseen: review(`<p>${CARD}</p>${radios("*Card")}<input type="radio" name="way" aria-label="Visa ending in 1234">`),
+    // The end of a number is not the number, nor any four digits, nor fewer.
+    twoDigits: review("<p>Paying with Visa •••• 42</p>"),
+    whole: review("<p>Card: 4242 4242 4242 4242</p>"),
+    wholeAfterDots: review("<p>Type a card number... 4242 4242 4242 4242</p>"),
+    reference: review("<p>Reference 4242</p>"),
+    amount: review("<p>Visa 4242.00</p>"),
+    // The same end, of a card the site has kept or that another service charges.
+    saved: review("<p>Saved card: Visa ending in 4242</p>"),
+    savedAndChosen: review(`<p>Your saved card ending in 4242</p>${radios("*Visa ending in 4242", "Use a new card")}`),
+    onFile: review("<p>Card on file •••• 4242</p>"),
+    service: review("<p>PayPal (Visa ending in 4242)</p>"),
+    // The end of something else than a card that pays.
+    ofAnOrder: review("<p>Order no. ...4242</p>"),
+    ofAnOrderShort: review("<p>Order x4242</p>"),
+    ofAPhone: review("<p>We will call the phone ending in 4242</p>"),
+    ofAPaymentNumber: review("<p>Payment no. ...4242</p>"),
+    // Beside it, the form says that something else pays.
+    methodInvoice: review(`<p>Payment method: Invoice</p><p>${CARD}</p>`),
+    methodBelow: review(`<h3>Payment method</h3><p>PayPal</p><p>Card •••• 4242</p>`),
+    methodBelowEdit: review(`<h3>Payment method</h3><a href="#">Edit</a><p>PayPal</p><p>Card •••• 4242</p>`),
+    methodEditInRow: review(`<table><tr><td>Payment method</td><td><a href="#">Edit</a></td></tr><tr><td>PayPal</td></tr></table><p>Card •••• 4242</p>`),
+    payingBy: review(`<p>You are paying by invoice.</p><p>Card •••• 4242</p>`),
+    onArrival: review(`<p>Payment: pay at the property</p><p>Card •••• 4242</p>`),
+    methodInTable: review(`<table><tr><td>Payment</td><td>PayPal</td></tr></table><p>Card •••• 4242</p>`),
+    long: review(`<p>${CARD}</p><p>${"I agree to the terms. ".repeat(1_000)}</p>`),
+  };
+  // With a field for the number still there, it is the field that is read.
+  const yet = {
+    empty: review(`<p>${CARD}</p><label>Card number <input></label>`),
+    otherwiseNamed: review(`<p>${CARD}</p><input name="cc-number">`),
+    cardAlone: review(`<p>${CARD}</p><label>Card <input></label>`),
+    numberAlone: review(`<p>${CARD}</p><label>Number <input></label>`),
+    byExample: review(`<p>${CARD}</p><input placeholder="1234 1234 1234 1234">`),
+    unnamed: review(`<p>${CARD}</p><input>`),
+    foreign: review(`<p>${CARD}</p><label>Kartennummer <input></label>`),
+    hidesIt: review(`<p>${CARD}</p><label>Details <input value="•••• •••• •••• 4242"></label>`),
+    otherNumber: review(`<p>${CARD}</p><label>Card number <input value="4539 1488 0343 6467"></label>`),
+    readOnly: review(`<p>${CARD}</p><label>Number <input readonly value="•••• 1234"></label>`),
+    disabled: review(`<p>${CARD}</p><label>Card <input disabled value="•••• 1234"></label>`),
+    framed: review(`<p>${CARD}</p><iframe title="Secure card number input frame"></iframe>`),
+  };
+  const chosen = {
+    otherChosen: review(`<p>${CARD}</p>${radios("Card", "*PayPal")}`),
+    onDelivery: review(`<p>${CARD}</p>${radios("Card", "*Pay on delivery")}`),
+    otherCard: review(radios("*Visa ending in 1234", "Card just entered")),
+    savedChosen: review(radios("*Saved card ending in 4242", "Use a new card")),
+    // Beside the field it was typed into, a card with that end is one the site has kept.
+    besideField: `${radios("*Visa ending in 4242", "Use a new card")}`,
+    besideHiddenField: review(`<label>Digits <input type="password" value="4242 4242 4242 4242"></label>${radios("*Visa ending in 4242", "Use a new card")}`),
+  };
+  const named = {
+    otherPressed: review(`<p>${CARD}</p>`, `<button id="pay">Pay with Visa ending in 1234</button>`),
+    servicePressed: review(`<p>${CARD}</p>`, `<button id="pay">Pay with PayPal</button>`),
+    savedPressed: review(`<p>${CARD}</p>`, `<button id="pay">Pay with my saved card ending in 4242</button>`),
+    pressedBesideField: `<form><p>Test mode</p><label>Card number <input value="4242 4242 4242 4242"></label><button id="pay">Pay with Visa ending in 4242</button></form>`,
+  };
+  const typed = ["4000 0000 0000 0002", "4242 4242 4242 4242"].map((one) => one.replaceAll(" ", ""));
+  const got = await readings({ ...paid, ...notShown, ...yet, ...chosen, ...named, noTest: `<form><p>${CARD}</p><button id="pay">Place order</button></form>` }, typed);
+  assert.deepEqual(got, { ...all(paid, ""), ...all(notShown, NOT_SHOWN), ...all(yet, YET), ...all(chosen, ANOTHER_CHOSEN), ...all(named, ANOTHER_NAMED), noTest: "the page shows no payment provider's test mode" });
+  // Nothing of that was typed in this test, or another card was.
+  const { chosen: _chosen, chosenOverNew: _over, chosenBelow: _below, listed: _listed, pressed: _pressed, ...said } = paid;
+  assert.deepEqual(await readings(said), all(said, YET));
+  assert.deepEqual(await readings(said, ["5555555555554444"]), all(said, NOT_SHOWN));
+  const { chosen: one, chosenOverNew, listed, pressed } = paid;
+  assert.deepEqual(await readings({ one, chosenOverNew, listed, pressed }), { one: ANOTHER_CHOSEN, chosenOverNew: ANOTHER_CHOSEN, listed: ANOTHER_CHOSEN, pressed: ANOTHER_NAMED });
+});
+
+test("payments: a step after the card is paid in the session and on the site the card was typed, and nowhere else", async () => {
+  const form = (to: string, inside: string) => `<title>Pay</title><h1>Pay</h1><form ${to}><p>Test mode</p>${inside}</form>`;
+  const PLACE = `<button>Place order</button>`;
+  const review = (name: string, says: string) => form(`method="post" action="/paid/${name}"`, `${says}${PLACE}`);
+  const ENDING = "<p>Paying with Visa ending in 4242</p>";
+  const pages: Record<string, string> = {
+    "/": form(`action="/shown"`, `${CARD_FIELD}<button>Continue to review</button>`),
+    "/shown": review("shown", ENDING),
+    "/plain": review("plain", "<p>Total $62.00</p>"),
+    "/kept": review("kept", "<p>Paying with Visa ending in 1234</p>"),
+    "/delivery": review("delivery", radios("Card", "*Pay on delivery")),
+    "/folded": form(`method="post" action="/paid/folded"`, `<div id="one">${CARD_FIELD}<button type="button" onclick="one.style.display = 'none'; two.style.display = 'block'">Review</button></div><div id="two" style="display:none"><p>Card ending 4242</p>${PLACE}</div>`),
+    "/gift": form(`action="/shown"`, `<label>Gift card number <input name="gift"></label>`),
+    "/words": form(`action="/shown"`, `${CARD_FIELD}`).replace("<p>Test mode</p>", ""),
+  };
+  const app = await site((hit, response) => page(response, hit.method === "POST" ? "<title>Paid</title><h1>Paid</h1>" : (pages[hit.path.replace(/\?.*/, "")] ?? "")));
+  const said: Record<string, string> = {};
+  const safeguards = quick("functional");
+  const session = async (steps: (s: Awaited<ReturnType<typeof open>>, press: (what: string, name?: string) => Promise<void>) => Promise<void>) => {
+    const s = await open(app.baseUrl, safeguards, FUNCTIONAL, {}, [], true);
+    try {
+      await steps(s, async (what, name = "Place order") => {
+        const { ok, output } = await s.run("click", { element: button(name) });
+        // What the agent is told of trying again: with a card typed before, and no field for one, never.
+        const [, why, then] = /\(the step would pay, and (.*?)\)\. Nothing was done\. (It may be tried again|This is never worked around)/.exec(output) ?? [];
+        said[what] = ok ? "paid" : why === undefined ? output : then!.startsWith("It may") ? why : `${why}, never`;
+      });
+    } finally {
+      await s.close();
+    }
+  };
+  const type = (s: Awaited<ReturnType<typeof open>>, into = "Card number") => s.run("fill", { element: field(into), text: "4242 4242 4242 4242" });
+  try {
+    await session(async (s, press) => {
+      // Before any card is typed, and with one typed where it is not what pays, or on another site.
+      await s.run("navigate", { path: "/shown" });
+      await press("notTyped");
+      await s.run("navigate", { path: "/gift" });
+      await type(s, "Gift card number");
+      await s.run("navigate", { path: "/shown" });
+      await press("gift");
+      await s.run("navigate", { path: "/words" });
+      await type(s);
+      await s.run("navigate", { path: "/shown" });
+      await press("notATest");
+      await elsewhere(s.session, pages["/"]!);
+      said.typedElsewhere = String((await type(s)).ok);
+      await s.run("navigate", { path: "/shown" });
+      await press("elsewhere");
+    });
+    await session(async (s, press) => {
+      await s.run("navigate", { path: "/" });
+      await type(s);
+      await press("on", "Continue to review");
+      await press("shown");
+      for (const what of ["plain", "kept", "delivery"]) {
+        await s.run("navigate", { path: `/${what}` });
+        await press(what);
+      }
+      await s.run("navigate", { path: "/folded" });
+      await type(s);
+      await press("review", "Review");
+      await press("folded");
+    });
+    await session(async (s, press) => {
+      await s.run("navigate", { path: "/shown" });
+      await press("nextSession");
+    });
+  } finally {
+    app.close();
+  }
+  const never = `${NOT_SHOWN}, never`;
+  assert.deepEqual(said, { notTyped: YET, gift: YET, notATest: YET, typedElsewhere: "true", elsewhere: YET, on: "paid", shown: "paid", plain: never, kept: never, delivery: ANOTHER_CHOSEN, review: "paid", folded: "paid", nextSession: YET });
+  assert.deepEqual(app.hits.filter((hit) => hit.method === "POST").map((hit) => hit.path), ["/paid/shown", "/paid/folded"]);
+});
+
+/** Opens another website in a session, drawn from here. */
+async function elsewhere(session: Session, body: string): Promise<void> {
+  await session.page.route("http://elsewhere.invalid/**", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">${body}` }));
+  await session.page.goto("http://elsewhere.invalid/");
+}
+
+test("payments: a payment held back until a test card is typed is no longer listed once that very step is let through, and any other stays", async () => {
+  const form = (inside: string) => `<title>Pay</title><h1>Pay</h1><form method="post" action="/paid"><p>Test mode</p>${inside}</form>`;
+  const ways = `<label><input type="radio" name="way" checked>Cash on delivery</label><label><input type="radio" name="way">Pay by card</label>`;
+  const pages: Record<string, string> = {
+    "/": form(`${CARD_FIELD}<label><input type="radio" name="way">Pay by card</label><button>Pay with PayPal</button><button>Complete payment</button>${PAY_NOW}`),
+    "/cash": form(`${ways}${CARD_FIELD}${PAY_NOW}`),
+    "/other": form(`${CARD_FIELD}${PAY_NOW}`),
+    "/stripe": `<title>Pay</title><h1>Pay</h1><form method="post" action="/paid">${PAY_NOW}</form><script>window.key = "pk_test_TYooMQauvdEDq54NiTphI7jx";</script>`,
+  };
+  const app = await site((hit, response) => page(response, hit.method === "POST" ? "<title>Paid</title><h1>Paid</h1>" : (pages[hit.path.replace(/\?.*/, "")] ?? "")));
+  const listed: Record<string, string[]> = {};
+  try {
+    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [], true);
+    const note = (what: string) => (listed[what] = s.session.guard!.declinedActions().map((one) => `${one.step} ${one.detail.replace(/^the step would pay, and /, "")}`));
+    const pay = () => s.run("click", { element: button("Pay now") });
+    const type = () => s.run("fill", { element: field("Card number"), text: "4242 4242 4242 4242" });
+    const byCard = () => s.run("click", { element: { by: "text", value: "Pay by card" } });
+    try {
+      await elsewhere(s.session, pages["/"]!);
+      await pay();
+      await s.run("navigate", { path: "/" });
+      await pay();
+      await s.run("click", { element: button("Pay with PayPal") });
+      note("held back");
+      // Neither what is typed, nor what is chosen, nor another button of that form is that step.
+      await type();
+      await byCard();
+      note("chosen");
+      await s.run("click", { element: button("Complete payment") });
+      note("another button");
+      await s.run("navigate", { path: "/" });
+      await type();
+      await pay();
+      note("paid");
+      // Held back once more after it: what is done next does not take it off the list.
+      await s.run("navigate", { path: "/" });
+      await pay();
+      await s.run("navigate", { path: "/" });
+      note("held back again");
+      await type();
+      await pay();
+      // The same page for something else is another payment.
+      await s.run("navigate", { path: "/other?plan=basic" });
+      await pay();
+      await s.run("navigate", { path: "/other?plan=pro" });
+      await type();
+      await pay();
+      note("another plan");
+      // Another way to pay was held back: paying by card afterwards does not make up for it.
+      await s.run("navigate", { path: "/cash" });
+      await pay();
+      await type();
+      await byCard();
+      await pay();
+      note("cash");
+      // Nor does a payment on another page.
+      await s.run("navigate", { path: "/" });
+      await pay();
+      await s.run("navigate", { path: "/other" });
+      await type();
+      await pay();
+      await s.run("navigate", { path: "/stripe" });
+      await pay();
+      note("other pages");
+    } finally {
+      await s.close();
+    }
+  } finally {
+    app.close();
+  }
+  const reasons = Object.fromEntries(Object.entries(listed).map(([what, all]) => [what, all.map((one) => one.replace(/^\d+ /, ""))]));
+  const [there, named] = [YET, ANOTHER_NAMED];
+  assert.deepEqual(reasons, {
+    "held back": [there, YET, named],
+    chosen: [there, YET, named],
+    "another button": [there, YET, named],
+    paid: [there, named],
+    "held back again": [there, named, YET],
+    "another plan": [there, named, YET],
+    cash: [there, named, YET, ANOTHER_CHOSEN],
+    "other pages": [there, named, YET, ANOTHER_CHOSEN, YET],
+  });
+  assert.equal(app.hits.filter((hit) => hit.method === "POST").length, 7);
+});
+
+test("payments: a card number that could not be typed is none this test typed", async () => {
+  const pages: Record<string, string> = {
+    "/": `<title>Pay</title><h1>Pay</h1><form><p>Test mode</p><label>Card number <input type="number"></label></form>`,
+    "/review": `<title>Pay</title><h1>Pay</h1><form method="post" action="/paid"><p>Test mode</p><p>Paying with Visa ending in 4242</p>${PAY_NOW}</form>`,
+  };
+  const app = await site((hit, response) => page(response, hit.method === "POST" ? "<title>Paid</title><h1>Paid</h1>" : (pages[hit.path] ?? "")));
+  // A field for a number alone takes none with spaces in it: the typing itself fails.
+  let [typed, paid] = [true, true];
+  try {
+    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [], true);
+    try {
+      await s.run("navigate", { path: "/" });
+      const { ok, output } = await s.run("fill", { element: field("Card number"), text: "4242 4242 4242 4242" });
+      typed = ok || /Refused|exactly one/.test(output);
+      await s.run("navigate", { path: "/review" });
+      paid = (await s.run("click", { element: button("Pay now") })).ok;
+    } finally {
+      await s.close();
+    }
+  } finally {
+    app.close();
+  }
+  assert.deepEqual([typed, paid, app.hits.filter((hit) => hit.method === "POST").length], [false, false, 0]);
 });
 
 // ---- messages to other people, and removals -----------------------------------------------------------------

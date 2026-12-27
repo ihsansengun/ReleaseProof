@@ -1101,6 +1101,18 @@ holds for it, and a read-only test is told and does exactly what it did before. 
     about removing something and whose address has a number reads the same, and is not opened either.
   - *A control* is read by the words on it and by what every picture in it is called: a bin beside a word says that it
     deletes. A payment logo is no deed.
+  - *A payment* (`paymentTestMode`). With a provider's live key on the page nothing is paid. With its test key or its
+    sandbox in what the page runs, a payment may go through, as far as the site's own server takes it: a write to
+    another website, the provider's included, is refused (`browserRequestAllowed`). Without either, what is certain is
+    that a published test card number pays nothing. So a press that pays is let through only while a field of that form
+    that a person sees holds one, the form speaks of a test or shows such a number, and no other way to pay is chosen in
+    it or named on what is pressed. Words about a test allow the typing of such a number and the choice of a card. They
+    never allow a payment: a form may pay with no card typed. Where the number was typed a step earlier, in the same
+    session and on the same site, and the form has no field for one any more, the press is let through if the form names
+    that very card as what pays by its last four digits, and no other card. Where only the number is missing, or another
+    way to pay is chosen, the agent is told so, and may try again once a card is chosen and the number typed. A refusal
+    for the missing number alone is not listed in the report once that same press is let through; any other stays. A
+    site with neither a provider's test mode nor a card to type is not paid on.
   - *A message to somebody.* A control, a form or the heading it stands under that speaks of writing to one of the
     people a website has ("Ask the seller"), or to somebody by name, sends to somebody else (`writesToOne`). So does a
     write that holds a message and says to whom, by a user name or a number (`writesToSomebody`), and one that carries
