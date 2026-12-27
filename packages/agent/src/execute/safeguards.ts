@@ -3,7 +3,7 @@ import { livePath, type LiveAttempt } from "../live.ts";
 import type { AssertionResult, Manifest } from "../schema.ts";
 import { ask, askElement, askPage, NATIVE } from "./apart.ts";
 import { browserRequestAllowed, type RequestPolicy, type BrowserRequest } from "./request-policy.ts";
-import { locate, requestAllowed, settlingSince, type Session } from "./tools.ts";
+import { endsWithoutThePage, inTime, locate, requestAllowed, settlingSince, type Session } from "./tools.ts";
 
 /**
  * What a run keeps to on a website, whatever its criteria or its model ask: the scope its tester stated (read-only
@@ -3615,7 +3615,7 @@ export class SessionGuard {
   }
 
   private admitAccount({ by, value }: { by: "address" | "name"; value: string }, read?: { status?: number }): boolean {
-    const shown = this.session.vault.scrub(value);
+    const shown = this.session.vault.scrubOwn(value);
     const account = { address: shown !== value ? shown : by === "name" ? "a user name" : "a made-up address", ...this.where(), ...(read ? { read } : {}) };
     if (!this.run.admitAccount(value, account)) return false;
     this.accounts.push(account);
@@ -3654,7 +3654,13 @@ export class SessionGuard {
    */
   private async lookForChallenge(): Promise<void> {
     if (this.run.stop !== undefined) return;
-    const challenge = await challengeFound(this.session.page);
+    // A page that is frozen gives no answer, which is not that it shows none: this fails then, and the page is looked at
+    // before the next step. The agent (`moreSecretAreas`) has a limit of its own for each of its steps.
+    const look = challengeFound(this.session.page);
+    const challenge = await (this.session.moreSecretAreas ? look : inTime(look)).catch((error: unknown) => {
+      this.unlooked = true;
+      throw error;
+    });
     if (challenge) this.end(this.stopOf("bot-challenge", `${challenge.what} on a page the run loaded`, challenge.signal));
   }
 
@@ -3693,6 +3699,11 @@ export class SessionGuard {
     return said === undefined || texts.some((t) => said.includes(t));
   }
 
+  /** The page gave no answer before a step: whether a bot challenge is on it is not known, and is looked for next. */
+  unanswered(): void {
+    this.unlooked = true;
+  }
+
   /**
    * Before a step: looks for a bot challenge on the page a reading is taken from, and on a page the last action left
    * without being looked at; refuses an action the scope or the write limits do not allow, which ends the scenario;
@@ -3704,7 +3715,10 @@ export class SessionGuard {
     await this.settleAnswer();
     if (this.unlooked || READINGS.has(tool)) {
       this.unlooked = false;
-      await this.lookForChallenge();
+      await this.lookForChallenge().catch((error: unknown) => {
+        // A page that gives no answer does not keep the scenario from ending as one that could not be tested.
+        if (!endsWithoutThePage(tool, input) || (input as { outcome?: unknown }).outcome !== "blocked") throw error;
+      });
     }
     const stopped = this.halted();
     if (stopped) this.raise(stopped);
@@ -3869,7 +3883,7 @@ export class SessionGuard {
   /** Whether whom a message goes to is the test itself, or a mailbox that nobody in particular reads. */
   private isOurs(value: string): boolean {
     const addresses = value.match(ADDRESS) ?? [];
-    return this.session.vault.scrub(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase()) || (addresses.length > 0 && addresses.every((one) => this.mayReceive(one)));
+    return this.session.vault.scrubOwn(value) !== value || GENERAL_MAILBOX.test(value.trim().toLowerCase()) || (addresses.length > 0 && addresses.every((one) => this.mayReceive(one)));
   }
 
   /** Whether the window is on a page that a link which names somebody to write to has opened. */

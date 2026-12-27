@@ -1,3 +1,5 @@
+import { Held, namesSecret } from "./execute/held.ts";
+
 /**
  * Keeps credential values away from the model and out of stored output.
  *
@@ -20,16 +22,20 @@ const ENCODED: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
  * The forms a value can take when an application repeats it: as given; with each character that is neither a letter
  * nor a digit written in one of the ways an address, a page or JSON writes it (percent-encoded, as an HTML character
  * reference, escaped with a backslash), all of them the same way; and as `encodeURIComponent`, a form or query string
- * (`URLSearchParams`) and JSON with its slashes escaped write it. A value an application wrote in another mixture of
+ * (`URLSearchParams`), both with their codes in small letters too, JSON with its slashes escaped, and a page's own text
+ * with its few named characters (`&amp;`) write it. A value an application wrote in another mixture of
  * forms is not among them.
  */
 export function secretForms(value: string): string[] {
   const forms = new Set([value]);
   if ([...value].some((char) => ENCODED[char] !== undefined)) {
     for (let way = 0; way < 6; way += 1) forms.add([...value].map((char) => ENCODED[char]?.[way] ?? char).join(""));
-    forms.add(encodeURIComponent(value));
-    forms.add(new URLSearchParams([["v", value]]).toString().slice(2));
+    for (const address of [encodeURIComponent(value), new URLSearchParams([["v", value]]).toString().slice(2)]) {
+      forms.add(address);
+      forms.add(address.replace(/%[0-9A-F]{2}/g, (code) => code.toLowerCase()));
+    }
     forms.add(value.replaceAll("/", "\\/"));
+    forms.add(value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"));
   }
   return [...forms].filter((form) => form !== "");
 }
@@ -47,8 +53,13 @@ const CUT_LEAST = 4;
 function withoutForms(text: string, forms: readonly (readonly [form: string, shown: string])[]): string {
   let out = text;
   for (const [form, shown] of forms) if (out.includes(form)) out = out.split(form).join(shown);
-  if (!out.includes(CUT_MARK)) return out;
-  const parts = out.split(CUT_MARK);
+  return withoutCutStarts(out, forms);
+}
+
+/** The second half of it alone: the start of a form, left where a text was cut in the middle of one. */
+function withoutCutStarts(text: string, forms: readonly (readonly [form: string, shown: string])[]): string {
+  if (!text.includes(CUT_MARK)) return text;
+  const parts = text.split(CUT_MARK);
   for (let at = 0; at < parts.length - 1; at += 1) {
     const part = parts[at]!;
     for (const [form, shown] of forms) {
@@ -107,6 +118,12 @@ export class SecretVault {
    * can have one typed into a page.
    */
   private withheldForms: [name: string, form: string][] = [];
+  /** Values read from fields of a page that hold a secret. Made with the first of them. */
+  private learned?: Held;
+  /** Those with a value of the run's own in them, as they stand in a text that was scrubbed of it (`keepAsTold`). */
+  private readonly told = new Set<string>();
+  /** Those of them that are looked for only beside a word that names a secret (`learnBeside`). */
+  private beside?: Held;
 
   private register(name: string, value: string): string {
     this.byName.set(name, value);
@@ -158,6 +175,44 @@ export class SecretVault {
     for (const form of secretForms(value)) this.withheldForms.push([name, form]);
   }
 
+  /**
+   * Keeps values read from a page's fields that hold a secret (`FIELD_FACTS`), to be taken out of every text that is
+   * scrubbed: `[not shown]` stands for each. They are the page's, and not the run's: nothing resolves to one, and no
+   * decision of the run takes one for a value of its own (`scrubOwn`).
+   */
+  learn(values: readonly string[]): void {
+    const fresh = values.filter((value) => value.trim().length >= 3);
+    if (fresh.length > 0) (this.learned ??= new Held()).add(fresh);
+    this.keepAsTold(fresh);
+  }
+
+  /**
+   * The same for a value that can be an ordinary word or a small number ("production", "500"): it is taken only out of
+   * a line that names a secret. Taken out everywhere, it would take the page's own words and prices with it.
+   */
+  learnBeside(values: readonly string[]): void {
+    const fresh = values.filter((value) => value.trim().length >= 3);
+    if (fresh.length > 0) (this.beside ??= new Held()).add(fresh);
+  }
+
+  /** Whether any value was learned from a page. */
+  get learns(): boolean {
+    return this.learned !== undefined || this.beside !== undefined;
+  }
+
+  /** Keeps how values with one of the run's own in them stand in a text once that one was replaced by its placeholder. */
+  private keepAsTold(values: readonly string[]): void {
+    for (const value of values) {
+      const told = this.scrubOwn(value);
+      if (told !== value && told.replace(/\{\{secret:[^}]+\}\}/g, "").trim() !== "") this.told.add(told);
+    }
+  }
+
+  /** Whether a text holds a value learned from a page (`learn`, `learnBeside`). */
+  holdsLearned(text: string): boolean {
+    return (this.learned?.found(text) ?? false) || [...this.told].some((told) => text.includes(told)) || (this.beside !== undefined && text.split("\n").some((line) => namesSecret(line) && this.beside!.found(line)));
+  }
+
   /** Whether any value is withheld (`withhold`). */
   get withholds(): boolean {
     return this.withheldForms.length > 0;
@@ -188,14 +243,27 @@ export class SecretVault {
   /**
    * Whether a text is, holds or is part of a value this vault keeps, declared and withheld ones included (a withheld
    * value in each of its forms), in any case. Parts are looked for only from four characters on; shorter texts must be
-   * the whole value.
+   * the whole value. So are values learned from a page.
    */
   touches(text: string): boolean {
-    return overlaps(text, [...this.byName.values(), ...this.public.values(), ...this.withheldForms.map(([, form]) => form)]);
+    return overlaps(text, [...this.byName.values(), ...this.public.values(), ...this.withheldForms.map(([, form]) => form), ...(this.learned?.all() ?? [])]);
   }
 
-  /** Replaces real values with their placeholders in text about to leave the process. */
+  /** Replaces real values with their placeholders in text about to leave the process, and takes out what was learned from a page. */
   scrub(text: string): string {
+    let out = this.scrubOwn(text);
+    if (this.learned !== undefined) {
+      for (const told of [...this.told].sort((a, b) => b.length - a.length)) out = out.split(told).join("[not shown]");
+      out = this.learned.scrub(out);
+      // And the start of one that a cut left.
+      if (out.includes(CUT_MARK)) out = withoutCutStarts(out, this.learned.all().map((value) => [value, "[not shown]"] as const));
+    }
+    if (this.beside === undefined) return out;
+    return out.split("\n").map((line) => (namesSecret(line) ? this.beside!.scrub(line) : line)).join("\n");
+  }
+
+  /** The same without what was learned from a page: also how to tell whether a text holds a value of the run's own. */
+  scrubOwn(text: string): string {
     let out = text;
     // Longest first, so a secret that contains another is replaced whole.
     // A form that is a word of the placeholder itself would be replaced in it again.

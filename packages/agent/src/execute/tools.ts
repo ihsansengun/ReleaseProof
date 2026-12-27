@@ -7,7 +7,8 @@ import { reconcile, scaleUnclear } from "../units.ts";
 import { ExecutorBlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type SequenceObservation, type SequenceValue, type Step, type StepFailure } from "../schema.ts";
 import { overlaps, readForms, type SecretVault } from "../secrets.ts";
 import { engineFetch, type TargetAccess } from "../target-access.ts";
-import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
+import { capturing, covering, evidencePicture, isGiven, learnFields, liveFrame, NoPicture, noteSecretField, secretFieldsAt, secretFieldsIn, type Area, type SecretField } from "./capture.ts";
+import { HOLDS_A_VALUE, withoutValue } from "./held.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
 import { ask, askAll, askPage, NoAnswer } from "./apart.ts";
@@ -85,6 +86,12 @@ export type Session = {
    * the assertion is not compared again in the scenario.
    */
   uninformative?: Map<string, string>;
+  /** Assertions not compared because they were pointed at a field that holds a secret (`FieldHoldsSecret`), with why. Final too. */
+  notRead?: Map<string, string>;
+  /** Observations not recorded for the same reason, with why, until they are. */
+  notObserved?: Map<string, string>;
+  /** What the run itself put into fields, as it was given: known to it, so it is told back where a field that holds a secret holds it. */
+  given?: string[];
   /**
    * Checks of a sequence whose reading was refused, with the step that refused it. A sequence is read once, from the
    * list it was first pointed at: such a refusal is final, and the assertion is not read again from any list.
@@ -164,6 +171,19 @@ export class NotFound extends Error {}
 
 /** A comparison that would rest on two empty readings, which say nothing about the behaviour under test. Nothing was recorded. */
 export class NotInformative extends Error {}
+
+/** Why an assertion that was pointed at a field that holds a secret is not compared: the words the verdict gives after the assertion's id. */
+const SECRET_FIELD = "a field that holds a secret (a password, a key, a code or a card number, by its kind or its name)";
+export const SECRET_FIELD_READING = `reads ${SECRET_FIELD}, and what such a field holds is not read`;
+/** The same for a value taken out of a text of the page that repeats what such a field holds. */
+export const SECRET_PART_READING = `takes its value from a text that repeats what ${SECRET_FIELD} has in it, and that is not read`;
+
+/** A reading of a field that holds a secret by its purpose, or of a part of what one holds: `why`, as an assertion says it. Nothing was recorded. */
+export class FieldHoldsSecret extends Error {
+  constructor(readonly why = SECRET_FIELD_READING) {
+    super(`Nothing was recorded: this ${why}.`);
+  }
+}
 
 /** Playwright names the call that failed at the start of its message: "locator.click: …", "elementHandle.$: …". */
 const BROWSER_CALL = /^[a-z][A-Za-z]*\.(?:[a-z][A-Za-z]*|\$): /;
@@ -357,24 +377,130 @@ const STABLE_TIMEOUT_MS = 5_000;
 const TYPING_PAUSE_MS = 400;
 /** How long a page is given to say what its fields hold: as long as the browser gives it for its text. */
 const ANSWER_TIMEOUT_MS = 30_000;
+/** How long it is given to say where one element lies, for the picture shown live. */
+const PLACE_TIMEOUT_MS = 2_000;
 
 /** What a page answers. One that is frozen answers nothing, and is given up on. */
-const inTime = <T>(answer: Promise<T>): Promise<T> =>
-  Promise.race([answer, new Promise<T>((_resolve, reject) => setTimeout(() => reject(new browserErrors.TimeoutError(`The page gave no answer within ${ANSWER_TIMEOUT_MS / 1_000} seconds.`)), ANSWER_TIMEOUT_MS).unref())]);
+export const inTime = <T>(answer: Promise<T>, most = ANSWER_TIMEOUT_MS): Promise<T> =>
+  Promise.race([answer, new Promise<T>((_resolve, reject) => setTimeout(() => reject(new browserErrors.TimeoutError(`The page gave no answer within ${most / 1_000} seconds.`)), most).unref())]);
 
-export async function describePage(session: Pick<Session, "page" | "vault">): Promise<string> {
+/**
+ * The fields of the page that hold a secret, as they are now. What they hold is taken out of every text from here on
+ * (`learnFields`). `again`: asked once more where the first answer fails, as on a page that is just going on to another.
+ */
+async function secretFields(session: Pick<Session, "page" | "vault"> & Partial<Pick<Session, "given">>, again = false): Promise<SecretField[]> {
+  const read = () => secretFieldsIn(session.page);
+  const fields = await inTime(again ? read().catch(read) : read());
+  learnFields(session, fields);
+  return fields.filter(({ written }) => written.trim() !== "");
+}
+
+/**
+ * The text of a page without what its secret fields hold, on the lines of these fields: a field gives its value at the
+ * end of its line, or on a line of its own below it, a text that is edited in place all of its lines below it, and a
+ * list its choice. What lies around a field may be named by what is in it, as a row of a table is: the value is taken
+ * out of the lines it lies under too. Another field may hold the same ("12" as a code, and as a number of things): where
+ * each of the fields is found by what it is called, only the lines called that are theirs.
+ */
+function withoutFieldValues(text: string, fields: readonly SecretField[]): string {
+  if (fields.length === 0) return text;
+  const forms = (choice: boolean) => new Set(fields.filter(({ kind }) => (kind === "choice") === choice).flatMap(({ written }) => readForms(written.trim())));
+  const [written, chosen] = [forms(false), forms(true)];
+  const bare = (words: string) => /^(["'])([^]*)\1$/.exec(words)?.[2] ?? words;
+  const alone = (value: string) => new RegExp(`(?<![\\p{L}\\p{N}])${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu");
+  const together = (words: string) => words.replace(/\s+/g, "");
+  const texts = new Set(fields.filter(({ kind }) => kind === "text").map((field) => together(field.written)));
+  const called = (name: string) => name.replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim();
+  const OWN_LINE = /^['"]?([a-z]+)(?: "((?:[^"\\]|\\.)*)")?(?: \[[^\]]*\])*['"]?(?:: (.*))?$/;
+  const lines = text.split("\n");
+  /** What the lines that hold each value are called. */
+  const holders = new Map<string, Set<string>>();
+  let over: { name: string; indent: number } | undefined;
+  for (const line of lines) {
+    const [, space, words] = /^(\s*)- (.*)$/.exec(line) ?? [];
+    if (space === undefined || words === undefined) continue;
+    if (over !== undefined && space.length <= over.indent) over = undefined;
+    const [, role = "", name = "", value] = OWN_LINE.exec(words) ?? [];
+    const inOne = over !== undefined && role === "text" ? over.name : undefined;
+    if (HOLDS_A_VALUE.has(role)) over = { name: called(name), indent: space.length };
+    if (value !== undefined && (HOLDS_A_VALUE.has(role) || inOne !== undefined)) holders.set(bare(value), (holders.get(bare(value)) ?? new Set()).add(inOne ?? called(name)));
+  }
+  /** Whether a line that holds a value may be one of the fields'. */
+  const theirs = (value: string, name: string): boolean => {
+    const own = fields.filter(({ kind, written }) => kind !== "choice" && readForms(written.trim()).includes(value)).map(({ name }) => called(name));
+    const found = holders.get(value) ?? new Set<string>();
+    return !own.every((one) => found.has(one)) || own.includes(name);
+  };
+  let within: number | undefined;
+  let around = "";
+  /** How far in a field is whose lines are left out: they are all of what it holds. */
+  let without: number | undefined;
+  /** What the lines below one say, one after another. */
+  const below = (at: number, indent: number): string => {
+    const said: string[] = [];
+    for (const line of lines.slice(at + 1)) {
+      const [, space, words] = /^(\s*)- (.*)$/.exec(line) ?? [];
+      if (space === undefined || words === undefined) continue;
+      if (space.length <= indent) break;
+      if (words.startsWith("/")) continue;
+      const [, name, value] = /^['"]?[a-z]+(?: "((?:[^"\\]|\\.)*)")?(?: \[[^\]]*\])*['"]?(?:: (.*))?$/.exec(words) ?? [];
+      said.push(bare(value ?? name ?? ""));
+    }
+    return together(said.join(""));
+  };
+  const out: string[] = [];
+  /** The lines the present one lies under: where each is, and how far in. */
+  const above: { at: number; indent: number }[] = [];
+  for (const [index, line] of lines.entries()) {
+    const [, space, words] = /^(\s*)- (.*)$/.exec(line) ?? [];
+    if (without !== undefined && (space === undefined || space.length > without)) continue;
+    without = undefined;
+    const at = out.push(line) - 1;
+    if (space === undefined || words === undefined) continue;
+    while (above.length > 0 && above.at(-1)!.indent >= space.length) above.pop();
+    const hide = (value: string, shown: string) => {
+      out[at] = `${space}- ${shown}`;
+      for (const { at: over } of above) out[over] = out[over]!.replace(alone(bare(value)), "[not shown]");
+    };
+    if (within !== undefined && space.length <= within) within = undefined;
+    if (within !== undefined) {
+      const own = /^text: (.*)$/.exec(words)?.[1];
+      const choice = /^'?option "((?:[^"\\]|\\.)*)".* ?\[selected\]/.exec(words)?.[1];
+      if (own !== undefined && written.has(bare(own)) && theirs(bare(own), around)) hide(own, "text: [not shown: a field that holds a secret]");
+      else if (choice !== undefined && chosen.has(choice)) hide(choice, "option [not shown: a choice of a field that holds a secret]");
+    }
+    const role = /^['"]?([a-z]+)/.exec(words)?.[1] ?? "";
+    // A list that is drawn open has its choices below it, as a closed one has.
+    if (role === "listbox") within = space.length;
+    if (HOLDS_A_VALUE.has(role)) {
+      within = space.length;
+      around = called(OWN_LINE.exec(words)?.[2] ?? "");
+      const own = /^['"]?[a-z]+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*['"]?: (.*)$/.exec(words)?.[1];
+      if (own !== undefined && written.has(bare(own)) && theirs(bare(own), around)) hide(own, withoutValue(words));
+      else if (own === undefined && texts.has(below(index, space.length))) {
+        without = space.length;
+        out[at] = `${space}- ${withoutValue(words)}`;
+      }
+    }
+    above.push({ at, indent: space.length });
+  }
+  return out.join("\n");
+}
+
+export async function describePage(session: Pick<Session, "page" | "vault"> & Partial<Pick<Session, "given">>): Promise<string> {
   const { page } = session;
   const url = new URL(page.url());
-  // Whatever sits in a password field is hidden, whether or not we know it. The fields are asked for before the text is
-  // read and after: the page may be replaced by another in between, or a field change.
-  const typed = () => askAll(page.locator('input[type="password"]'), (inputs) => inputs.map((i) => (i as HTMLInputElement).value).filter((v) => v.length > 0));
+  // Whatever sits in a field that holds a secret is hidden, whether or not we know it. The fields are asked for before
+  // the text is read and after: the page may be replaced by another in between, or a field change.
   // A page that is just going on to another answers once it is there.
-  const before = await inTime(typed().catch(typed));
+  const before = await secretFields(session, true);
   // Icon glyphs are left out: they carry no meaning as text and cannot be repeated back.
-  let snapshot = session.vault.scrub(await page.locator("body").ariaSnapshot()).replace(ICON_GLYPHS, "");
-  // The longest first: one value may be the beginning of another.
-  const held = new Set([...before, ...(await inTime(typed()))].flatMap(readForms));
+  let snapshot = session.vault.scrubOwn(await page.locator("body").ariaSnapshot()).replace(ICON_GLYPHS, "");
+  const fields = [...before, ...(await secretFields(session))];
+  // What a password field holds goes wherever it stands. The longest first: one value may be the beginning of another.
+  const held = new Set(fields.filter(({ kind }) => kind === "password").flatMap(({ written }) => readForms(written)));
   for (const form of [...held].sort((a, b) => b.length - a.length)) snapshot = snapshot.split(form).join("[REDACTED]");
+  snapshot = session.vault.scrub(withoutFieldValues(snapshot, fields.filter(({ kind, written }) => kind !== "password" && !isGiven(session, written))));
   const body =
     snapshot.length > SNAPSHOT_LIMIT
       ? `${snapshot.slice(0, SNAPSHOT_LIMIT)}\n[snapshot cut at ${SNAPSHOT_LIMIT} of ${snapshot.length} characters]`
@@ -1422,8 +1548,36 @@ const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Reads the raw text behind a target, plus the element to highlight if any. */
 async function readTarget(session: Session, target: Target): Promise<{ text: string; raw: string; locator?: Locator; scope?: string; present?: number }> {
-  const read = await readText(session, target);
-  return { raw: read.text, ...read, ...narrowed(read.text, target) };
+  const { inside = [], ...read } = await readText(session, target);
+  // What the page's fields hold now is known before anything is said of what was read.
+  if (target.source === "page") await secretFields(session);
+  // What lies around such a field shows nothing of its own where it shows nothing, or is named by what the field holds.
+  if (inside.some((written) => read.text === "" || (written.length >= 3 && read.text.includes(written)))) throw new FieldHoldsSecret();
+  const made = narrowed(read.text, target);
+  if (made.text !== read.text) requireApart(session, read.text, (text) => narrowed(text, target).text === made.text);
+  return { raw: read.text, ...read, ...made };
+}
+
+/**
+ * Refuses what was taken out of a text (by a pattern, or as its number) where the text repeats what a field that holds
+ * a secret has in it, unless the same is taken from it without that: a part of a secret is not known as one in what is
+ * told and written down.
+ */
+function requireApart(session: Session, text: string, same: (text: string) => boolean): void {
+  if (!session.vault.holdsLearned(text)) return;
+  try {
+    if (same(session.vault.scrub(text))) return;
+  } catch {
+    // Without it there is nothing to take.
+  }
+  throw new FieldHoldsSecret(SECRET_PART_READING);
+}
+
+/** The one number in a text that was read. */
+function numberRead(session: Session, text: string): number {
+  const number = parseNumber(text);
+  requireApart(session, text, (rest) => parseNumber(rest) === number);
+  return number;
 }
 
 /** Applies the target's pattern, if it has one. */
@@ -1443,7 +1597,7 @@ function narrowed(text: string, target: Target): { text: string } {
 }
 
 /** The text behind a target before any pattern narrows it, plus the element to highlight if any. */
-async function readText(session: Session, target: Target): Promise<{ text: string; locator?: Locator; scope?: string; present?: number }> {
+async function readText(session: Session, target: Target): Promise<{ text: string; locator?: Locator; scope?: string; present?: number; inside?: string[] }> {
   if (target.source === "api") {
     const response = session.apiResponses.get(target.responseId);
     if (!response) throw new Error(`Unknown responseId "${target.responseId}".`);
@@ -1470,6 +1624,10 @@ async function readText(session: Session, target: Target): Promise<{ text: strin
     return { text: String(counted.count), scope: counted.scope, present: counted.present };
   }
   const { locator, text: valueOfLine } = await locateTarget(session.page, target);
+  // An empty field holds no secret, and what the run put there itself is no news to it.
+  const held = await inTime(secretFieldsAt(locator));
+  const [own, inside] = [held.own, held.inside].map((fields) => fields.map(({ written }) => written.trim()).filter((written) => written !== "" && !isGiven(session, written))) as [string[], string[]];
+  if (own.length > 0) throw new FieldHoldsSecret();
   let text: string;
   if (valueOfLine !== undefined) {
     // The value of a "Label: value" line, already separated from its label.
@@ -1489,7 +1647,7 @@ async function readText(session: Session, target: Target): Promise<{ text: strin
   } else {
     text = squash(await locator.innerText());
   }
-  return { text, locator };
+  return { text, locator, inside };
 }
 
 export const suppliedOf = (s: Session): SuppliedState => (s.supplied ??= newState());
@@ -1696,7 +1854,7 @@ async function recordSequence(
     },
   });
   // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
-  if ([...found.values.map((v) => v.value), ...evidence.before.map((b) => b.value)].some((n) => isSecretNumber(s.vault, n))) {
+  if ([...found.values.map((v) => v.value), ...evidence.before.map((b) => b.value)].some((n) => isSecretNumber(n, (text) => s.vault.scrub(text)))) {
     throw new Error(`Assertion ${id} was not recorded: a value read is a secret the run holds, and a secret is never recorded, not even as a number. No result was recorded.`);
   }
   // A run that collects takes its own covered pictures after every step, and does not take this one.
@@ -1836,8 +1994,20 @@ export function scrubbed<T>(vault: SecretVault, value: T): T {
   return value;
 }
 
-/** Whether a number, as written, is a value the vault keeps as a secret: such a number is never recorded. */
-const isSecretNumber = (vault: SecretVault, value: number) => /^\{\{secret:[^}]+\}\}$/.test(vault.scrub(String(value)));
+/** Whether a number, as written, is a value the vault keeps as a secret: such a number is never recorded. One read from a page's text is held to `requireApart` as well. */
+const isSecretNumber = (value: number, scrub: (text: string) => string) => /^(?:\{\{secret:[^}]+\}\}|\[not shown\])$/.test(scrub(String(value)));
+
+/** Keeps back each check that rests on an observation that was refused, with the reason, and no other for that. */
+function keepBack(s: Session): void {
+  const RESTS = 'rests on the observation "';
+  for (const one of s.scenario.assertions) {
+    if (s.notRead?.get(one.id)?.startsWith(RESTS) === false) continue;
+    const names = [...(one.actual ? [one.actual.observation] : []), ...(one.expected && "formula" in one.expected ? formulaVariables(one.expected.formula) : [])];
+    const name = names.find((given) => s.notObserved?.has(given));
+    if (name === undefined) s.notRead?.delete(one.id);
+    else (s.notRead ??= new Map()).set(one.id, `${RESTS}${name}", which ${s.notObserved!.get(name)}`);
+  }
+}
 
 /** Assembles the record behind one comparison from what the session holds. Secrets are scrubbed. */
 async function gatherEvidence(
@@ -2121,7 +2291,8 @@ export const PART_OF_A_PAGE =
  */
 export async function partOfAPage(response: { headers(): Record<string, string>; text(): Promise<string> } | null): Promise<string | undefined> {
   if (!response || !/html/i.test(response.headers()["content-type"] ?? "")) return undefined;
-  const body = await response.text().catch(() => "");
+  // Loaded, it is there at once, but for a page that is frozen: the browser asks that page for it.
+  const body = await inTime(response.text(), 5_000).catch(() => "");
   if (body.trim() === "" || /<(html|head|body)[\s>]/i.test(body)) return undefined;
   return PART_OF_A_PAGE;
 }
@@ -2346,7 +2517,7 @@ const handlers: Handlers = {
     await settle(s.page);
     // Where the page ended up once it had settled, fragment included: a page may send itself on.
     // How the page now shown was reached: a page may go back in the browser's history by itself.
-    const arrivedBy = await arrival(s.page);
+    const arrivedBy = await inTime(arrival(s.page));
     noteOpened(state, p, response ? { method: response.request().method(), status: response.status() } : undefined, s.page.url(), arrivedBy);
     const part = await partOfAPage(response);
     return `${part ? `${part}\n` : ""}${await describePage(s)}`;
@@ -2382,12 +2553,15 @@ const handlers: Handlers = {
       });
       if (text !== "") await field.pressSequentially(text);
     }
+    (s.given ??= []).push(text.trim());
     const now = await holds();
+    // What the page made of a secret is not told, nor what a field that cannot be asked holds.
+    const kept = now !== text && (await inTime(secretFieldsAt(field)).then(({ own }) => own.length > 0, () => true));
     // Lists of suggestions and live filters answer a moment after typing.
     await s.page.waitForTimeout(TYPING_PAUSE_MS);
     await settle(s.page);
     const page = await describePage(s);
-    return now === text ? page : `NOTE: the field now holds ${JSON.stringify(now)}, which is not exactly what was given. The page may format what is typed, or may not have taken it.\n${page}`;
+    return now === text ? page : `NOTE: the field now holds ${kept ? "something other than what was given" : `${JSON.stringify(now)}, which is not exactly what was given`}. The page may format what is typed, or may not have taken it.\n${page}`;
   },
 
   async select(s, { element, option }) {
@@ -2396,6 +2570,7 @@ const handlers: Handlers = {
     s.entryShown = await mayShow(s, list, option);
     await noteInput(suppliedOf(s), list);
     await list.selectOption({ label: option });
+    (s.given ??= []).push(option.trim());
     await settle(s.page);
     return describePage(s);
   },
@@ -2488,13 +2663,23 @@ const handlers: Handlers = {
         `Observation "${name}" is already recorded as ${s.observations[name] ?? JSON.stringify(s.texts?.[name])}${mine ? `, for this moment: ${mine.when}` : ""}. It cannot be recorded again, and no assertion whose formula uses it can be checked from here on.`,
       );
     }
-    const { text, raw, locator, scope } = await readTarget(s, target);
+    // An assertion that rests on what was not read is not compared either, and says why.
+    const refused = (error: unknown): never => {
+      if (error instanceof FieldHoldsSecret) {
+        (s.notObserved ??= new Map()).set(name, error.why);
+        keepBack(s);
+      }
+      throw error;
+    };
+    const { text, raw, locator, scope } = await readTarget(s, target).catch(refused);
     if (locator) await holdActed(s, locator);
     await requireSubject(locator, target, "value", `Observation "${name}"`);
     await requireEvidence(s, `Observation "${name}" was not recorded`, target, locator);
     const trail = trailOf(s);
     const where = await placeOfTarget(s, target, locator);
     const reading = () => {
+      // What was refused for this observation alone can be compared after all.
+      if (s.notObserved?.delete(name)) keepBack(s);
       (s.observedBy ??= {})[name] = target;
       trail.observed[name] = s.steps.length + 1;
       (trail.readings ??= {})[name] = {
@@ -2523,7 +2708,12 @@ const handlers: Handlers = {
       await pictured();
       return `Recorded ${name} = ${JSON.stringify(text)}`;
     }
-    const read = parseNumber(text);
+    let read: number;
+    try {
+      read = numberRead(s, text);
+    } catch (error) {
+      return refused(error);
+    }
     const value = reconcile(mine?.unit, raw, read);
     if (!value.comparable) throw new Error(`Observation "${name}" was not recorded: ${value.why}.`);
     const loop = circularReading(target, [read, value.value].filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
@@ -2543,6 +2733,9 @@ const handlers: Handlers = {
     const refused = s.uninformative?.get(assertionId);
     if (refused !== undefined) {
       throw new NotInformative(`Assertion ${assertionId} was refused earlier in this scenario: it ${refused}. That refusal is final; the assertion is not compared again, by any target or reading. No result was recorded.`);
+    }
+    if (s.notRead?.has(assertionId)) {
+      throw new Error(`Assertion ${assertionId} was refused earlier in this scenario: it ${s.notRead.get(assertionId)}. That refusal is final; the assertion is not compared again, by any target or reading. No result was recorded.`);
     }
     const sequenceRefusedAt = s.sequenceRefused?.get(assertionId);
     if (sequenceRefusedAt !== undefined) {
@@ -2668,6 +2861,8 @@ const handlers: Handlers = {
           }
         }
       }
+      // What is told of the place is kept with the result: a field may have been filled since the page was last read.
+      if (target.source === "page") await secretFields(s);
       expected = assertion.kind;
       actual = count === 0 ? "absent" : "present";
       pass = actual === expected;
@@ -2686,7 +2881,12 @@ const handlers: Handlers = {
       // read, or a formula with a missing observation, is a tool error and not
       // a test result.
       if (!assertion.expected) throw new Error(`Assertion ${assertionId} has no expected value in the plan.`);
-      const read = await readTarget(s, target);
+      const refused = (error: unknown): never => {
+        if (!(error instanceof FieldHoldsSecret)) throw error;
+        (s.notRead ??= new Map()).set(assertionId, error.why);
+        throw new Error(`Assertion ${assertionId} was not compared: it ${error.why}. No result was recorded, and this assertion is not compared again in this scenario, by any target. That says nothing about the application: carry on with the other checks.`);
+      };
+      const read = await readTarget(s, target).catch(refused);
       locator = read.locator;
       if (locator) await holdActed(s, locator);
       await requireSubject(locator, target, assertion.subject ?? "value", `Assertion ${assertionId}`);
@@ -2720,7 +2920,12 @@ const handlers: Handlers = {
         // The value read is brought to the unit the plan declared. Where the
         // unit cannot be established, nothing is compared: a guess about units
         // must not become a pass or a failure.
-        const parsed = parseNumber(read.text);
+        let parsed: number;
+        try {
+          parsed = numberRead(s, read.text);
+        } catch (error) {
+          return refused(error);
+        }
         const value = reconcile(assertion.unit, read.raw, parsed);
         if (!value.comparable) throw new Error(`Assertion ${assertionId} was not compared: ${value.why}. No result was recorded.`);
         if (value.converted) readAs = parsed;
@@ -2759,7 +2964,7 @@ const handlers: Handlers = {
     const evidence = await gatherEvidence(s, assertion, target, { locator, raw, matched, scope, ...counted });
     // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
     const recordedNumbers = [expected, actual, readAs, ...evidence.before.map((b) => b.value)];
-    if (recordedNumbers.some((n) => typeof n === "number" && isSecretNumber(s.vault, n))) {
+    if (recordedNumbers.some((n) => typeof n === "number" && isSecretNumber(n, (text) => s.vault.scrubOwn(text)))) {
       throw new Error(`Assertion ${assertionId} was not compared: a value read is a secret the run holds, and a secret is never recorded, not even as a number. No result was recorded.`);
     }
     // A run that collects takes its own covered pictures after every step, and does not take this one.
@@ -2878,6 +3083,9 @@ export function noteResponse(session: Session, response: { url(): string; status
   );
 }
 
+/** Whether a step ends the scenario and reads nothing of the page for it. */
+export const endsWithoutThePage = (tool: string, input: unknown): boolean => tool === "finish" && (input as { error?: unknown }).error === undefined;
+
 /**
  * Validates and runs one tool call, and records it as a step. Errors are
  * returned, not thrown: the caller decides whether to continue.
@@ -2900,6 +3108,14 @@ export async function runTool(
     if (!parsed.success) throw new FormError(`Invalid input: ${z.prettifyError(parsed.error)}`);
     // Placeholders become real values only here, on the way into the browser.
     const resolved = session.vault.resolve(parsed.data);
+    // A page that is frozen answers nothing, and what a step asks of it would wait for good. Leaving the page has a
+    // limit of its own, and a scenario ends as one that could not be tested without the page.
+    if (tool !== "navigate" && tool !== "api_request" && !endsWithoutThePage(tool, resolved)) {
+      await inTime(askPage(session.page, () => true)).catch((error: unknown) => {
+        session.guard?.unanswered();
+        throw error;
+      });
+    }
     // Before anything is done: what the run's scope and limits allow, and the action's turn at the run's pace.
     await session.guard?.before(tool, resolved);
     const before = session.appErrors?.length ?? 0;
@@ -3088,8 +3304,7 @@ async function liveBox(session: Session): Promise<{ x: number; y: number; width:
   const held = session.acted;
   if (!held) return undefined;
   try {
-    if (!(await held.isVisible())) return undefined;
-    const box = await held.boundingBox();
+    const box = await inTime(held.isVisible().then((seen) => (seen ? held.boundingBox() : null)), PLACE_TIMEOUT_MS);
     const view = session.page.viewportSize();
     if (!box || !view || box.width <= 0 || box.height <= 0) return undefined;
     if (box.x >= view.width || box.y >= view.height || box.x + box.width <= 0 || box.y + box.height <= 0) return undefined;
