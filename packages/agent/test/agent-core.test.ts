@@ -2566,7 +2566,7 @@ describe("a finding, and the page its picture shows", () => {
    * As `asPictured`, for the picture of a view: `script` is run in the page as the first one after `arm` is called is
    * begun, or as each of the first `times`; `after`: once it is taken instead. `quality`: 70 for the picture of a finding that names no view.
    * A browser may refuse a picture of a page that is just being replaced (`REFUSALS`), and on a slow machine it does. `refuses`: how many it is made to
-   * refuse, from the first on. Given to `work` with `arm`: `asked`, how many were asked for since, and `refused`, whether the last was, by the
+   * refuse, from the first on; which words the first is refused with goes by how many there are. Given to `work` with `arm`: `asked`, how many were asked for since, and `refused`, whether the last was, by the
    * browser itself or as it was made to.
    */
   const asViewed = async (script: string, work: (arm: () => void, since: { asked: () => number; refused: () => boolean }) => Promise<void>, { times = 1, after = false, quality = 72, refuses = 0 }: { times?: number; after?: boolean; quality?: number; refuses?: number } = {}): Promise<void> => {
@@ -2583,7 +2583,7 @@ describe("a finding, and the page its picture shows", () => {
       if (now && !after) await this.evaluate(script).catch(() => undefined);
       if (counted) [asked, refused] = [asked + 1, false];
       try {
-        if (counted && asked <= toRefuse) throw new Error(`page.screenshot: Protocol error (Page.captureScreenshot): ${REFUSALS[asked % REFUSALS.length]}`);
+        if (counted && asked <= toRefuse) throw new Error(`page.screenshot: Protocol error (Page.captureScreenshot): ${REFUSALS[(asked + toRefuse) % REFUSALS.length]}`);
         const taken = await screenshot.apply(this, given);
         if (now && after) await this.evaluate(script).catch(() => undefined);
         return taken;
