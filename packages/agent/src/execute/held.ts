@@ -1,7 +1,7 @@
 // What a page's fields hold that is a secret: which fields those are, and the values read from them, kept so that they
 // are taken out of everything that is told to a model and written down. For the planned steps and for the agent alike.
 import { readdirSync, readFileSync } from "node:fs";
-import { readForms } from "../secrets.ts";
+import { readForms, secretForms } from "../secrets.ts";
 
 /**
  * Words as they are told and written down, whoever chose them (a page for a name, the model for a note): without the
@@ -23,6 +23,8 @@ export const MOST_OF_A_VALUE = 20_000;
 const PIECES_FROM = 32;
 /** A value longer than this is looked for as it is, and in pieces: in every form of it (`readForms`) many such would fill the memory. */
 const READ_FORMS_TO = 1_000;
+/** And only up to this length in the forms an address or a page's own text writes it in (`secretForms`), which are more. */
+const WRITTEN_FORMS_TO = 200;
 /** The shortest piece of such a value that is taken out. */
 const PIECE = 16;
 /** The most pieces kept for all values together. A value past this is still taken out where it stands whole. */
@@ -175,6 +177,7 @@ export class Held {
       const forms = new Set(value.length > READ_FORMS_TO ? [value] : readForms(value));
       try {
         forms.add(encodeURIComponent(value));
+        if (value.length <= WRITTEN_FORMS_TO) for (const form of secretForms(value)) forms.add(form);
       } catch {
         // A value that no address can carry has one form only.
       }
@@ -288,9 +291,11 @@ export class Held {
 
 /** Words that name a secret, in a text of small letters and digits with a space for everything else (`namesSecret`). */
 const SECRET_NAMES =
-  /pass ?(word|code|phrase)|passwd|\bpwd\b|secret|token|\b(api|access|private|auth|license|licence|signing|encryption) ?key\b|\bcard ?(number|no|num|nr)\b|\bcc ?(number|num|no|nr)\b|\bccn\b|\b(credit|debit) ?card\b|\bcvv ?2?\b|\bcvc ?2?\b|\bcsc\b|\bcvn\b|security ?code|card ?code|verification ?(code|value|number)|\botp\b|\btotp\b|one ?time|\b2 ?fa\b|two ?factor|\bmfa\b|\b(auth|authentication|login|sms|confirmation|access) ?code\b|\bpin\b/;
+  /pass ?(word|code|phrase)|passwd|\bpwd\b|secret|token|\bcredentials?\b|\b(api|access|private|auth|license|licence|signing|encryption|recovery|ssh) ?keys?\d*\b|\bcards? ?(numbers?|no|num|nr)\d*\b|\bcc ?(number|num|no|nr)\b|\bccn\b|\b(credit|debit) ?card\b|\bcvv ?2?\b|\bcvc ?2?\b|\bcsc\b|\bcvn\b|security ?code|card ?code|verification ?(code|value|number)|\botps?\d*\b|\btotp\d*\b|one ?time|\b2 ?fa\b|two ?factor|\bmfa\b|\b(auth|authentication|login|sms|confirmation|access|recovery|backup|reset|unlock) ?codes?\d*\b|\b\d+ ?digits? codes?\b|\bpins?\d*\b/;
+/** Names that hold such a word and name no secret: how many tokens there may be, what one is called, what is given once. */
+const NAMES_NO_SECRET = /\b(max|maximum|min|minimum|total) (input |output |completion )?tokens?\b|\btokens? (name|limit|count|budget|amount|expiry|expires|expiration|lifetime)\b|\bone ?time (donation|gift|fee|charge|purchase|amount)\b|\bsecret santa\b/g;
 /** Whether a line of text names a secret, as the name of a field does. */
-export const namesSecret = (line: string): boolean => SECRET_NAMES.test(line.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase());
+export const namesSecret = (line: string): boolean => SECRET_NAMES.test(line.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase().replace(NAMES_NO_SECRET, " "));
 
 /** A field as the run reads it: whether it holds a secret by its purpose, what it holds, and where it is drawn in its own document. */
 export type FieldFacts = { secret: boolean; values: string[]; box: [number, number, number, number] };
@@ -308,28 +313,44 @@ export const FIELD_FACTS = new Function(
   "kinds",
   `
   const most = ${MOST_OF_A_VALUE};
-  const purpose = ${SECRET_NAMES};` +
+  const purpose = ${SECRET_NAMES};
+  const other = ${NAMES_NO_SECRET};` +
     String.raw`
   if (!node || node.nodeType !== 1) return null;
   const tag = node.tagName;
   const editable = node.isContentEditable === true;
-  if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !editable && node.getAttribute("role") !== "textbox") return null;
+  if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !editable && !["textbox", "searchbox", "combobox", "spinbutton"].includes(node.getAttribute("role"))) return null;
   const type = tag === "INPUT" ? (node.getAttribute("type") || "text").toLowerCase() : "";
   if (["hidden", "checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"].includes(type)) return null;
+  // The words of a label without what the fields in it hold: the choices of a list, a text that is typed.
+  const wordsOf = (label) => {
+    let words = "";
+    for (const rest of [[label]]) while (rest.length > 0 && words.length < 200) {
+      const at = rest.pop();
+      if (typeof at === "string") words += at;
+      else if (at.nodeType === 3) words += at.nodeValue || "";
+      else if (at.nodeType === 1) {
+        if (at === node || /^(SELECT|TEXTAREA|SCRIPT|STYLE)$/i.test(at.tagName) || at.isContentEditable === true || at.getAttribute("role") === "textbox") { words += " "; continue; }
+        rest.push(...Array.from(Object.getOwnPropertyDescriptor(Node.prototype, "childNodes").get.call(at)).reverse());
+      }
+    }
+    return words.slice(0, 200);
+  };
+  // Each name by itself: what one says of a token is not said by two that happen to stand side by side.
   let named = "";
-  for (const key of ["name", "id", "placeholder", "aria-label", "title", "autocomplete"]) named += " " + (node.getAttribute(key) || "");
+  const add = (name) => { named += " " + String(name || "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase().replace(other, " ").trim(); };
+  for (const key of ["name", "id", "placeholder", "aria-label", "title", "autocomplete"]) add(node.getAttribute(key));
   // Every data- attribute counts as a name, as a test or framework may name a field only there.
   const attributes = node.attributes;
-  for (let i = 0; attributes && i < attributes.length; i++) if (/^data-/.test(attributes[i].name)) named += " " + String(attributes[i].value || "").slice(0, 200);
+  for (let i = 0; attributes && i < attributes.length; i++) if (/^data-/.test(attributes[i].name)) add(String(attributes[i].value || "").slice(0, 200));
   try {
-    if (node.labels) for (const label of node.labels) named += " " + (label.textContent || "").slice(0, 200);
+    if (node.labels) for (const label of node.labels) add(wordsOf(label));
     const root = node.getRootNode();
     for (const id of (node.getAttribute("aria-labelledby") || "").split(/\s+/)) {
       const by = id && root && root.getElementById ? root.getElementById(id) : null;
-      if (by && by !== node) named += " " + (by.textContent || "").slice(0, 200);
+      if (by && by !== node) add(wordsOf(by));
     }
   } catch (error) {}
-  named = named.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase();
   let drawn = false;
   try {
     const security = getComputedStyle(node).webkitTextSecurity;

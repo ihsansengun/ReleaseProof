@@ -22,16 +22,20 @@ const ENCODED: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
  * The forms a value can take when an application repeats it: as given; with each character that is neither a letter
  * nor a digit written in one of the ways an address, a page or JSON writes it (percent-encoded, as an HTML character
  * reference, escaped with a backslash), all of them the same way; and as `encodeURIComponent`, a form or query string
- * (`URLSearchParams`) and JSON with its slashes escaped write it. A value an application wrote in another mixture of
+ * (`URLSearchParams`), both with their codes in small letters too, JSON with its slashes escaped, and a page's own text
+ * with its few named characters (`&amp;`) write it. A value an application wrote in another mixture of
  * forms is not among them.
  */
 export function secretForms(value: string): string[] {
   const forms = new Set([value]);
   if ([...value].some((char) => ENCODED[char] !== undefined)) {
     for (let way = 0; way < 6; way += 1) forms.add([...value].map((char) => ENCODED[char]?.[way] ?? char).join(""));
-    forms.add(encodeURIComponent(value));
-    forms.add(new URLSearchParams([["v", value]]).toString().slice(2));
+    for (const address of [encodeURIComponent(value), new URLSearchParams([["v", value]]).toString().slice(2)]) {
+      forms.add(address);
+      forms.add(address.replace(/%[0-9A-F]{2}/g, (code) => code.toLowerCase()));
+    }
     forms.add(value.replaceAll("/", "\\/"));
+    forms.add(value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"));
   }
   return [...forms].filter((form) => form !== "");
 }
@@ -116,6 +120,8 @@ export class SecretVault {
   private withheldForms: [name: string, form: string][] = [];
   /** Values read from fields of a page that hold a secret. Made with the first of them. */
   private learned?: Held;
+  /** Those with a value of the run's own in them, as they stand in a text that was scrubbed of it (`keepAsTold`). */
+  private readonly told = new Set<string>();
   /** Those of them that are looked for only beside a word that names a secret (`learnBeside`). */
   private beside?: Held;
 
@@ -177,6 +183,7 @@ export class SecretVault {
   learn(values: readonly string[]): void {
     const fresh = values.filter((value) => value.trim().length >= 3);
     if (fresh.length > 0) (this.learned ??= new Held()).add(fresh);
+    this.keepAsTold(fresh);
   }
 
   /**
@@ -188,9 +195,22 @@ export class SecretVault {
     if (fresh.length > 0) (this.beside ??= new Held()).add(fresh);
   }
 
+  /** Whether any value was learned from a page. */
+  get learns(): boolean {
+    return this.learned !== undefined || this.beside !== undefined;
+  }
+
+  /** Keeps how values with one of the run's own in them stand in a text once that one was replaced by its placeholder. */
+  private keepAsTold(values: readonly string[]): void {
+    for (const value of values) {
+      const told = this.scrubOwn(value);
+      if (told !== value && told.replace(/\{\{secret:[^}]+\}\}/g, "").trim() !== "") this.told.add(told);
+    }
+  }
+
   /** Whether a text holds a value learned from a page (`learn`, `learnBeside`). */
   holdsLearned(text: string): boolean {
-    return (this.learned?.found(text) ?? false) || (this.beside !== undefined && text.split("\n").some((line) => namesSecret(line) && this.beside!.found(line)));
+    return (this.learned?.found(text) ?? false) || [...this.told].some((told) => text.includes(told)) || (this.beside !== undefined && text.split("\n").some((line) => namesSecret(line) && this.beside!.found(line)));
   }
 
   /** Whether any value is withheld (`withhold`). */
@@ -233,6 +253,7 @@ export class SecretVault {
   scrub(text: string): string {
     let out = this.scrubOwn(text);
     if (this.learned !== undefined) {
+      for (const told of [...this.told].sort((a, b) => b.length - a.length)) out = out.split(told).join("[not shown]");
       out = this.learned.scrub(out);
       // And the start of one that a cut left.
       if (out.includes(CUT_MARK)) out = withoutCutStarts(out, this.learned.all().map((value) => [value, "[not shown]"] as const));

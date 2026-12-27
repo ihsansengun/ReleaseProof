@@ -230,7 +230,7 @@ test("the look over a website before a run tells none of it either: not in a pag
   const server = createServer((request, response) => {
     const known = request.url === "/" || request.url === `/keys/${KEY}`;
     response.writeHead(known ? 200 : 404, { "content-type": "text/html" });
-    response.end(request.url === "/" ? `${SETTINGS}<a href="/keys/${KEY}">Usage</a>` : `<!doctype html><title>Usage of ${KEY}</title><h1>Usage</h1><p>Called 12 times</p>`);
+    response.end(request.url === "/" ? `${SETTINGS}<p>Older: old-key-88Zz</p><a href="/keys/${KEY}">Usage</a>` : `<!doctype html><title>Usage of ${KEY}</title><h1>Usage</h1><p>Called 12 times</p><label>API key <input value="old-key-88Zz"></label>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const none = async () => {
@@ -240,6 +240,9 @@ test("the look over a website before a run tells none of it either: not in a pag
     const map = await discover(Manifest.parse({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }), { label: "none", live: true, task: none, session: none, async close() {} } as Driver, mkdtempSync(path.join(tmpdir(), "rp-private-")));
     const told = JSON.stringify(map);
     clean(told, "the look over the website");
+    // What a later page's field holds is taken out of the pages before it too.
+    assert.match(told, /Older: \[not shown\]/);
+    assert.ok(!told.includes("old-key-88Zz"));
     assert.match(told, /Called 12 times/);
     assert.match(told, /textbox \\"City\\": Leeds/);
   } finally {
@@ -367,7 +370,9 @@ second</textarea></label><label>Hidden key list<div contenteditable aria-label="
       assert.match(output, /Flat 4821 has a swordfish in the Room for \$737/);
       assert.match(output, /option "Fast"/);
       const others = output.split("\n").filter((line) => !line.includes("Flat 4821"));
-      for (const line of others) assert.doesNotMatch(line, /4821|swordfish|hunter2|first line|correcthorse|maple|river|stone|(code|cell).*737/i, line);
+      for (const line of others) assert.doesNotMatch(line, /4821|swordfish|hunter2|first line|correcthorse|maple|river|stone|code.*737/i, line);
+      // The room has the number the code has: the lines called by the room's name are not the code's.
+      assert.deepEqual(output.match(/.*737(?! *$).*|.*737$/gm)?.map((line) => line.trim()).filter((line) => !line.includes("Flat")), ['- row "Room 737":', '- cell "737":', '- textbox "Room": "737"']);
       assert.match(output, /Plan 2027 is new/);
       assert.deepEqual(output.match(/.*bluebell.*/g)?.map((line) => line.trim()), ["- paragraph: The bluebell is a flower"]);
       const plain = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "plain" } });
@@ -491,4 +496,117 @@ test("a value the page puts in place of another is known when a target is read, 
     },
     { observations },
   );
+});
+
+test("a field is known by the names such fields have, and not by what is chosen or typed in it, or by a word about something else", async () => {
+  const field = (name: string, value: string) => `<p><label>${name} <input value="${value}"></label></p>`;
+  const body = `<!doctype html><h1>All</h1>
+<label>API keys <textarea>key-one-1234</textarea></label><input id="apiKey1" name="apiKey1" aria-label="First" value="key-two-1234">
+${[1, 2, 3].map((n) => `<input id="otp${n}" aria-label="Box ${n}" value="${n + 5}">`).join("")}
+${field("Recovery code", "rec-ov-1234")}${field("Enter the 6-digit code", "604 913")}${field("Credential", "cred-en-1234")}${field("SSH keys", "ssh-ke-1234")}
+<button role="combobox" aria-label="Access token">key-box-1234</button><div role="searchbox" tabindex="0" aria-label="PIN">9 4 7 1</div>
+${field("Max tokens", "128000")}${field("Token name", "ci-deploy-7")}${field("One-time donation", "250000")}
+<p data-testid="room">Room for 128000 words, 250000 given by ci-deploy-7</p>
+<label>Pay with <select data-testid="way"><option>Credit card</option><option selected>By hand</option></select></label>
+<label>Message <textarea data-testid="note">Please pin this note</textarea></label>`;
+  await planned(
+    body,
+    [
+      { id: "A1", kind: "text_equals", expected: { literal: "Room for 128000 words, 250000 given by ci-deploy-7" } },
+      { id: "A2", kind: "text_equals", expected: { literal: "By hand" } },
+      { id: "A3", kind: "text_equals", expected: { literal: "Please pin this note" } },
+      { id: "A4", kind: "number_equals", expected: { literal: 128000 } },
+    ],
+    async (session) => {
+      const { output } = await runTool(session, "navigate", { path: "/" });
+      for (const value of ["key-one", "key-two", "rec-ov", "604", "cred-en", "ssh-ke", "key-box", "9 4 7 1"]) assert.ok(!output.includes(value), `${value}: ${output}`);
+      assert.doesNotMatch(output, /"Box \d": "?\d/);
+      assert.match(output, /Room for 128000 words, 250000 given by ci-deploy-7/);
+      for (const [assertionId, target] of Object.entries({ A1: { by: "testid", value: "room" }, A2: { by: "testid", value: "way" }, A3: { by: "testid", value: "note" }, A4: { by: "label", value: "Max tokens" } })) {
+        const { ok, output: said } = await runTool(session, "check", { assertionId, target: { source: "page", ...target } });
+        assert.ok(ok, `${assertionId}: ${said}`);
+      }
+      assert.deepEqual(session.assertionResults.map(({ pass }) => pass), [true, true, true, true]);
+    },
+  );
+});
+
+test("a list that holds a key tells neither the one chosen nor the others, drawn open or closed", async () => {
+  const options = (ids: string) => ["tok_live_99Zz", "tok_test_11Aa"].map((one, i) => `<option data-testid="${ids}${i}"${i === 0 ? " selected" : ""}>${one}</option>`).join("");
+  const body = `<!doctype html><h1>Tokens</h1><label>Access token <select>${options("closed")}</select></label><label>Access token to end <select size="3">${options("open")}</select></label><p data-testid="used">Using tok_live_99Zz now</p>`;
+  const kept = await planned(body, [], async (session) => {
+    const { output } = await runTool(session, "navigate", { path: "/" });
+    assert.doesNotMatch(output, /99Zz|11Aa/);
+    for (const [index, value] of ["open0", "used"].entries()) {
+      const seen = await runTool(session, "observe", { name: `n${index}`, target: { source: "page", by: "testid", value, pattern: "(\\d+)" } });
+      assert.equal(seen.ok, false, seen.output);
+    }
+  });
+  assert.doesNotMatch(kept, /99Zz|11Aa/);
+});
+
+test("what a field holds is known in the ways an address writes it, and around a value of the run's own", () => {
+  const vault = new SecretVault();
+  vault.withhold("account.password", "pw-1-long");
+  vault.learn(["ab~cd/ef gh!1", "zz-pw-1-long-4eC39HqLy"]);
+  for (const text of ["/done?k=ab%7Ecd%2Fef+gh%211", "/done?k=ab~cd%2fef%20gh!1", "ab~cd\\/ef gh!1"]) assert.ok(!/ab|cd|ef/.test(vault.scrub(text)), vault.scrub(text));
+  assert.equal(vault.scrub("It is zz-pw-1-long-4eC39HqLy."), "It is [not shown].");
+  assert.equal(vault.scrub("It is pw-1-long."), "It is {{secret:account.password}}.");
+  // Half of a character, which no address can carry, is a value like any other.
+  vault.learn(["half-\ud83d-value-1"]);
+  assert.equal(vault.scrub("It is half-\ud83d-value-1."), "It is [not shown].");
+});
+
+test("a check that the refusal of another reading had kept back is made once its observation is recorded", async () => {
+  const body = `<!doctype html><h1>Code</h1><label>PIN <input data-testid="pin" value="4821"></label><p data-testid="count">7 doors</p>`;
+  const assertions: Partial<Assertion>[] = [
+    { id: "A1", kind: "number_equals", expected: { formula: "n" } },
+    { id: "A2", kind: "number_equals", expected: { literal: 4 } },
+  ];
+  await planned(body, assertions, async (session) => {
+    const count = { source: "page", by: "testid", value: "count", pattern: "(\\d+)" };
+    const pin = { source: "page", by: "testid", value: "pin" };
+    assert.equal((await runTool(session, "observe", { name: "n", target: pin })).ok, false);
+    assert.match((await runTool(session, "check", { assertionId: "A1", target: count })).output, /it rests on the observation "n", which reads a field that holds a secret/);
+    assert.ok((await runTool(session, "observe", { name: "n", target: count })).ok);
+    assert.equal(session.notRead?.has("A1"), false);
+    // A check that was itself pointed at the field stays as it is.
+    assert.equal((await runTool(session, "check", { assertionId: "A2", target: pin })).ok, false);
+    assert.match((await runTool(session, "check", { assertionId: "A2", target: count })).output, /refused earlier in this scenario: it reads a field that holds a secret/);
+  }, { observations: [{ name: "n", when: "at the start" }] as Scenario["observations"] });
+});
+
+test("a value that comes after the page was last read is in no picture and no result", async () => {
+  const late = "late-key-77Ab99";
+  const body = `<!doctype html><h1>Late</h1><label>Access token <textarea></textarea></label><p id="told"></p><button>Show</button>
+<script>const show = () => { document.querySelector("textarea").value = "${late}"; document.querySelector("#told").textContent = "Your key is ${late}"; };</script>`;
+  const kept = await planned(body, [{ id: "A1", kind: "present" }], async (session) => {
+    startCovering(session);
+    await session.page.evaluate("show()");
+    const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "label", value: "Access token" } });
+    assert.ok(ok, output);
+    assert.ok(!output.includes(late), output);
+    assert.deepEqual([session.assertionResults[0]?.pass, session.assertionResults[0]?.screenshot], [true, undefined]);
+  });
+  assert.ok(!kept.includes(late), kept.slice(Math.max(0, kept.indexOf(late) - 200), kept.indexOf(late)));
+});
+
+test("a text that repeats what a frame's field holds leaves no picture; another field that repeats a value is covered in it", async () => {
+  const pictures: Record<string, unknown> = {};
+  const plain = `<p data-testid="plain">Two keys</p>`;
+  const one = `<label>API key <input value="${KEY}"></label>`;
+  const bodies = {
+    repeats: `<h1>Keys</h1>${one}<label>Command <input value="send -H ${KEY}"></label><input aria-label="Hint" placeholder="like ${KEY}"><input type="button" value="Copy ${KEY}">${plain}`,
+    frame: `<h1>Keys</h1><iframe srcdoc='${one}'></iframe><p>Yours: ${KEY}</p>${plain}`,
+  };
+  for (const [name, body] of Object.entries(bodies)) {
+    await planned(`<!doctype html>${body}`, [{ id: "A1", kind: "text_equals", expected: { literal: "Two keys" } }], async (session) => {
+      startCovering(session);
+      const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "plain" } });
+      assert.ok(ok, output);
+      const [result] = session.assertionResults;
+      pictures[name] = result?.screenshot ?? result?.noScreenshot;
+    });
+  }
+  assert.deepEqual(pictures, { repeats: "check-A1.jpg", frame: "The picture could not be taken." });
 });

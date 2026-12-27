@@ -3712,7 +3712,7 @@ export class SessionGuard {
       this.unlooked = false;
       await this.lookForChallenge().catch((error: unknown) => {
         // A page that gives no answer does not keep the scenario from ending as one that could not be tested.
-        if (!endsWithoutThePage(tool, input)) throw error;
+        if (!endsWithoutThePage(tool, input) || (input as { outcome?: unknown }).outcome !== "blocked") throw error;
       });
     }
     const stopped = this.halted();

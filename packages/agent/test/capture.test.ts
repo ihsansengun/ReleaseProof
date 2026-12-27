@@ -60,6 +60,7 @@ async function app(): Promise<{ baseUrl: string; server: Server }> {
     if (url.pathname === "/framed") return html(`<h1 style="margin:0;height:100px">Framed</h1><iframe src="/sign-in" style="display:block;border:0;width:1280px;height:600px"></iframe>`);
     // A key in a plain field, by its label alone; one with nothing in it; and an ordinary field.
     if (url.pathname === "/key") return html(`<style>input { display: block; width: 1200px; height: 150px; font-size: 100px; border: 0; background: #fff }</style><label>API key <input value="made-up-key-1"></label><label>New API key <input></label><label>City <input value="Leeds"></label>`);
+    if (url.pathname === "/key-again") return html(`<style>input { display: block; width: 1200px; height: 100px; font-size: 80px; border: 0; background: #fff }</style>API key <input value="made-up-key-1" aria-label="API key">Command <input value="send made-up-key-1">Hint <input placeholder="like made-up-key-1">Copy <input type="button" value="Copy made-up-key-1">City <input value="Leeds">`);
     if (url.pathname === "/framed-key") return html(`<h1 style="margin:0;height:100px">Framed</h1><iframe src="/key" style="display:block;border:0;width:1280px;height:600px"></iframe>`);
     if (url.pathname === "/words") {
       return html(`<h1>Words</h1><script>
@@ -267,6 +268,14 @@ test("a field that holds a key by its label alone is covered, also in a frame; a
   assert.notDeepEqual(await pixel(own!, 1100, 440), [0x3a, 0x3a, 0x3a], "the city");
   assert.deepEqual(await pixel(framed!, 600, 400), [0x3a, 0x3a, 0x3a], "inside the frame");
   assert.notDeepEqual(await pixel(framed!, 600, 50), [0x3a, 0x3a, 0x3a], "the page above the frame");
+});
+
+test("another field that shows what such a field holds is covered too: its value, its hint, a button's words", async () => {
+  const { result, dir } = await run([step("navigate", { path: "/key-again" }), FINISH], true);
+  const file = path.join(dir, result.capture!.steps[0]!.screenshot ?? "none");
+  const seen: boolean[] = [];
+  for (const y of [70, 190, 310, 430, 550]) seen.push((await pixel(file, 1100, y)).join() === [0x3a, 0x3a, 0x3a].join());
+  assert.deepEqual(seen, [true, true, true, true, false]);
 });
 
 // ---- time: each pattern once found slow, with a limit ------------------------------------

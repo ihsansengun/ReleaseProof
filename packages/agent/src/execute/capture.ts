@@ -318,10 +318,10 @@ export async function captureStep(session: Session, began: number, mayPicture: {
 export const SECRET_FIELDS = ["input", "select", "textarea"].map((tag) => `${tag}[autocomplete*="password" i], ${tag}[autocomplete*="cc-" i], ${tag}[autocomplete*="one-time-code" i]`).join(", ") + ', input[type="password"]';
 /**
  * A field that holds a secret by its purpose (`FIELD_FACTS`): what it holds, as it stands there; what kind it is, a
- * password, a choice from a list, a text that is edited in place, or any other field; and where it is drawn. A list has
- * one for each of its choices, and a text its lines as they are shown (`lines`).
+ * password, a choice from a list, a text that is edited in place, or any other field; what it is called; and where it is
+ * drawn. A list has one for each of its choices, with all it offers (`lines`), and a text its lines as they are shown.
  */
-export type SecretField = { written: string; kind: "password" | "choice" | "text" | "field"; lines?: string[]; box: Area };
+export type SecretField = { written: string; kind: "password" | "choice" | "text" | "field"; lines?: string[]; names: string[]; box: Area };
 const SECRET_FIELDS_OF =
   `
   const ask = ${FIELD_FACTS_SOURCE};` +
@@ -331,23 +331,26 @@ const SECRET_FIELDS_OF =
     const facts = ask(node, kinds);
     if (!facts || !facts.secret) continue;
     const tag = node.tagName;
+    const names = [...["aria-label", "placeholder", "title"].map((key) => node.getAttribute(key)), ...Array.from(node.labels || [], (label) => label.textContent)].filter(Boolean).slice(0, 8).map((name) => String(name).slice(0, 200));
     if (tag === "SELECT") {
-      for (const chosen of node.selectedOptions || []) found.push({ written: String(chosen.textContent || ""), kind: "choice", box: facts.box });
+      const lines = Array.from(node.options || []).slice(0, 500).map((option) => String(option.textContent || "").trim());
+      const chosen = Array.from(node.selectedOptions || []);
+      for (const written of chosen.length > 0 ? chosen.map((one) => String(one.textContent || "")) : [""]) found.push({ written, kind: "choice", lines, names, box: facts.box });
       continue;
     }
     if (tag === "INPUT" || tag === "TEXTAREA") {
       const kind = tag === "INPUT" && (node.getAttribute("type") || "").toLowerCase() === "password" ? "password" : "field";
-      found.push({ written: String(node.value || ""), kind, box: facts.box });
+      found.push({ written: String(node.value || ""), kind, names, box: facts.box });
       continue;
     }
     const written = String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "");
     const lines = String(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get.call(node) || "").split("\n");
-    found.push({ written, kind: "text", lines: lines.map((line) => line.trim()).filter((line) => line !== "").slice(0, 200), box: facts.box });
+    found.push({ written, kind: "text", lines: lines.map((line) => line.trim()).filter((line) => line !== "").slice(0, 200), names, box: facts.box });
   }
   return found;
 `;
 /** Everything that may be a field, as `FIELD_FACTS` counts one. */
-const MAY_BE_FIELDS = 'input, select, textarea, [contenteditable], [role="textbox"]';
+const MAY_BE_FIELDS = 'input, select, textarea, [contenteditable], [role="textbox"], [role="searchbox"], [role="combobox"], [role="spinbutton"]';
 const READ_SECRET_FIELDS_AT = new Function(
   "elements",
   "kinds",
@@ -355,8 +358,8 @@ const READ_SECRET_FIELDS_AT = new Function(
   const secret = (elements) => {${SECRET_FIELDS_OF}};
   const first = elements[0];
   if (!first) return { own: [], inside: [] };
-  // What lies in a text that is edited in place is a part of what that field holds.
-  const around = Element.prototype.closest.call(first, "[contenteditable]");
+  // What lies in a text that is edited in place, or in a list, is a part of what that field holds.
+  const around = Element.prototype.closest.call(first, "[contenteditable], select");
   return { own: secret(around && around !== first ? [first, around] : [first]), inside: secret(Element.prototype.querySelectorAll.call(first, ${JSON.stringify(MAY_BE_FIELDS)})) };
 `,
 ) as (elements: Element[], kinds: string) => { own: SecretField[]; inside: SecretField[] };
@@ -406,6 +409,37 @@ const SHOWN_TEXT = new Function(
 /** The fields of a page, or of a frame in it, that hold a secret. */
 export const secretFieldsIn = (of: Page | Frame): Promise<SecretField[]> => askPage(of, FIND_SECRET_FIELDS, SECRET_FIELDS);
 
+/** A field's value that the run put there itself is known to it. */
+export const isGiven = (session: { given?: string[] }, written: string): boolean => (session.given ?? []).includes(written.trim());
+
+/**
+ * Whether a value is looked for wherever it may stand, and not on its field's own line alone. A field named after a
+ * token or a code can hold an ordinary word or a small number ("production", "500"): taken out everywhere, these would
+ * take the page's own words and prices with them. What a list offers is mostly a few words that the page shows anyway:
+ * of it, only what is written as a key is, one long word of letters and digits.
+ */
+const standsOut = (value: string, kind: SecretField["kind"]): boolean =>
+  kind === "choice" ? /^(?=\S*\p{L})(?=\S*\d)\S{8,}$/u.test(value) : (/[^\p{L}\s]/u.test(value) && value.length >= (kind === "text" ? 3 : 6)) || value.length >= 16;
+
+/** What a field holds, in the ways a page may repeat it: as it is, by its lines, and a card's number together and in fours. */
+function valuesOf({ written, lines = [] }: SecretField): string[] {
+  const value = written.trim();
+  const digits = value.replace(/[\s-]/g, "");
+  const fours = /^\d{12,19}$/.test(digits) ? (digits.match(/\d{1,4}/g) ?? []) : [];
+  return [...new Set([value, ...lines, ...(fours.length > 0 ? [digits, fours.join(" "), fours.join("-")] : [])])];
+}
+
+/**
+ * Takes what fields that hold a secret have in them out of every text from here on (`SecretVault.learn`): what stands
+ * out wherever it is, and anything else beside a word that names a secret. The choice of a list is hidden on the
+ * list's own lines.
+ */
+export function learnFields(session: Pick<Session, "vault"> & Partial<Pick<Session, "given">>, fields: readonly SecretField[]): void {
+  const others = fields.filter(({ written }) => !isGiven(session, written));
+  session.vault.learn(others.flatMap((field) => valuesOf(field).filter((value) => standsOut(value, field.kind))));
+  session.vault.learnBeside(others.filter(({ kind }) => kind !== "choice").flatMap(valuesOf));
+}
+
 /** More fields or frames than this, and no picture is kept: there is a limit to what can be covered with care. */
 const MOST_AREAS = 2_000;
 const MOST_FRAMES = 40;
@@ -429,7 +463,7 @@ const fieldsOf = (elements: Element[]): [string, number, number, number, number]
   // reading in part: more than 2,000,000 characters in one document's fields, and no picture is kept.
   let read = 0;
   return elements.map((element) => {
-    const value = "value" in element && typeof (element as { value: unknown }).value === "string" ? (element as { value: string }).value : (Object.getOwnPropertyDescriptor(Node.prototype, "textContent")!.get!.call(element) ?? "");
+    const value = "value" in element && typeof (element as { value: unknown }).value === "string" ? (element as { value: string }).value || (element.getAttribute("placeholder") ?? "") : (Object.getOwnPropertyDescriptor(Node.prototype, "textContent")!.get!.call(element) ?? "");
     read += value.length;
     if (read > 2_000_000) throw new Error("too much in the fields to read");
     const box = element.getBoundingClientRect();
@@ -482,7 +516,9 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   const byPurpose = async (of: Page | Frame) => (session.moreSecretAreas ? [] : (await secretFieldsIn(of)).filter(({ written }) => written !== "").map(({ box }) => box));
   areas.push(...(await byPurpose(page)));
   // The page may show elsewhere, as text, what such a field holds. Where it stands is not looked for: no picture is kept.
+  // The fields are read once more, a frame's too: one may have been filled since the page was last read.
   if (!session.moreSecretAreas) {
+    for (const of of page.frames()) learnFields(session, await secretFieldsIn(of));
     for (const of of page.frames()) if (session.vault.holdsLearned(await askPage(of, SHOWN_TEXT))) throw new Error("the page shows what a field that holds a secret has in it");
   }
   if (collector.uncoverable) throw new Error("a field that holds a secret could not be taken hold of");
@@ -514,8 +550,10 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   // never handed to a page or to a frame to compare: a later page, or a frame from somewhere else, has no
   // business learning it.
   const typed = collector.typed;
-  const holdsTyped = (held: string) => typed.some((value) => held.includes(value));
-  if (typed.length > 0) {
+  // The same goes for what a field that holds a secret has in it, where another field repeats it.
+  const learned = !session.moreSecretAreas && session.vault.learns;
+  const holdsTyped = (held: string) => typed.some((value) => held.includes(value)) || (learned && session.vault.holdsLearned(held));
+  if (typed.length > 0 || learned) {
     for (const [held, x, y, width, height] of await askAll(page.locator(FIELDS), fieldsOf)) {
       if (typeof held === "string" && holdsTyped(held)) areas.push([x, y, width, height]);
     }
@@ -524,7 +562,7 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
     if (frame === page.mainFrame()) continue;
     // A frame changes its view like a page does, and is asked the same.
     if ((secretTyped || settled) && (await askPage(frame, changingView))) throw new Error("the view before may still be showing in a frame");
-    const inside = (await frame.locator(SECRET_FIELDS).count()) + (await byPurpose(frame)).length + (typed.length > 0 ? (await askAll(frame.locator(FIELDS), fieldsOf)).filter(([held]) => typeof held === "string" && holdsTyped(held)).length : 0);
+    const inside = (await frame.locator(SECRET_FIELDS).count()) + (await byPurpose(frame)).length + (typed.length > 0 || learned ? (await askAll(frame.locator(FIELDS), fieldsOf)).filter(([held]) => typeof held === "string" && holdsTyped(held)).length : 0);
     if (inside === 0) continue;
     // A field in a frame is somewhere inside the frame's own box. The whole box is covered.
     const box = await (await frame.frameElement()).boundingBox();

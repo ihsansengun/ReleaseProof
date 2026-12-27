@@ -7,16 +7,21 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { discover } from "../src/discover.ts";
+import type { Driver } from "../src/drivers/driver.ts";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
 import { challengeFound, Pacer, Safeguards } from "../src/execute/safeguards.ts";
 import { inTime, runTool, type Session } from "../src/execute/tools.ts";
 import { Manifest, type ScenarioResult } from "../src/schema.ts";
 
+/** A page that freezes as soon as it is loaded. */
+const STUCK = "<!doctype html><h1>Stuck</h1><script>addEventListener('load', () => setTimeout(() => { for (;;); }, 0));</script>";
+
 /** A session on a page that is frozen for good (`freeze`), up to the end of `work`. */
 async function frozen<T>(work: (session: Session) => Promise<T>, freeze = true): Promise<{ given: T; result: ScenarioResult; closing: number }> {
-  const server = createServer((_request, response) => {
+  const server = createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html" });
-    response.end(`<!doctype html><h1>Stock</h1><p data-testid="left">4</p><label>Name <input></label><button>Save</button>`);
+    response.end(request.url === "/stuck" ? STUCK : `<!doctype html><h1>Stock</h1><p data-testid="left">4</p><label>Name <input></label><button>Save</button>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const manifest = Manifest.parse({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, writes: "none", confine: true, scope: "read_only" });
@@ -80,6 +85,37 @@ for (const [tool, input] of STEPS) {
     assert.equal(result.verdict, "blocked");
   });
 }
+
+test("opening a page that freezes ends too", { timeout: 240_000 }, async () => {
+  const { given } = await frozen(async (session) => ({ opened: await step(session, "navigate", { path: "/stuck" }), last: await step(session, "finish", { outcome: "blocked", reason: "it gave no answer", cause: "cannot-operate" }) }), false);
+  assert.equal(given.opened.failure, "timeout", given.opened.output);
+  assert.ok(given.last.ok, given.last.output);
+});
+
+test("a scenario whose work is done ends on such a page at once", { timeout: 240_000 }, async () => {
+  const { given } = await frozen((session) => step(session, "finish", { outcome: "completed", reason: "done" }));
+  assert.ok(given.ok, given.output);
+  assert.ok(given.took < 5_000, `${given.took} ms`);
+});
+
+test("the look over a website ends there, keeps what it found, and says so", { timeout: 240_000 }, async () => {
+  const server = createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(request.url === "/" ? '<!doctype html><h1>Start</h1><p>Open all day</p><a href="/stuck">Stuck</a>' : STUCK);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const none = async () => {
+    throw new Error("no model in this test");
+  };
+  try {
+    const map = await discover(Manifest.parse({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }), { label: "none", live: true, task: none, session: none, async close() {} } as Driver, mkdtempSync(path.join(tmpdir(), "rp-frozen-")));
+    const told = JSON.stringify(map);
+    assert.match(told, /Open all day/);
+    assert.match(told, /\/stuck \(the page gave no answer: the look ended here\)/);
+  } finally {
+    server.close();
+  }
+});
 
 test("a page that gave no answer is looked at again before the next step, whatever step that is", { timeout: 240_000 }, async () => {
   await frozen(async (session) => {

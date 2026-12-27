@@ -7,7 +7,7 @@ import { reconcile, scaleUnclear } from "../units.ts";
 import { ExecutorBlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type SequenceObservation, type SequenceValue, type Step, type StepFailure } from "../schema.ts";
 import { overlaps, readForms, type SecretVault } from "../secrets.ts";
 import { engineFetch, type TargetAccess } from "../target-access.ts";
-import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, secretFieldsAt, secretFieldsIn, type Area, type SecretField } from "./capture.ts";
+import { capturing, covering, evidencePicture, isGiven, learnFields, liveFrame, NoPicture, noteSecretField, secretFieldsAt, secretFieldsIn, type Area, type SecretField } from "./capture.ts";
 import { HOLDS_A_VALUE, withoutValue } from "./held.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
@@ -380,44 +380,23 @@ const ANSWER_TIMEOUT_MS = 30_000;
 export const inTime = <T>(answer: Promise<T>, most = ANSWER_TIMEOUT_MS): Promise<T> =>
   Promise.race([answer, new Promise<T>((_resolve, reject) => setTimeout(() => reject(new browserErrors.TimeoutError(`The page gave no answer within ${most / 1_000} seconds.`)), most).unref())]);
 
-/** A field's value that the run put there itself is known to it. */
-const isGiven = (session: { given?: string[] }, written: string): boolean => (session.given ?? []).includes(written.trim());
-
-/**
- * Whether a value is looked for wherever it may stand, and not on its field's own line alone. A field named after a
- * token or a code can hold an ordinary word or a small number ("production", "500"): taken out everywhere, these would
- * take the page's own words and prices with them.
- */
-const standsOut = (value: string, kind: SecretField["kind"]): boolean => (/[^\p{L}\s]/u.test(value) && value.length >= (kind === "text" ? 3 : 6)) || value.length >= 16;
-
-/** What a field holds, in the ways a page may repeat it: as it is, by its lines, and a card's number together and in fours. */
-function valuesOf({ written, lines = [] }: SecretField): string[] {
-  const value = written.trim();
-  const digits = value.replace(/[\s-]/g, "");
-  const fours = /^\d{12,19}$/.test(digits) ? (digits.match(/\d{1,4}/g) ?? []) : [];
-  return [...new Set([value, ...lines, ...(fours.length > 0 ? [digits, fours.join(" "), fours.join("-")] : [])])];
-}
-
 /**
  * The fields of the page that hold a secret, as they are now. What they hold is taken out of every text from here on
- * (`SecretVault.learn`): what stands out wherever it is, and anything else beside a word that names a secret. The
- * choice of a list is one of a few words that the page shows anyway, and is hidden on the list's own lines. `again`:
- * asked once more where the first answer fails, as on a page that is just going on to another.
+ * (`learnFields`). `again`: asked once more where the first answer fails, as on a page that is just going on to another.
  */
 async function secretFields(session: Pick<Session, "page" | "vault"> & Partial<Pick<Session, "given">>, again = false): Promise<SecretField[]> {
   const read = () => secretFieldsIn(session.page);
-  const fields = (await inTime(again ? read().catch(read) : read())).filter(({ written }) => written.trim() !== "");
-  const others = fields.filter(({ kind, written }) => kind !== "choice" && !isGiven(session, written));
-  session.vault.learn(others.flatMap((field) => valuesOf(field).filter((value) => standsOut(value, field.kind))));
-  session.vault.learnBeside(others.flatMap(valuesOf));
-  return fields;
+  const fields = await inTime(again ? read().catch(read) : read());
+  learnFields(session, fields);
+  return fields.filter(({ written }) => written.trim() !== "");
 }
 
 /**
  * The text of a page without what its secret fields hold, on the lines of these fields: a field gives its value at the
  * end of its line, or on a line of its own below it, a text that is edited in place all of its lines below it, and a
  * list its choice. What lies around a field may be named by what is in it, as a row of a table is: the value is taken
- * out of the lines it lies under too.
+ * out of the lines it lies under too. Another field may hold the same ("12" as a code, and as a number of things): where
+ * each of the fields is found by what it is called, only the lines called that are theirs.
  */
 function withoutFieldValues(text: string, fields: readonly SecretField[]): string {
   if (fields.length === 0) return text;
@@ -427,10 +406,31 @@ function withoutFieldValues(text: string, fields: readonly SecretField[]): strin
   const alone = (value: string) => new RegExp(`(?<![\\p{L}\\p{N}])${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu");
   const together = (words: string) => words.replace(/\s+/g, "");
   const texts = new Set(fields.filter(({ kind }) => kind === "text").map((field) => together(field.written)));
+  const called = (name: string) => name.replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim();
+  const OWN_LINE = /^['"]?([a-z]+)(?: "((?:[^"\\]|\\.)*)")?(?: \[[^\]]*\])*['"]?(?:: (.*))?$/;
+  const lines = text.split("\n");
+  /** What the lines that hold each value are called. */
+  const holders = new Map<string, Set<string>>();
+  let over: { name: string; indent: number } | undefined;
+  for (const line of lines) {
+    const [, space, words] = /^(\s*)- (.*)$/.exec(line) ?? [];
+    if (space === undefined || words === undefined) continue;
+    if (over !== undefined && space.length <= over.indent) over = undefined;
+    const [, role = "", name = "", value] = OWN_LINE.exec(words) ?? [];
+    const inOne = over !== undefined && role === "text" ? over.name : undefined;
+    if (HOLDS_A_VALUE.has(role)) over = { name: called(name), indent: space.length };
+    if (value !== undefined && (HOLDS_A_VALUE.has(role) || inOne !== undefined)) holders.set(bare(value), (holders.get(bare(value)) ?? new Set()).add(inOne ?? called(name)));
+  }
+  /** Whether a line that holds a value may be one of the fields'. */
+  const theirs = (value: string, name: string): boolean => {
+    const own = fields.filter(({ kind, written }) => kind !== "choice" && readForms(written.trim()).includes(value)).map(({ names }) => names.map(called));
+    const found = holders.get(value) ?? new Set<string>();
+    return !own.every((names) => names.some((one) => found.has(one))) || own.some((names) => names.includes(name));
+  };
   let within: number | undefined;
+  let around = "";
   /** How far in a field is whose lines are left out: they are all of what it holds. */
   let without: number | undefined;
-  const lines = text.split("\n");
   /** What the lines below one say, one after another. */
   const below = (at: number, indent: number): string => {
     const said: string[] = [];
@@ -462,13 +462,17 @@ function withoutFieldValues(text: string, fields: readonly SecretField[]): strin
     if (within !== undefined) {
       const own = /^text: (.*)$/.exec(words)?.[1];
       const choice = /^'?option "((?:[^"\\]|\\.)*)".* ?\[selected\]/.exec(words)?.[1];
-      if (own !== undefined && written.has(bare(own))) hide(own, "text: [not shown: a field that holds a secret]");
+      if (own !== undefined && written.has(bare(own)) && theirs(bare(own), around)) hide(own, "text: [not shown: a field that holds a secret]");
       else if (choice !== undefined && chosen.has(choice)) hide(choice, "option [not shown: a choice of a field that holds a secret]");
     }
-    if (HOLDS_A_VALUE.has(/^['"]?([a-z]+)/.exec(words)?.[1] ?? "")) {
+    const role = /^['"]?([a-z]+)/.exec(words)?.[1] ?? "";
+    // A list that is drawn open has its choices below it, as a closed one has.
+    if (role === "listbox") within = space.length;
+    if (HOLDS_A_VALUE.has(role)) {
       within = space.length;
+      around = called(OWN_LINE.exec(words)?.[2] ?? "");
       const own = /^['"]?[a-z]+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*['"]?: (.*)$/.exec(words)?.[1];
-      if (own !== undefined && written.has(bare(own))) hide(own, withoutValue(words));
+      if (own !== undefined && written.has(bare(own)) && theirs(bare(own), around)) hide(own, withoutValue(words));
       else if (own === undefined && texts.has(below(index, space.length))) {
         without = space.length;
         out[at] = `${space}- ${withoutValue(words)}`;
@@ -2271,7 +2275,8 @@ export const PART_OF_A_PAGE =
  */
 export async function partOfAPage(response: { headers(): Record<string, string>; text(): Promise<string> } | null): Promise<string | undefined> {
   if (!response || !/html/i.test(response.headers()["content-type"] ?? "")) return undefined;
-  const body = await response.text().catch(() => "");
+  // Loaded, it is there at once, but for a page that is frozen: the browser asks that page for it.
+  const body = await inTime(response.text(), 5_000).catch(() => "");
   if (body.trim() === "" || /<(html|head|body)[\s>]/i.test(body)) return undefined;
   return PART_OF_A_PAGE;
 }
@@ -2496,7 +2501,7 @@ const handlers: Handlers = {
     await settle(s.page);
     // Where the page ended up once it had settled, fragment included: a page may send itself on.
     // How the page now shown was reached: a page may go back in the browser's history by itself.
-    const arrivedBy = await arrival(s.page);
+    const arrivedBy = await inTime(arrival(s.page));
     noteOpened(state, p, response ? { method: response.request().method(), status: response.status() } : undefined, s.page.url(), arrivedBy);
     const part = await partOfAPage(response);
     return `${part ? `${part}\n` : ""}${await describePage(s)}`;
@@ -2658,6 +2663,8 @@ const handlers: Handlers = {
     const trail = trailOf(s);
     const where = await placeOfTarget(s, target, locator);
     const reading = () => {
+      // What was refused for this observation alone can be compared after all.
+      for (const [id, why] of s.notRead ?? []) if (why.startsWith(`rests on the observation "${name}", which `)) s.notRead?.delete(id);
       (s.observedBy ??= {})[name] = target;
       trail.observed[name] = s.steps.length + 1;
       (trail.readings ??= {})[name] = {
@@ -2713,7 +2720,7 @@ const handlers: Handlers = {
       throw new NotInformative(`Assertion ${assertionId} was refused earlier in this scenario: it ${refused}. That refusal is final; the assertion is not compared again, by any target or reading. No result was recorded.`);
     }
     if (s.notRead?.has(assertionId)) {
-      throw new Error(`Assertion ${assertionId} was refused earlier in this scenario: it was pointed at a field that holds a secret. That refusal is final; the assertion is not compared again, by any target or reading. No result was recorded.`);
+      throw new Error(`Assertion ${assertionId} was refused earlier in this scenario: it ${s.notRead.get(assertionId)}. That refusal is final; the assertion is not compared again, by any target or reading. No result was recorded.`);
     }
     const sequenceRefusedAt = s.sequenceRefused?.get(assertionId);
     if (sequenceRefusedAt !== undefined) {
@@ -2839,6 +2846,8 @@ const handlers: Handlers = {
           }
         }
       }
+      // What is told of the place is kept with the result: a field may have been filled since the page was last read.
+      if (target.source === "page") await secretFields(s);
       expected = assertion.kind;
       actual = count === 0 ? "absent" : "present";
       pass = actual === expected;
@@ -3059,8 +3068,8 @@ export function noteResponse(session: Session, response: { url(): string; status
   );
 }
 
-/** Whether a step ends the scenario as one that could not be tested, and reads nothing for it. */
-export const endsWithoutThePage = (tool: string, input: unknown): boolean => tool === "finish" && (input as { outcome?: unknown }).outcome === "blocked" && (input as { error?: unknown }).error === undefined;
+/** Whether a step ends the scenario and reads nothing of the page for it. */
+export const endsWithoutThePage = (tool: string, input: unknown): boolean => tool === "finish" && (input as { error?: unknown }).error === undefined;
 
 /**
  * Validates and runs one tool call, and records it as a step. Errors are

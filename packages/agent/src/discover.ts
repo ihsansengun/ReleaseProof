@@ -244,8 +244,9 @@ async function crawl(session: Session, manifest: Manifest, view: View, guide?: D
       continue;
     }
     // A page that is a bot challenge is not mapped, and ends the run. One that is frozen does not say whether it is one:
-    // nothing more is loaded, and what was found until then stays.
-    if (await session.guard?.afterPage().catch(() => true)) break;
+    // nothing more is loaded, what was found until then stays, and the list of what was not opened says so.
+    const frozen = () => skipped.add(session.vault.scrub(`${next} (the page gave no answer: the look ended here)`));
+    if (await session.guard?.afterPage().catch(() => Boolean(frozen()))) break;
     const landed = new URL(session.page.url());
     // An application can put what it was sent into its own addresses: the path is scrubbed like the page's text.
     const landedPath = session.vault.scrub(landed.pathname + landed.search);
@@ -260,6 +261,7 @@ async function crawl(session: Session, manifest: Manifest, view: View, guide?: D
       described = await describePage(session);
     } catch (error) {
       if (failureOf(error) !== "timeout") throw error;
+      frozen();
       break;
     }
     const text = session.vault.scrub(`${part ? `${part}\n` : ""}${described}`);
