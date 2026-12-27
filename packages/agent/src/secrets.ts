@@ -198,7 +198,8 @@ export class SecretVault {
   scrub(text: string): string {
     let out = text;
     // Longest first, so a secret that contains another is replaced whole.
-    const given = [...this.byName].flatMap(([name, value]) => readForms(value).map((form) => [name, form] as const));
+    // A form that is a word of the placeholder itself would be replaced in it again.
+    const given = [...this.byName].flatMap(([name, value]) => readForms(value).filter((form) => form === value || !`{{secret:${name}}}`.includes(form)).map((form) => [name, form] as const));
     const entries = [...given, ...this.withheldForms].sort((a, b) => b[1].length - a[1].length);
     for (const [name, value] of entries) out = out.split(value).join(`{{secret:${name}}}`);
     // And the start of a withheld value that a cut left.
