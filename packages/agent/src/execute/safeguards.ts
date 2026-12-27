@@ -3,7 +3,7 @@ import { livePath, type LiveAttempt } from "../live.ts";
 import type { AssertionResult, Manifest } from "../schema.ts";
 import { ask, askElement, askPage, NATIVE } from "./apart.ts";
 import { browserRequestAllowed, type RequestPolicy, type BrowserRequest } from "./request-policy.ts";
-import { locate, requestAllowed, settlingSince, type Session } from "./tools.ts";
+import { inTime, locate, requestAllowed, settlingSince, type Session } from "./tools.ts";
 
 /**
  * What a run keeps to on a website, whatever its criteria or its model ask: the scope its tester stated (read-only
@@ -949,11 +949,17 @@ export async function challengeOn(page: Page): Promise<string | undefined> {
   return (await challengeFound(page))?.what;
 }
 
-/** The bot challenge the page shows, if it shows one: what it is, in the engine's words, and how it was told. */
-export async function challengeFound(page: Page): Promise<{ what: string; signal: ChallengeSignal } | undefined> {
-  // Two providers leave their mark in the page script's own names.
-  const marked = (await page.evaluate("Boolean(window._cf_chl_opt || window.gokuProps)").catch(() => false)) === true;
-  return (await askPage(page, new Function("document", "marked", CHALLENGE_SCRIPT) as (document: Document, marked: boolean) => { what: string; signal: ChallengeSignal } | null, marked).catch(() => null)) ?? undefined;
+/**
+ * The bot challenge the page shows, if it shows one: what it is, in the engine's words, and how it was told. A page that
+ * is frozen gives no answer, which is not that it shows none: this fails then, after `most` milliseconds.
+ */
+export async function challengeFound(page: Page, most?: number): Promise<{ what: string; signal: ChallengeSignal } | undefined> {
+  const look = async () => {
+    // Two providers leave their mark in the page script's own names.
+    const marked = (await page.evaluate("Boolean(window._cf_chl_opt || window.gokuProps)").catch(() => false)) === true;
+    return (await askPage(page, new Function("document", "marked", CHALLENGE_SCRIPT) as (document: Document, marked: boolean) => { what: string; signal: ChallengeSignal } | null, marked).catch(() => null)) ?? undefined;
+  };
+  return inTime(look(), most);
 }
 
 /**
@@ -3654,7 +3660,11 @@ export class SessionGuard {
    */
   private async lookForChallenge(): Promise<void> {
     if (this.run.stop !== undefined) return;
-    const challenge = await challengeFound(this.session.page);
+    const challenge = await challengeFound(this.session.page).catch((error: unknown) => {
+      // Not looked at after all: it is looked at before the next step.
+      this.unlooked = true;
+      throw error;
+    });
     if (challenge) this.end(this.stopOf("bot-challenge", `${challenge.what} on a page the run loaded`, challenge.signal));
   }
 

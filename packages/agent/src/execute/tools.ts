@@ -374,8 +374,8 @@ const TYPING_PAUSE_MS = 400;
 const ANSWER_TIMEOUT_MS = 30_000;
 
 /** What a page answers. One that is frozen answers nothing, and is given up on. */
-const inTime = <T>(answer: Promise<T>): Promise<T> =>
-  Promise.race([answer, new Promise<T>((_resolve, reject) => setTimeout(() => reject(new browserErrors.TimeoutError(`The page gave no answer within ${ANSWER_TIMEOUT_MS / 1_000} seconds.`)), ANSWER_TIMEOUT_MS).unref())]);
+export const inTime = <T>(answer: Promise<T>, most = ANSWER_TIMEOUT_MS): Promise<T> =>
+  Promise.race([answer, new Promise<T>((_resolve, reject) => setTimeout(() => reject(new browserErrors.TimeoutError(`The page gave no answer within ${most / 1_000} seconds.`)), most).unref())]);
 
 /** A field's value that the run put there itself is known to it. */
 const isGiven = (session: { given?: string[] }, written: string): boolean => (session.given ?? []).includes(written.trim());
