@@ -18,6 +18,7 @@ import { doesSomething, type NotKnown } from "./changed.ts";
 import { actsAsOpened, doneBy, emptiesBasket, fillsBasket, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, askedByNumber, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, holdsMessage, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
+import { readForms } from "../secrets.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
 import { ACTS, OWN_WORLD, PressGate, type Stopped } from "./press.ts";
@@ -661,7 +662,7 @@ const FORM_FACTS = new Function(
       method: methodOf(form.getAttribute("method")),
       action: actionOf(form.getAttribute("action")),
       page: String(document.location.pathname),
-      words: cut([form.getAttribute("aria-label"), form.getAttribute("title"), form.getAttribute("name"), form.id].filter((part) => part).join(" "), mostWords),
+      words: cut([form.getAttribute("aria-label"), form.getAttribute("title"), form.getAttribute("name"), form.getAttribute("id")].filter((part) => part).join(" "), mostWords),
       searchRole: searchRole,
       submitter: submitter >= 0 && submitter < mostButtons ? submitter : null,
       buttons: buttons,
@@ -870,7 +871,7 @@ export class Held {
     }
     this.ordered = [...this.values].sort((one, other) => other.length - one.length);
     this.patterns = this.ordered.flatMap((value) => {
-      const forms = new Set([value]);
+      const forms = new Set(readForms(value));
       try {
         forms.add(encodeURIComponent(value));
       } catch {
@@ -1237,6 +1238,8 @@ const MOST_PLACES = 300;
 const HOLDS_A_VALUE = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 /** More fields than this in one reading, and the value of every one past it is left out unasked. */
 const MOST_FIELDS_ASKED = 150;
+/** How long the fields of one reading are asked for, one after another. */
+const MOST_ASKING_MS = 5_000;
 
 /** A line of a field without the value it holds. */
 const withoutValue = (words: string): string => {
@@ -2491,6 +2494,8 @@ export class AgentBrowser {
       case "get_page_text": {
         await guard?.before("observe", undefined);
         const { words: where } = await this.here();
+        // The page's fields are read before its text and after: the page may go on in between.
+        await this.refresh(true);
         const words = await askPage(this.page, () => document.body?.innerText ?? "");
         const shown = this.held.scrub(covered(this.session.vault.scrub(words.replace(/\n{3,}/g, "\n\n").trim()), await this.secrets()));
         const head = `${where} The text the page shows:`;
@@ -3525,9 +3530,13 @@ export class AgentBrowser {
     return name;
   }
 
+  /** The page as a tree, without what its secret fields hold. They are read before it and after: the page may go on in between. */
   private async tree(ref?: string): Promise<Line[]> {
+    await this.refresh(true);
+    const known = this.secretKnown;
     const snapshot = ref === undefined ? await this.page.ariaSnapshot({ mode: "ai", boxes: true, timeout: 8_000 }) : await this.locator(ref).ariaSnapshot({ mode: "ai", boxes: true, timeout: 8_000 });
     const lines = linesOf(this.held.scrub(covered(this.session.vault.scrub(snapshot), await this.secrets())));
+    this.secretKnown ||= known;
     await this.coverSecrets(lines);
     return lines;
   }
@@ -3536,14 +3545,16 @@ export class AgentBrowser {
    * Takes out of the tree the value of every field that holds a secret by its purpose (a password, a card number, a
    * one-time code, a key: `FIELD_FACTS`), or that holds a value kept as a secret, as every picture has them covered.
    * The tree gives a field's value on its line; whether a field is secret is asked of the page, element by element,
-   * and one that cannot be asked is taken as secret.
+   * and one that cannot be asked is taken as secret. So are those not asked in time: each that has gone is waited for.
    */
   private async coverSecrets(lines: Line[]): Promise<void> {
     const fields = lines.filter((line) => HOLDS_A_VALUE.has(line.role) && line.ref !== undefined);
     if (fields.length === 0 || !this.secretKnown) return;
+    const until = Date.now() + MOST_ASKING_MS;
     for (const [index, line] of fields.entries()) {
       const secret =
         index >= MOST_FIELDS_ASKED ||
+        Date.now() > until ||
         (await ask(this.page.locator(`aria-ref=${line.ref}`), FIELD_FACTS, SECRET_FIELDS, { timeout: 1_500 })
           .then((facts) => facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))
           .catch(() => true));

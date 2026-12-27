@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { Driver } from "./drivers/driver.ts";
+import { askAll } from "./execute/apart.ts";
 import { liveFrame } from "./execute/capture.ts";
 import { closeSession, openSession } from "./execute/run.ts";
 import { ACCOUNT_AREA, type Safeguards } from "./execute/safeguards.ts";
@@ -269,9 +270,7 @@ async function crawl(session: Session, manifest: Manifest, view: View, guide?: D
           : text,
     });
 
-    const links = await session.page
-      .locator("a[href]")
-      .evaluateAll((anchors) => anchors.map((a) => ({ href: (a as HTMLAnchorElement).href, text: (a as HTMLElement).innerText })));
+    const links = await askAll(session.page.locator("a[href]"), (anchors) => anchors.map((a) => ({ href: (a as HTMLAnchorElement).href, text: (a as HTMLElement).innerText })));
     const own: { text: string; path: string }[] = [];
     for (const link of links) {
       let target: URL;
