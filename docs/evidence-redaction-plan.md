@@ -81,9 +81,9 @@ number, and says `not shown` for one that is words.
 
 ## Residual risks
 
-- **Pictures.** Covering asks the page where its secret fields are. A page
-  that answers falsely leaves a field uncovered. Not safe against a hostile
-  page. Anything a page shows as text is in the picture.
+- **Pictures.** Covering asks where the secret fields are, apart from the
+  page's own script. Not safe against a hostile page. Anything a page shows
+  as text is in the picture.
 - **Numbers a page can choose.** Statuses, counts and which entries exist
   follow from what a page does. With the limits (12 entries a step, 60 a
   scenario, a count up to 100) that is still some hundreds of bytes a

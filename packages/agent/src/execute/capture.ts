@@ -21,9 +21,9 @@
  *     every password, card and one-time-code field in the page itself, every
  *     field that holds a secret by its name or its label (a key, a token), and
  *     every field the executor typed a secret into, is covered where the
- *     page says it is. The page is asked, so a page that answers falsely
- *     can leave a field showing: this is not safe against a hostile page.
- *     Nothing is
+ *     browser has it, asked apart from the page's own script (`apart.ts`).
+ *     What a page shows as text is not covered: this is not safe against a
+ *     hostile page. Nothing is
  *     done to the page to take it: an animation is left to run as it would;
  *   - there is a limit on each picture, on all pictures of a scenario
  *     together, and on how many console and network entries are kept. What a
