@@ -2559,24 +2559,41 @@ describe("a finding, and the page its picture shows", () => {
     assert.match(saidOf(text), /Picture, as the fresh browser showed it at step 4: !\[finding 1, second look\]/);
   });
 
+  /** What the browser says where it refuses a picture of a page that is just being replaced. */
+  const REFUSALS = ["Unable to capture screenshot", "Not attached to an active page"];
+
   /**
    * As `asPictured`, for the picture of a view: `script` is run in the page as the first one after `arm` is called is
    * begun, or as each of the first `times`; `after`: once it is taken instead. `quality`: 70 for the picture of a finding that names no view.
+   * A browser may refuse a picture of a page that is just being replaced (`REFUSALS`), and on a slow machine it does. `refuses`: how many it is made to
+   * refuse, from the first on; which words the first is refused with goes by how many there are. Given to `work` with `arm`: `asked`, how many were asked for since, and `refused`, whether the last was, by the
+   * browser itself or as it was made to.
    */
-  const asViewed = async (script: string, work: (arm: () => void) => Promise<void>, { times = 1, after = false, quality = 72 }: { times?: number; after?: boolean; quality?: number } = {}): Promise<void> => {
+  const asViewed = async (script: string, work: (arm: () => void, since: { asked: () => number; refused: () => boolean }) => Promise<void>, { times = 1, after = false, quality = 72, refuses = 0 }: { times?: number; after?: boolean; quality?: number; refuses?: number } = {}): Promise<void> => {
     const kind = (await browserKinds()).page;
     const screenshot = kind.screenshot;
     let left = 0;
+    let toRefuse = 0;
+    let asked = 0;
+    let refused = false;
     kind.screenshot = async function (this: { evaluate: (script: string) => Promise<unknown> }, ...given: unknown[]) {
-      const now = left > 0 && (given[0] as { quality?: number }).quality === quality;
+      const counted = (given[0] as { quality?: number }).quality === quality;
+      const now = left > 0 && counted;
       if (now) left -= 1;
       if (now && !after) await this.evaluate(script).catch(() => undefined);
-      const taken = await screenshot.apply(this, given);
-      if (now && after) await this.evaluate(script).catch(() => undefined);
-      return taken;
+      if (counted) [asked, refused] = [asked + 1, false];
+      try {
+        if (counted && asked <= toRefuse) throw new Error(`page.screenshot: Protocol error (Page.captureScreenshot): ${REFUSALS[(asked + toRefuse) % REFUSALS.length]}`);
+        const taken = await screenshot.apply(this, given);
+        if (now && after) await this.evaluate(script).catch(() => undefined);
+        return taken;
+      } catch (error) {
+        if (counted && REFUSALS.some((words) => String(error).includes(words))) refused = true;
+        throw error;
+      }
     };
     try {
-      await work(() => { left = times; });
+      await work(() => { [left, toRefuse, asked] = [times, refuses, 0]; }, { asked: () => asked, refused: () => refused });
     } finally {
       kind.screenshot = screenshot;
     }
@@ -2839,27 +2856,75 @@ describe("a finding, and the page its picture shows", () => {
     }
   });
 
-  for (const [how, script, address] of [
-    ["goes on to another", `(() => { history.pushState(null, "", "/second"); document.documentElement.style.background = "#0000c0"; })()`, `/shade/${RED}`],
-    ["loads itself again at the same address", LOADS_ANEW, "/anew"],
+  const GOES_ON = `(() => { history.pushState(null, "", "/second"); document.documentElement.style.background = "#0000c0"; })()`;
+  for (const [how, script, address, refuses] of [
+    ["goes on to another as the picture asked for is taken", GOES_ON, `/shade/${RED}`, 0],
+    ["loads itself again at the same address as the picture asked for is taken", LOADS_ANEW, "/anew", 0],
+    ["goes on to another as the picture asked for is refused once", GOES_ON, `/shade/${RED}`, 1],
+    ["goes on to another as the picture asked for is refused, and refused again", GOES_ON, `/shade/${RED}`, 2],
   ] as const) {
-    test(`a page that ${how} as the picture asked for is taken: the agent is told that the two may be of two pages, and the view has neither`, async () => {
-      await asViewed(script, async (arm) => {
+    test(`a page that ${how}: the agent is told that the two may be of two pages, and the view has neither`, async () => {
+      await asViewed(script, async (arm, { asked, refused }) => {
         let words = "";
         let shown: Buffer | undefined;
+        let given = { asked: 0, refused: false };
         const { outcome, kept } = await run([
           () => [use("navigate", { url: address })],
           () => { arm(); return [use("screenshot")]; },
-          (turn) => { words = wordsOf(turn); shown = shownIn(turn)[0]; return [seenIn(viewsIn(turn)[0]![0], "Pictured")]; },
+          (turn) => { given = { asked: asked(), refused: refused() }; words = wordsOf(turn); shown = shownIn(turn)[0]; return [seenIn(viewsIn(turn)[0]![0], "Pictured")]; },
           () => answered(),
         ]);
-        assert.ok(near(await middle(shown!), BLUE), "the agent was given the picture of the page after");
+        if (refuses > 0) assert.equal(given.asked, 2, "one that is refused is asked for once more, and no more than once");
+        if (refuses === 2) assert.ok(given.refused);
+        if (given.refused) {
+          assert.equal(shown, undefined);
+          assert.match(words, /No picture could be taken of the window as it is now\. Read the page instead\./);
+        } else assert.ok(near(await middle(shown!), BLUE), "the agent was given the picture of the page after");
         assert.match(words, /\[The window went to another address, or loaded its page anew, meanwhile/);
         assert.deepEqual(pagesOf(outcome), [["Pictured", "not collected", undefined]]);
         assert.deepEqual(await kept(), []);
-      });
+      }, { refuses });
     });
   }
+
+  test("a page that is replaced once its picture was taken, as its fields are asked for: the picture is taken anew with them, and the one of the page before is given to nobody", async () => {
+    const kind = (await browserKinds()).page as PageKind & { $: (selector: string) => Promise<unknown> };
+    const { screenshot, $: query } = kind;
+    let armed = false;
+    let taken = 0;
+    kind.screenshot = async function (this: unknown, ...given: unknown[]) {
+      const picture = await screenshot.apply(this as never, given as never);
+      if (armed && (given[0] as { quality?: number }).quality === 72) taken += 1;
+      return picture;
+    } as typeof kind.screenshot;
+    kind.$ = async function (this: { evaluate: (script: string) => Promise<unknown> }, selector: string) {
+      const found = await query.call(this, selector);
+      if (armed && taken === 1) {
+        armed = false;
+        await this.evaluate(LOADS_ANEW).catch(() => undefined);
+        // Until the page after is drawn: a browser may refuse a picture of one that is not.
+        const drawn = () => this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))").then(() => true, () => false);
+        for (let tries = 0; tries < 100 && !(await drawn()); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return found;
+    };
+    try {
+      let shown: Buffer | undefined;
+      const { outcome, kept } = await run([
+        () => [use("navigate", { url: "/anew" })],
+        () => { armed = true; return [use("screenshot")]; },
+        (turn) => { shown = shownIn(turn)[0]; return [seenIn(viewsIn(turn)[0]![0], "Pictured")]; },
+        () => answered(),
+      ]);
+      assert.equal(armed, false, "the page was replaced");
+      assert.ok(shown, "the agent was given a picture");
+      assert.ok(near(await middle(shown), BLUE), "of the page after");
+      assert.deepEqual(pagesOf(outcome), [["Pictured", "not collected", undefined]]);
+      assert.deepEqual(await kept(), []);
+    } finally {
+      Object.assign(kind, { screenshot, $: query });
+    }
+  });
 
   test("a look at a page that stays has no such words", async () => {
     let words = "";

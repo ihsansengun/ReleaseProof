@@ -65,10 +65,13 @@ const asking = (question: Question): [string, string] => {
 };
 const isLocator = (of: object): of is Locator => typeof (of as Partial<Locator>).elementHandle === "function";
 
+/** The page was asked, and the question failed there or got no answer. */
+export class NoAnswer extends Error {}
+
 function valueOf<T>(answer: string | null): T {
-  if (answer === null) throw new Error("The page was asked, and no answer came.");
+  if (answer === null) throw new NoAnswer("The page was asked, and no answer came.");
   const { value, error } = JSON.parse(answer) as { value?: T; error?: string };
-  if (error !== undefined) throw new Error(error);
+  if (error !== undefined) throw new NoAnswer(error);
   return value as T;
 }
 

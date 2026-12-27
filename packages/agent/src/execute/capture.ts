@@ -596,6 +596,11 @@ const MODEL_QUALITY = 0.72;
 /** The most a part of the window is magnified for the model. */
 const MOST_MAGNIFIED = 4;
 
+/** What the browser, or its library, says of a page that is just being replaced by another. */
+const REPLACED = /Unable to capture screenshot|Not attached to an active page|Execution context was destroyed|Unable to adopt element handle|Cannot find context/;
+/** How long the page after is given to be there: asked at once, the browser may give the same answer again. */
+const REPLACED_MS = 250;
+
 /**
  * A picture of the window for the model that drives the browser (`agent/browser.ts`): a JPEG at one image pixel to a
  * CSS pixel, with every field that holds a secret covered as in a step picture. With `region` (left, top, right and
@@ -603,12 +608,13 @@ const MOST_MAGNIFIED = 4;
  * times the size, so that small text can be read; `fit` is the size the picture is kept within. It is not kept as
  * evidence and counts toward no limit of a scenario's pictures. Throws a `NoPicture` when none can be made with
  * every secret covered, also while the browser changes from one view into another and may still show the view before:
- * no picture is better than one that shows a secret.
+ * no picture is better than one that shows a secret. Where the page is just being replaced by another, it is made once
+ * more from the start: a picture and the fields asked for with it are never of two attempts.
  */
 export async function modelPicture(session: Session, region?: readonly [number, number, number, number], fit: { width: number; height: number } = { width: 1280, height: 800 }): Promise<Buffer> {
   const collector = collectors.get(session);
   if (!collector) throw new NoPicture("The picture could not be taken.");
-  try {
+  const made = async (): Promise<Buffer> => {
     const before = await secretAreas(session, collector, true);
     if (region === undefined) {
       const raw = await session.page.screenshot({ type: "jpeg", quality: MODEL_QUALITY * 100, caret: "initial", scale: "css", timeout: 5_000 });
@@ -631,6 +637,13 @@ export async function modelPicture(session: Session, region?: readonly [number, 
     }
     const areas = [...before, ...(await secretAreas(session, collector, true))].map(([x, y, w, h]): Area => [(x - left) * scale, (y - top) * scale, w * scale, h * scale]);
     return areas.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", [], MODEL_QUALITY)).picture;
+  };
+  try {
+    return await made().catch(async (error: unknown) => {
+      if (!REPLACED.test(String(error))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, REPLACED_MS));
+      return made();
+    });
   } catch {
     throw new NoPicture("The picture could not be taken.");
   }
