@@ -722,6 +722,8 @@ const WHOLE_FROM = 8;
 const MOST_OF_A_VALUE = 20_000;
 /** A value this long is also taken out in pieces: a page, or a record that is cut to a length, may show only part of a long key. */
 const PIECES_FROM = 32;
+/** A value longer than this is looked for as it is, and in pieces: in every form of it (`readForms`) many such would fill the memory. */
+const READ_FORMS_TO = 1_000;
 /** The shortest piece of such a value that is taken out. */
 const PIECE = 16;
 /** The most pieces kept for all values together. A value past this is still taken out where it stands whole. */
@@ -871,7 +873,7 @@ export class Held {
     }
     this.ordered = [...this.values].sort((one, other) => other.length - one.length);
     this.patterns = this.ordered.flatMap((value) => {
-      const forms = new Set(readForms(value));
+      const forms = new Set(value.length > READ_FORMS_TO ? [value] : readForms(value));
       try {
         forms.add(encodeURIComponent(value));
       } catch {
@@ -3560,10 +3562,11 @@ export class AgentBrowser {
           .catch(() => true));
       if (secret) {
         line.words = withoutValue(line.words);
-        // A list of choices that holds a secret shows it in its choices: they go with it.
+        // A list of choices that holds a secret shows it in its choices, and a field with a placeholder in a line of its own: they go with it.
         const from = lines.indexOf(line);
         for (let below = from + 1; below < lines.length && lines[below]!.depth > line.depth; below++) {
           if (lines[below]!.role === "option") lines[below]!.words = "option [not shown: a choice of a field that holds a secret]";
+          else if (lines[below]!.role !== "/placeholder") lines[below]!.words = withoutValue(lines[below]!.words);
         }
       }
     }
