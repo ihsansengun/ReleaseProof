@@ -318,34 +318,93 @@ export async function captureStep(session: Session, began: number, mayPicture: {
 export const SECRET_FIELDS = ["input", "select", "textarea"].map((tag) => `${tag}[autocomplete*="password" i], ${tag}[autocomplete*="cc-" i], ${tag}[autocomplete*="one-time-code" i]`).join(", ") + ', input[type="password"]';
 /**
  * A field that holds a secret by its purpose (`FIELD_FACTS`): what it holds, as it stands there; what kind it is, a
- * password, a choice from a list, a text that is edited in place, or any other field; and where it is drawn.
+ * password, a choice from a list, a text that is edited in place, or any other field; and where it is drawn. A list has
+ * one for each of its choices, and a text its lines as they are shown (`lines`).
  */
-export type SecretField = { written: string; kind: "password" | "choice" | "text" | "field"; box: Area };
-const READ_SECRET_FIELDS = new Function(
-  "elements",
-  "kinds",
+export type SecretField = { written: string; kind: "password" | "choice" | "text" | "field"; lines?: string[]; box: Area };
+const SECRET_FIELDS_OF =
   `
   const ask = ${FIELD_FACTS_SOURCE};` +
-    String.raw`
+  String.raw`
   const found = [];
   for (const node of elements) {
     const facts = ask(node, kinds);
     if (!facts || !facts.secret) continue;
     const tag = node.tagName;
-    const chosen = tag === "SELECT" ? node.selectedOptions && node.selectedOptions[0] : null;
-    const written = tag === "SELECT" ? (chosen && chosen.textContent) || "" : tag === "INPUT" || tag === "TEXTAREA" ? node.value || "" : Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "";
-    const kind = tag === "SELECT" ? "choice" : tag === "INPUT" ? ((node.getAttribute("type") || "").toLowerCase() === "password" ? "password" : "field") : tag === "TEXTAREA" ? "field" : "text";
-    found.push({ written: String(written), kind, box: facts.box });
+    if (tag === "SELECT") {
+      for (const chosen of node.selectedOptions || []) found.push({ written: String(chosen.textContent || ""), kind: "choice", box: facts.box });
+      continue;
+    }
+    if (tag === "INPUT" || tag === "TEXTAREA") {
+      const kind = tag === "INPUT" && (node.getAttribute("type") || "").toLowerCase() === "password" ? "password" : "field";
+      found.push({ written: String(node.value || ""), kind, box: facts.box });
+      continue;
+    }
+    const written = String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "");
+    const lines = String(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get.call(node) || "").split("\n");
+    found.push({ written, kind: "text", lines: lines.map((line) => line.trim()).filter((line) => line !== "").slice(0, 200), box: facts.box });
   }
   return found;
-`,
-) as (elements: Element[], kinds: string) => SecretField[];
+`;
 /** Everything that may be a field, as `FIELD_FACTS` counts one. */
 const MAY_BE_FIELDS = 'input, select, textarea, [contenteditable], [role="textbox"]';
-/** Those of the elements a locator finds that are fields which hold a secret. */
-export const secretFieldsOf = (of: Locator): Promise<SecretField[]> => askAll(of, READ_SECRET_FIELDS, SECRET_FIELDS);
+const READ_SECRET_FIELDS_AT = new Function(
+  "elements",
+  "kinds",
+  `
+  const secret = (elements) => {${SECRET_FIELDS_OF}};
+  const first = elements[0];
+  if (!first) return { own: [], inside: [] };
+  // What lies in a text that is edited in place is a part of what that field holds.
+  const around = Element.prototype.closest.call(first, "[contenteditable]");
+  return { own: secret(around && around !== first ? [first, around] : [first]), inside: secret(Element.prototype.querySelectorAll.call(first, ${JSON.stringify(MAY_BE_FIELDS)})) };
+`,
+) as (elements: Element[], kinds: string) => { own: SecretField[]; inside: SecretField[] };
+/** The field that holds a secret which the element a locator finds is, or is a part of (`own`), and those that lie in it. */
+export const secretFieldsAt = (of: Locator): Promise<{ own: SecretField[]; inside: SecretField[] }> => askAll(of, READ_SECRET_FIELDS_AT, SECRET_FIELDS);
+/**
+ * Every field of a document that holds a secret, its open components' too. The elements are gone through here: the
+ * library sorts what a list of selectors finds by walking up the page, and a field in a form that is named for a step
+ * of that walk leads it round for ever.
+ */
+const FIND_SECRET_FIELDS = new Function(
+  "document",
+  "kinds",
+  `
+  const elements = [];
+  const shadowOf = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot").get;
+  for (const roots = [document]; roots.length > 0; ) {
+    const root = roots.pop();
+    for (const node of (root === document ? Document : DocumentFragment).prototype.querySelectorAll.call(root, "*")) {
+      const shadow = shadowOf.call(node);
+      if (shadow) roots.push(shadow);
+      if (Element.prototype.matches.call(node, ${JSON.stringify(MAY_BE_FIELDS)})) elements.push(node);
+    }
+  }
+  ${SECRET_FIELDS_OF}`,
+) as (document: Document, kinds: string) => SecretField[];
+/** The text a document shows, its open components' too. */
+const SHOWN_TEXT = new Function(
+  "document",
+  `
+  const shown = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get;
+  const shadowOf = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot").get;
+  const texts = [];
+  const body = Document.prototype.querySelector.call(document, "body");
+  if (body) texts.push(shown.call(body));
+  for (const roots = [document]; roots.length > 0; ) {
+    const root = roots.pop();
+    for (const node of (root === document ? Document : DocumentFragment).prototype.querySelectorAll.call(root, "*")) {
+      const shadow = shadowOf.call(node);
+      if (!shadow) continue;
+      roots.push(shadow);
+      for (const part of shadow.children) if (part instanceof HTMLElement) texts.push(shown.call(part));
+    }
+  }
+  return texts.join("\\n");`,
+) as (document: Document) => string;
 /** The fields of a page, or of a frame in it, that hold a secret. */
-export const secretFieldsIn = (of: Page | Frame): Promise<SecretField[]> => secretFieldsOf(of.locator(MAY_BE_FIELDS));
+export const secretFieldsIn = (of: Page | Frame): Promise<SecretField[]> => askPage(of, FIND_SECRET_FIELDS, SECRET_FIELDS);
 
 /** More fields or frames than this, and no picture is kept: there is a limit to what can be covered with care. */
 const MOST_AREAS = 2_000;
@@ -422,6 +481,10 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   // And those that hold one by their name or their label. The agent looks for them itself, in more places (`moreSecretAreas`).
   const byPurpose = async (of: Page | Frame) => (session.moreSecretAreas ? [] : (await secretFieldsIn(of)).filter(({ written }) => written !== "").map(({ box }) => box));
   areas.push(...(await byPurpose(page)));
+  // The page may show elsewhere, as text, what such a field holds. Where it stands is not looked for: no picture is kept.
+  if (!session.moreSecretAreas) {
+    for (const of of page.frames()) if (session.vault.holdsLearned(await askPage(of, SHOWN_TEXT))) throw new Error("the page shows what a field that holds a secret has in it");
+  }
   if (collector.uncoverable) throw new Error("a field that holds a secret could not be taken hold of");
   // A held element is let go only when the browser has reported a new document since it was noted. In the same
   // document it is asked where it is, and a failure to ask, whatever the cause, is a failure to cover: no

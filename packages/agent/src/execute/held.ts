@@ -286,6 +286,12 @@ export class Held {
   }
 }
 
+/** Words that name a secret, in a text of small letters and digits with a space for everything else (`namesSecret`). */
+const SECRET_NAMES =
+  /pass ?(word|code|phrase)|passwd|\bpwd\b|secret|token|\b(api|access|private|auth|license|licence|signing|encryption) ?key\b|\bcard ?(number|no|num|nr)\b|\bcc ?(number|num|no|nr)\b|\bccn\b|\b(credit|debit) ?card\b|\bcvv ?2?\b|\bcvc ?2?\b|\bcsc\b|\bcvn\b|security ?code|card ?code|verification ?(code|value|number)|\botp\b|\btotp\b|one ?time|\b2 ?fa\b|two ?factor|\bmfa\b|\b(auth|authentication|login|sms|confirmation|access) ?code\b|\bpin\b/;
+/** Whether a line of text names a secret, as the name of a field does. */
+export const namesSecret = (line: string): boolean => SECRET_NAMES.test(line.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase());
+
 /** A field as the run reads it: whether it holds a secret by its purpose, what it holds, and where it is drawn in its own document. */
 export type FieldFacts = { secret: boolean; values: string[]; box: [number, number, number, number] };
 
@@ -301,7 +307,8 @@ export const FIELD_FACTS = new Function(
   "node",
   "kinds",
   `
-  const most = ${MOST_OF_A_VALUE};` +
+  const most = ${MOST_OF_A_VALUE};
+  const purpose = ${SECRET_NAMES};` +
     String.raw`
   if (!node || node.nodeType !== 1) return null;
   const tag = node.tagName;
@@ -323,7 +330,6 @@ export const FIELD_FACTS = new Function(
     }
   } catch (error) {}
   named = named.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase();
-  const purpose = /pass ?(word|code|phrase)|passwd|\bpwd\b|secret|token|\b(api|access|private|auth|license|licence|signing|encryption) ?key\b|\bcard ?(number|no|num|nr)\b|\bcc ?(number|num|no|nr)\b|\bccn\b|\b(credit|debit) ?card\b|\bcvv ?2?\b|\bcvc ?2?\b|\bcsc\b|\bcvn\b|security ?code|card ?code|verification ?(code|value|number)|\botp\b|\btotp\b|one ?time|\b2 ?fa\b|two ?factor|\bmfa\b|\b(auth|authentication|login|sms|confirmation|access) ?code\b|\bpin\b/;
   let drawn = false;
   try {
     const security = getComputedStyle(node).webkitTextSecurity;

@@ -48,7 +48,7 @@ test("a page that is replaced, or a field that is typed on, just as the text is 
   for (const [name, one] of Object.entries(cases)) {
     at = one;
     await page.goto("http://page.test/");
-    const text = await describePage({ page, vault: { scrub: (words: string) => words } } as unknown as Parameters<typeof describePage>[0]);
+    const text = await describePage({ page, vault: new SecretVault() } as unknown as Parameters<typeof describePage>[0]);
     assert.match(text, one.shows, name);
     assert.doesNotMatch(text, /held|more/, name);
   }
@@ -213,14 +213,12 @@ test("a page whose fields have gone does not hold a reading up: what is not aske
 
 test("a page that goes on just as its fields are first asked for is read all the same", async () => {
   await onPage((at) => (at === "/two" ? OTHER : HOLDS("held-1")), async (_agent, page, session) => {
-    const own = page.locator.bind(page);
+    const own = page.getAttribute.bind(page);
     let asked = 0;
-    page.locator = ((...given: Parameters<Page["locator"]>) => {
-      if (String(given[0]).startsWith("input") && (asked += 1) === 1) {
-        return { locator: () => { throw new Error("Execution context was destroyed, most likely because of a navigation"); } } as unknown as ReturnType<Page["locator"]>;
-      }
+    page.getAttribute = async (...given: Parameters<Page["getAttribute"]>) => {
+      if ((asked += 1) === 1) throw new Error("Execution context was destroyed, most likely because of a navigation");
       return own(...given);
-    }) as Page["locator"];
+    };
     assert.match(await describePage(session), /First/);
     assert.ok(asked > 1);
   });
@@ -231,11 +229,13 @@ test("a page that is frozen, from the start or once its text was read, is given 
   const turns = async () => { for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve)); };
   for (const answers of [0, 1]) {
     let asked = 0;
-    const field = { getAttribute: async () => JSON.stringify({ value: [] }), dispose: async () => {} };
-    const body = { locator: () => body, elementHandles: () => ((asked += 1) <= answers ? Promise.resolve([field]) : new Promise(() => {})), ariaSnapshot: async () => "- heading \"First\"" };
-    const page = { url: () => "http://page.test/", locator: () => body };
+    const page = {
+      url: () => "http://page.test/",
+      locator: () => ({ ariaSnapshot: async () => "- heading \"First\"" }),
+      getAttribute: () => ((asked += 1) <= answers ? Promise.resolve(JSON.stringify({ value: [] })) : new Promise(() => {})),
+    };
     let end = "still waiting";
-    void describePage({ page, vault: { scrub: (words: string) => words } } as unknown as Parameters<typeof describePage>[0]).then(() => (end = "read"), (error: unknown) => (end = failureOf(error)));
+    void describePage({ page, vault: new SecretVault() } as unknown as Parameters<typeof describePage>[0]).then(() => (end = "read"), (error: unknown) => (end = failureOf(error)));
     await turns();
     assert.deepEqual([asked, end], [answers + 1, "still waiting"]);
     t.mock.timers.tick(30_000);

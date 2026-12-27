@@ -7,7 +7,7 @@ import { reconcile, scaleUnclear } from "../units.ts";
 import { ExecutorBlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type SequenceObservation, type SequenceValue, type Step, type StepFailure } from "../schema.ts";
 import { overlaps, readForms, type SecretVault } from "../secrets.ts";
 import { engineFetch, type TargetAccess } from "../target-access.ts";
-import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, secretFieldsIn, secretFieldsOf, type Area, type SecretField } from "./capture.ts";
+import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, secretFieldsAt, secretFieldsIn, type Area, type SecretField } from "./capture.ts";
 import { HOLDS_A_VALUE, withoutValue } from "./held.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
@@ -171,12 +171,15 @@ export class NotFound extends Error {}
 export class NotInformative extends Error {}
 
 /** Why an assertion that was pointed at a field that holds a secret is not compared: the words the verdict gives after the assertion's id. */
-export const SECRET_FIELD_READING = "points at a field that holds a secret (a password, a key, a code or a card number, by its kind or its name), and what such a field holds is not read";
+const SECRET_FIELD = "a field that holds a secret (a password, a key, a code or a card number, by its kind or its name)";
+export const SECRET_FIELD_READING = `reads ${SECRET_FIELD}, and what such a field holds is not read`;
+/** The same for a value taken out of a text of the page that repeats what such a field holds. */
+export const SECRET_PART_READING = `takes its value from a text that repeats what ${SECRET_FIELD} has in it, and that is not read`;
 
-/** A reading of a field that holds a secret by its purpose, or of a part of what one holds. Nothing was read. */
+/** A reading of a field that holds a secret by its purpose, or of a part of what one holds: `why`, as an assertion says it. Nothing was recorded. */
 export class FieldHoldsSecret extends Error {
-  constructor() {
-    super("The target holds a secret (a password, a key, a code or a card number, by its kind or its name), and what it holds is not read. Nothing was recorded.");
+  constructor(readonly why = SECRET_FIELD_READING) {
+    super(`Nothing was recorded: this ${why}.`);
   }
 }
 
@@ -385,46 +388,70 @@ const isGiven = (session: { given?: string[] }, written: string): boolean => (se
  * token or a code can hold an ordinary word or a small number ("production", "500"): taken out everywhere, these would
  * take the page's own words and prices with them.
  */
-const standsOut = ({ written, kind }: SecretField): boolean => {
-  const value = written.trim();
-  return kind !== "choice" && ((/[^\p{L}\s]/u.test(value) && value.length >= (kind === "text" ? 3 : 6)) || value.length >= 16);
-};
+const standsOut = (value: string, kind: SecretField["kind"]): boolean => (/[^\p{L}\s]/u.test(value) && value.length >= (kind === "text" ? 3 : 6)) || value.length >= 16;
 
-/** The fields of the page that hold a secret, as they are now. What they hold is taken out of every text from here on (`SecretVault.learn`). */
-async function secretFields(session: Pick<Session, "page" | "vault"> & Partial<Pick<Session, "given">>): Promise<SecretField[]> {
-  const fields = (await inTime(secretFieldsIn(session.page))).filter(({ written }) => written.trim() !== "");
-  session.vault.learn(fields.filter((field) => standsOut(field) && !isGiven(session, field.written)).map(({ written }) => written.trim()));
+/** What a field holds, in the ways a page may repeat it: as it is, by its lines, and a card's number together and in fours. */
+function valuesOf({ written, lines = [] }: SecretField): string[] {
+  const value = written.trim();
+  const digits = value.replace(/[\s-]/g, "");
+  const fours = /^\d{12,19}$/.test(digits) ? (digits.match(/\d{1,4}/g) ?? []) : [];
+  return [...new Set([value, ...lines, ...(fours.length > 0 ? [digits, fours.join(" "), fours.join("-")] : [])])];
+}
+
+/**
+ * The fields of the page that hold a secret, as they are now. What they hold is taken out of every text from here on
+ * (`SecretVault.learn`): what stands out wherever it is, and anything else beside a word that names a secret. The
+ * choice of a list is one of a few words that the page shows anyway, and is hidden on the list's own lines. `again`:
+ * asked once more where the first answer fails, as on a page that is just going on to another.
+ */
+async function secretFields(session: Pick<Session, "page" | "vault"> & Partial<Pick<Session, "given">>, again = false): Promise<SecretField[]> {
+  const read = () => secretFieldsIn(session.page);
+  const fields = (await inTime(again ? read().catch(read) : read())).filter(({ written }) => written.trim() !== "");
+  const others = fields.filter(({ kind, written }) => kind !== "choice" && !isGiven(session, written));
+  session.vault.learn(others.flatMap((field) => valuesOf(field).filter((value) => standsOut(value, field.kind))));
+  session.vault.learnBeside(others.flatMap(valuesOf));
   return fields;
 }
 
 /**
  * The text of a page without what its secret fields hold, on the lines of these fields: a field gives its value at the
- * end of its line, or on a line of its own below it, and a list gives its choice in one below it.
+ * end of its line, or on a line of its own below it, and a list gives its choice in one below it. What lies around a
+ * field may be named by what is in it, as a row of a table is: the value is taken out of the lines it lies under too.
  */
 function withoutFieldValues(text: string, fields: readonly SecretField[]): string {
   if (fields.length === 0) return text;
   const forms = (choice: boolean) => new Set(fields.filter(({ kind }) => (kind === "choice") === choice).flatMap(({ written }) => readForms(written.trim())));
   const [written, chosen] = [forms(false), forms(true)];
   const bare = (words: string) => /^(["'])([^]*)\1$/.exec(words)?.[2] ?? words;
+  const alone = (value: string) => new RegExp(`(?<![\\p{L}\\p{N}])${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu");
   let within: number | undefined;
-  return text
-    .split("\n")
-    .map((line) => {
-      const [, space, words] = /^(\s*)- (.*)$/.exec(line) ?? [];
-      if (space === undefined || words === undefined) return line;
-      if (within !== undefined && space.length <= within) within = undefined;
-      if (within !== undefined) {
-        const own = /^text: (.*)$/.exec(words)?.[1];
-        if (own !== undefined && written.has(bare(own))) return `${space}- text: [not shown: a field that holds a secret]`;
-        const choice = /^'?option "((?:[^"\\]|\\.)*)".* ?\[selected\]/.exec(words)?.[1];
-        if (choice !== undefined && chosen.has(choice)) return `${space}- option [not shown: a choice of a field that holds a secret]`;
-      }
-      if (!HOLDS_A_VALUE.has(/^['"]?([a-z]+)/.exec(words)?.[1] ?? "")) return line;
+  const out: string[] = [];
+  /** The lines the present one lies under: where each is, and how far in. */
+  const above: { at: number; indent: number }[] = [];
+  for (const line of text.split("\n")) {
+    const at = out.push(line) - 1;
+    const [, space, words] = /^(\s*)- (.*)$/.exec(line) ?? [];
+    if (space === undefined || words === undefined) continue;
+    while (above.length > 0 && above.at(-1)!.indent >= space.length) above.pop();
+    const hide = (value: string, shown: string) => {
+      out[at] = `${space}- ${shown}`;
+      for (const { at: over } of above) out[over] = out[over]!.replace(alone(bare(value)), "[not shown]");
+    };
+    if (within !== undefined && space.length <= within) within = undefined;
+    if (within !== undefined) {
+      const own = /^text: (.*)$/.exec(words)?.[1];
+      const choice = /^'?option "((?:[^"\\]|\\.)*)".* ?\[selected\]/.exec(words)?.[1];
+      if (own !== undefined && written.has(bare(own))) hide(own, "text: [not shown: a field that holds a secret]");
+      else if (choice !== undefined && chosen.has(choice)) hide(choice, "option [not shown: a choice of a field that holds a secret]");
+    }
+    if (HOLDS_A_VALUE.has(/^['"]?([a-z]+)/.exec(words)?.[1] ?? "")) {
       within = space.length;
       const own = /^['"]?[a-z]+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*['"]?: (.*)$/.exec(words)?.[1];
-      return own !== undefined && written.has(bare(own)) ? `${space}- ${withoutValue(words)}` : line;
-    })
-    .join("\n");
+      if (own !== undefined && written.has(bare(own))) hide(own, withoutValue(words));
+    }
+    above.push({ at, indent: space.length });
+  }
+  return out.join("\n");
 }
 
 export async function describePage(session: Pick<Session, "page" | "vault"> & Partial<Pick<Session, "given">>): Promise<string> {
@@ -432,12 +459,11 @@ export async function describePage(session: Pick<Session, "page" | "vault"> & Pa
   const url = new URL(page.url());
   // Whatever sits in a field that holds a secret is hidden, whether or not we know it. The fields are asked for before
   // the text is read and after: the page may be replaced by another in between, or a field change.
-  const read = () => secretFields(session);
   // A page that is just going on to another answers once it is there.
-  const before = await read().catch(read);
+  const before = await secretFields(session, true);
   // Icon glyphs are left out: they carry no meaning as text and cannot be repeated back.
   let snapshot = session.vault.scrubOwn(await page.locator("body").ariaSnapshot()).replace(ICON_GLYPHS, "");
-  const fields = [...before, ...(await read())];
+  const fields = [...before, ...(await secretFields(session))];
   // What a password field holds goes wherever it stands. The longest first: one value may be the beginning of another.
   const held = new Set(fields.filter(({ kind }) => kind === "password").flatMap(({ written }) => readForms(written)));
   for (const form of [...held].sort((a, b) => b.length - a.length)) snapshot = snapshot.split(form).join("[REDACTED]");
@@ -1489,13 +1515,36 @@ const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Reads the raw text behind a target, plus the element to highlight if any. */
 async function readTarget(session: Session, target: Target): Promise<{ text: string; raw: string; locator?: Locator; scope?: string; present?: number }> {
-  const read = await readText(session, target);
+  const { inside = [], ...read } = await readText(session, target);
   // What the page's fields hold now is known before anything is said of what was read.
   if (target.source === "page") await secretFields(session);
+  // What lies around such a field shows nothing of its own where it shows nothing, or is named by what the field holds.
+  if (inside.some((written) => read.text === "" || (written.length >= 3 && read.text.includes(written)))) throw new FieldHoldsSecret();
   const made = narrowed(read.text, target);
-  // A part of a secret, picked out by a pattern, is not known as one in what is told and written down.
-  if (made.text !== read.text && session.vault.holdsLearned(read.text)) throw new FieldHoldsSecret();
+  if (made.text !== read.text) requireApart(session, read.text, (text) => narrowed(text, target).text === made.text);
   return { raw: read.text, ...read, ...made };
+}
+
+/**
+ * Refuses what was taken out of a text (by a pattern, or as its number) where the text repeats what a field that holds
+ * a secret has in it, unless the same is taken from it without that: a part of a secret is not known as one in what is
+ * told and written down.
+ */
+function requireApart(session: Session, text: string, same: (text: string) => boolean): void {
+  if (!session.vault.holdsLearned(text)) return;
+  try {
+    if (same(session.vault.scrub(text))) return;
+  } catch {
+    // Without it there is nothing to take.
+  }
+  throw new FieldHoldsSecret(SECRET_PART_READING);
+}
+
+/** The one number in a text that was read. */
+function numberRead(session: Session, text: string): number {
+  const number = parseNumber(text);
+  requireApart(session, text, (rest) => parseNumber(rest) === number);
+  return number;
 }
 
 /** Applies the target's pattern, if it has one. */
@@ -1515,7 +1564,7 @@ function narrowed(text: string, target: Target): { text: string } {
 }
 
 /** The text behind a target before any pattern narrows it, plus the element to highlight if any. */
-async function readText(session: Session, target: Target): Promise<{ text: string; locator?: Locator; scope?: string; present?: number }> {
+async function readText(session: Session, target: Target): Promise<{ text: string; locator?: Locator; scope?: string; present?: number; inside?: string[] }> {
   if (target.source === "api") {
     const response = session.apiResponses.get(target.responseId);
     if (!response) throw new Error(`Unknown responseId "${target.responseId}".`);
@@ -1543,8 +1592,9 @@ async function readText(session: Session, target: Target): Promise<{ text: strin
   }
   const { locator, text: valueOfLine } = await locateTarget(session.page, target);
   // An empty field holds no secret, and what the run put there itself is no news to it.
-  const [secret] = await inTime(secretFieldsOf(locator));
-  if (secret && secret.written.trim() !== "" && !isGiven(session, secret.written)) throw new FieldHoldsSecret();
+  const held = await inTime(secretFieldsAt(locator));
+  const [own, inside] = [held.own, held.inside].map((fields) => fields.map(({ written }) => written.trim()).filter((written) => written !== "" && !isGiven(session, written))) as [string[], string[]];
+  if (own.length > 0) throw new FieldHoldsSecret();
   let text: string;
   if (valueOfLine !== undefined) {
     // The value of a "Label: value" line, already separated from its label.
@@ -1564,7 +1614,7 @@ async function readText(session: Session, target: Target): Promise<{ text: strin
   } else {
     text = squash(await locator.innerText());
   }
-  return { text, locator };
+  return { text, locator, inside };
 }
 
 export const suppliedOf = (s: Session): SuppliedState => (s.supplied ??= newState());
@@ -1771,7 +1821,7 @@ async function recordSequence(
     },
   });
   // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
-  if ([...found.values.map((v) => v.value), ...evidence.before.map((b) => b.value)].some((n) => isSecretNumber(s.vault, n))) {
+  if ([...found.values.map((v) => v.value), ...evidence.before.map((b) => b.value)].some((n) => isSecretNumber(n, (text) => s.vault.scrub(text)))) {
     throw new Error(`Assertion ${id} was not recorded: a value read is a secret the run holds, and a secret is never recorded, not even as a number. No result was recorded.`);
   }
   // A run that collects takes its own covered pictures after every step, and does not take this one.
@@ -1911,8 +1961,8 @@ export function scrubbed<T>(vault: SecretVault, value: T): T {
   return value;
 }
 
-/** Whether a number, as written, is a value the vault keeps as a secret: such a number is never recorded. */
-const isSecretNumber = (vault: SecretVault, value: number) => /^(?:\{\{secret:[^}]+\}\}|\[not shown\])$/.test(vault.scrub(String(value)));
+/** Whether a number, as written, is a value the vault keeps as a secret: such a number is never recorded. One read from a page's text is held to `requireApart` as well. */
+const isSecretNumber = (value: number, scrub: (text: string) => string) => /^(?:\{\{secret:[^}]+\}\}|\[not shown\])$/.test(scrub(String(value)));
 
 /** Assembles the record behind one comparison from what the session holds. Secrets are scrubbed. */
 async function gatherEvidence(
@@ -2460,7 +2510,7 @@ const handlers: Handlers = {
     (s.given ??= []).push(text.trim());
     const now = await holds();
     // What the page made of a secret is not told, nor what a field that cannot be asked holds.
-    const kept = now !== text && (await inTime(secretFieldsOf(field)).then((found) => found.length > 0, () => true));
+    const kept = now !== text && (await inTime(secretFieldsAt(field)).then(({ own }) => own.length > 0, () => true));
     // Lists of suggestions and live filters answer a moment after typing.
     await s.page.waitForTimeout(TYPING_PAUSE_MS);
     await settle(s.page);
@@ -2567,7 +2617,16 @@ const handlers: Handlers = {
         `Observation "${name}" is already recorded as ${s.observations[name] ?? JSON.stringify(s.texts?.[name])}${mine ? `, for this moment: ${mine.when}` : ""}. It cannot be recorded again, and no assertion whose formula uses it can be checked from here on.`,
       );
     }
-    const { text, raw, locator, scope } = await readTarget(s, target);
+    // An assertion that rests on what was not read is not compared either, and says why.
+    const refused = (error: unknown): never => {
+      if (error instanceof FieldHoldsSecret) {
+        for (const one of s.scenario.assertions) {
+          if (one.expected && "formula" in one.expected && formulaVariables(one.expected.formula).includes(name)) (s.notRead ??= new Map()).set(one.id, `rests on the observation "${name}", which ${error.why}`);
+        }
+      }
+      throw error;
+    };
+    const { text, raw, locator, scope } = await readTarget(s, target).catch(refused);
     if (locator) await holdActed(s, locator);
     await requireSubject(locator, target, "value", `Observation "${name}"`);
     await requireEvidence(s, `Observation "${name}" was not recorded`, target, locator);
@@ -2602,7 +2661,12 @@ const handlers: Handlers = {
       await pictured();
       return `Recorded ${name} = ${JSON.stringify(text)}`;
     }
-    const read = parseNumber(text);
+    let read: number;
+    try {
+      read = numberRead(s, text);
+    } catch (error) {
+      return refused(error);
+    }
     const value = reconcile(mine?.unit, raw, read);
     if (!value.comparable) throw new Error(`Observation "${name}" was not recorded: ${value.why}.`);
     const loop = circularReading(target, [read, value.value].filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
@@ -2768,11 +2832,12 @@ const handlers: Handlers = {
       // read, or a formula with a missing observation, is a tool error and not
       // a test result.
       if (!assertion.expected) throw new Error(`Assertion ${assertionId} has no expected value in the plan.`);
-      const read = await readTarget(s, target).catch((error: unknown) => {
+      const refused = (error: unknown): never => {
         if (!(error instanceof FieldHoldsSecret)) throw error;
-        (s.notRead ??= new Map()).set(assertionId, SECRET_FIELD_READING);
-        throw new Error(`Assertion ${assertionId} was not compared: it ${SECRET_FIELD_READING}. No result was recorded, and this assertion is not compared again in this scenario, by any target. That says nothing about the application: carry on with the other checks.`);
-      });
+        (s.notRead ??= new Map()).set(assertionId, error.why);
+        throw new Error(`Assertion ${assertionId} was not compared: it ${error.why}. No result was recorded, and this assertion is not compared again in this scenario, by any target. That says nothing about the application: carry on with the other checks.`);
+      };
+      const read = await readTarget(s, target).catch(refused);
       locator = read.locator;
       if (locator) await holdActed(s, locator);
       await requireSubject(locator, target, assertion.subject ?? "value", `Assertion ${assertionId}`);
@@ -2806,7 +2871,12 @@ const handlers: Handlers = {
         // The value read is brought to the unit the plan declared. Where the
         // unit cannot be established, nothing is compared: a guess about units
         // must not become a pass or a failure.
-        const parsed = parseNumber(read.text);
+        let parsed: number;
+        try {
+          parsed = numberRead(s, read.text);
+        } catch (error) {
+          return refused(error);
+        }
         const value = reconcile(assertion.unit, read.raw, parsed);
         if (!value.comparable) throw new Error(`Assertion ${assertionId} was not compared: ${value.why}. No result was recorded.`);
         if (value.converted) readAs = parsed;
@@ -2845,7 +2915,7 @@ const handlers: Handlers = {
     const evidence = await gatherEvidence(s, assertion, target, { locator, raw, matched, scope, ...counted });
     // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
     const recordedNumbers = [expected, actual, readAs, ...evidence.before.map((b) => b.value)];
-    if (recordedNumbers.some((n) => typeof n === "number" && isSecretNumber(s.vault, n))) {
+    if (recordedNumbers.some((n) => typeof n === "number" && isSecretNumber(n, (text) => s.vault.scrubOwn(text)))) {
       throw new Error(`Assertion ${assertionId} was not compared: a value read is a secret the run holds, and a secret is never recorded, not even as a number. No result was recorded.`);
     }
     // A run that collects takes its own covered pictures after every step, and does not take this one.
@@ -2964,6 +3034,9 @@ export function noteResponse(session: Session, response: { url(): string; status
   );
 }
 
+/** Whether a step ends the scenario as one that could not be tested, and reads nothing for it. */
+export const endsWithoutThePage = (tool: string, input: unknown): boolean => tool === "finish" && (input as { outcome?: unknown }).outcome === "blocked" && (input as { error?: unknown }).error === undefined;
+
 /**
  * Validates and runs one tool call, and records it as a step. Errors are
  * returned, not thrown: the caller decides whether to continue.
@@ -2986,6 +3059,9 @@ export async function runTool(
     if (!parsed.success) throw new FormError(`Invalid input: ${z.prettifyError(parsed.error)}`);
     // Placeholders become real values only here, on the way into the browser.
     const resolved = session.vault.resolve(parsed.data);
+    // A page that is frozen answers nothing, and what a step asks of it would wait for good. Leaving the page has a
+    // limit of its own, and a scenario ends as one that could not be tested without the page.
+    if (tool !== "navigate" && tool !== "api_request" && !endsWithoutThePage(tool, resolved)) await inTime(askPage(session.page, () => true));
     // Before anything is done: what the run's scope and limits allow, and the action's turn at the run's pace.
     await session.guard?.before(tool, resolved);
     const before = session.appErrors?.length ?? 0;

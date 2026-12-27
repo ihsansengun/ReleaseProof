@@ -528,6 +528,9 @@ export async function closeSession(
     durationMs: Date.now() - open.startedAt.getTime(),
     ...(session.guard ? { safeguards: session.guard.result(stop ? session.assertionResults : (undecided?.setAside ?? [])) } : {}),
   };
+  // What the page's fields that hold a secret hold is learned as the run meets them, and what was kept before that may
+  // hold one of these values: what comes from the application is scrubbed once more, now that all of them are known.
+  Object.assign(made, withoutLearned(session, made));
   // A withheld value (the access secret) is the engine's own and never given out. The texts above are scrubbed where
   // they are made; whatever else of the application's reached the result (an application can show what it was sent)
   // is scrubbed of it here, whichever field holds it.
@@ -535,6 +538,27 @@ export async function closeSession(
   await writeFile(path.join(session.outDir, "result.json"), JSON.stringify(result, null, 2));
   await writeFile(path.join(session.outDir, "report.md"), renderReport(session.scenario, result));
   return result;
+}
+
+/** A moment as the engine writes it. A field can hold one too, and the engine's own stays. */
+const MOMENT = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
+
+/** The parts of a result that come from the application, without what the vault learned from its fields. Numbers are left, and a number read from such a value is left out. */
+function withoutLearned(session: Session, made: ScenarioResult): Partial<ScenarioResult> {
+  const clean = <T>(value: T): T => {
+    if (typeof value === "string") return (MOMENT.test(value) ? value : session.vault.scrub(value)) as T;
+    if (Array.isArray(value)) return value.map(clean) as T;
+    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clean(item)])) as T;
+    return value;
+  };
+  const readings = session.trail?.readings ?? {};
+  const { assertionResults, sequenceObservations, applicationErrors, errorSignals, textObservations, capture, safeguards } = made;
+  return {
+    observations: Object.fromEntries(Object.entries(made.observations).filter(([name]) => !session.vault.holdsLearned(readings[name]?.raw ?? ""))),
+    ...Object.fromEntries(Object.entries({ assertionResults, sequenceObservations, applicationErrors, errorSignals, textObservations, capture, safeguards }).filter(([, part]) => part !== undefined).map(([key, part]) => [key, clean(part)])),
+    // What a step was given is the executor's own, and a replay goes by it.
+    steps: made.steps.map((step) => ({ ...step, summary: clean(step.summary) })),
+  };
 }
 
 /**

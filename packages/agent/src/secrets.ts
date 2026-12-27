@@ -1,4 +1,4 @@
-import { Held } from "./execute/held.ts";
+import { Held, namesSecret } from "./execute/held.ts";
 
 /**
  * Keeps credential values away from the model and out of stored output.
@@ -111,6 +111,8 @@ export class SecretVault {
   private withheldForms: [name: string, form: string][] = [];
   /** Values read from fields of a page that hold a secret. Made with the first of them. */
   private learned?: Held;
+  /** Those of them that are looked for only beside a word that names a secret (`learnBeside`). */
+  private beside?: Held;
 
   private register(name: string, value: string): string {
     this.byName.set(name, value);
@@ -172,9 +174,18 @@ export class SecretVault {
     if (fresh.length > 0) (this.learned ??= new Held()).add(fresh);
   }
 
-  /** Whether a text holds a value learned from a page (`learn`). */
+  /**
+   * The same for a value that can be an ordinary word or a small number ("production", "500"): it is taken only out of
+   * a line that names a secret. Taken out everywhere, it would take the page's own words and prices with it.
+   */
+  learnBeside(values: readonly string[]): void {
+    const fresh = values.filter((value) => value.trim().length >= 3);
+    if (fresh.length > 0) (this.beside ??= new Held()).add(fresh);
+  }
+
+  /** Whether a text holds a value learned from a page (`learn`, `learnBeside`). */
   holdsLearned(text: string): boolean {
-    return this.learned?.found(text) ?? false;
+    return (this.learned?.found(text) ?? false) || (this.beside !== undefined && text.split("\n").some((line) => namesSecret(line) && this.beside!.found(line)));
   }
 
   /** Whether any value is withheld (`withhold`). */
@@ -215,8 +226,14 @@ export class SecretVault {
 
   /** Replaces real values with their placeholders in text about to leave the process, and takes out what was learned from a page. */
   scrub(text: string): string {
-    const own = this.scrubOwn(text);
-    return this.learned?.scrub(own) ?? own;
+    let out = this.scrubOwn(text);
+    if (this.learned !== undefined) {
+      out = this.learned.scrub(out);
+      // And the start of one that a cut left.
+      if (out.includes(CUT_MARK)) out = withoutForms(out, this.learned.all().map((value) => [value, "[not shown]"] as const));
+    }
+    if (this.beside === undefined) return out;
+    return out.split("\n").map((line) => (namesSecret(line) ? this.beside!.scrub(line) : line)).join("\n");
   }
 
   /** The same without what was learned from a page: also how to tell whether a text holds a value of the run's own. */

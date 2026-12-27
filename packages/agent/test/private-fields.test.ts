@@ -2,16 +2,18 @@
 // told to no model and written in no result, by a planned step as by the agent, and a check of it is not made.
 // Local pages, a real browser, no model.
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { createServer } from "node:http";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { chromium } from "playwright";
 import { discover } from "../src/discover.ts";
 import type { Driver } from "../src/drivers/driver.ts";
-import { manifestPolicy, openSession } from "../src/execute/run.ts";
+import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
 import { Pacer, Safeguards } from "../src/execute/safeguards.ts";
+import { secretFieldsIn, startCovering } from "../src/execute/capture.ts";
 import { runTool, type Session } from "../src/execute/tools.ts";
 import { computeVerdict } from "../src/execute/verdict.ts";
 import { Manifest, type Scenario } from "../src/schema.ts";
@@ -41,34 +43,46 @@ const HIDDEN = [KEY, "tok_12", "4111", "BEGIN KEY", "ghi 55"];
 
 type Assertion = Scenario["assertions"][number];
 
-/** A planned scenario's session on a page served by `body`, up to the end of `work`. */
-async function planned(body: string, assertions: Partial<Assertion>[], work: (session: Session) => Promise<void>, observations?: Scenario["observations"]): Promise<void> {
-  const server = createServer((_request, response) => {
+type Answer = (request: IncomingMessage, response: ServerResponse) => boolean;
+
+/**
+ * A planned scenario's session on a page served by `body`, up to the end of `work`. `answer` serves what it says it
+ * has served itself. Gives all that is kept of the scenario once it has ended: its result and its two files.
+ */
+async function planned(body: string, assertions: Partial<Assertion>[], work: (session: Session) => Promise<void>, { observations, answer, functional = false }: { observations?: Scenario["observations"]; answer?: Answer; functional?: boolean } = {}): Promise<string> {
+  const server = createServer((request, response) => {
+    if (answer?.(request, response)) return;
     response.writeHead(200, { "content-type": "text/html" });
     response.end(body);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const manifest = Manifest.parse({ baseUrl, writes: "none", confine: true, scope: "read_only" });
+  const scope = functional ? ("functional" as const) : ("read_only" as const);
+  const manifest = Manifest.parse({ baseUrl, writes: functional ? "all" : "none", ...(functional ? { testAccounts: "sign-up" } : { confine: true }), scope });
+  const outDir = mkdtempSync(path.join(tmpdir(), "rp-private-"));
   const opened = await openSession({
-    scenario: { id: "S1", title: "t", basis: "exploratory", requirementIds: [], intent: "i", fixtures: {}, assertions: assertions.map((one) => ({ description: "d", ...one }) as Assertion), ...(observations ? { observations } : {}) },
+    scenario: { id: "S1", title: "t", basis: "exploratory", requirementIds: [], intent: "i", fixtures: {}, assertions: assertions.map((given) => ({ description: "d", ...given }) as Assertion), ...(observations ? { observations } : {}) },
     manifest,
-    outDir: mkdtempSync(path.join(tmpdir(), "rp-private-")),
+    outDir,
     ...manifestPolicy(manifest),
-    guard: { safeguards: new Safeguards("read_only", undefined, { pacer: new Pacer(1000, 1000) }), attempt: "first", continues: true },
+    guard: { safeguards: new Safeguards(scope, undefined, { pacer: new Pacer(1000, 1000) }), attempt: "first", continues: true },
   });
+  let kept = "";
   try {
     const { ok, output } = await runTool(opened.session, "navigate", { path: "/" });
     assert.ok(ok, output);
     await work(opened.session);
   } finally {
-    await opened.browser.close();
+    opened.session.outcome ??= { kind: "completed", reason: "done" };
+    const result = await closeSession(opened, { mode: "agent" });
+    kept = [JSON.stringify(result), ...["result.json", "report.md"].map((file) => readFileSync(path.join(outDir, file), "utf8"))].join("\n");
     server.close();
   }
+  return kept;
 }
 
 const clean = (text: string, what: string) => {
-  for (const value of HIDDEN) assert.ok(!text.includes(value), `${what} tells ${value.slice(0, 3)}…: ${text.split("\n").find((line) => line.includes(value))?.slice(0, 60)}`);
+  for (const value of HIDDEN) assert.ok(!text.includes(value), `${what} tells ${value.slice(0, 3)}…: ${text.slice(Math.max(0, text.indexOf(value) - 80), text.indexOf(value))}`);
 };
 const label = (value: string, more: object = {}) => ({ source: "page", by: "label", value, ...more });
 
@@ -146,7 +160,7 @@ test("what such a field holds is not recorded as an observation; an empty one is
       assert.match((await runTool(session, "observe", { name: "city", target: label("City") })).output, /Recorded city = "Leeds"/);
       assert.match((await runTool(session, "observe", { name: "left", target: label("Recovery token") })).output, /Recorded left = ""/);
     },
-    observations,
+    { observations },
   );
 });
 
@@ -225,4 +239,186 @@ test("the look over a website before a run tells none of it either: not in a pag
   } finally {
     server.close();
   }
+});
+
+test("the fields are found in an open component too, and whatever a field in a form around them is named", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    for (const name of ["", "parentElement", "getRootNode", "shadowRoot", "matches", "querySelectorAll", "tagName", "children"]) {
+      await page.setContent(`<form name="${name}"><label>API key <input value="${KEY}"></label><label>City <input value="Leeds"></label>${name && `<input type="hidden" name="${name}">`}<div id="host"></div></form>
+<script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = '<label>Access token <input value="tok_12"></label><label>Town <input value="York"></label>';</script>`);
+      assert.deepEqual((await secretFieldsIn(page)).map(({ written }) => written), [KEY, "tok_12"], name);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+/** What a page says of a key outside its field, as an application under development may. */
+const REPEATS = `<!doctype html><title>Keys</title><h1>Keys</h1><label>API key <input value="${KEY}"></label><label>One-time code <input value="482913"></label>
+<p data-testid="repeated">Your key is ${KEY} today</p><p data-testid="code">482913</p><p data-testid="usage">Usage of ${KEY}: 12 calls</p><p role="alert">Key ${KEY} was refused</p>
+<button onclick="fetch('/api/keys/${KEY}/use')">Use</button>`;
+
+test("what is kept of a scenario holds none of it: observations, an error shown or answered, an address", async () => {
+  const observations = [["said", "text"], ["code", "number"], ["calls", "number"]].map(([name, type]) => ({ name: name!, what: name!, when: "now", unit: "plain" as const, type: type as "text" | "number" }));
+  const kept = await planned(
+    REPEATS,
+    [{ id: "A1", kind: "number_equals", expected: { formula: "code" } }],
+    async (session) => {
+      const by = (value: string, more: object = {}) => ({ source: "page", by: "testid", value, ...more });
+      assert.ok((await runTool(session, "observe", { name: "said", target: by("repeated") })).ok);
+      const code = await runTool(session, "observe", { name: "code", target: by("code") });
+      assert.equal(code.ok, false, code.output);
+      // What stands beside the value is the page's own, and is read.
+      const calls = await runTool(session, "observe", { name: "calls", target: by("usage", { pattern: "(\\d+) calls" }) });
+      assert.ok(calls.ok, calls.output);
+      assert.equal(session.observations.calls, 12);
+      assert.ok((await runTool(session, "click", { element: { by: "role", role: "button", value: "Use" } })).ok);
+      const on = await runTool(session, "navigate", { path: "/go" });
+      assert.ok(on.ok, on.output);
+      const end = await runTool(session, "finish", { outcome: "blocked", reason: "refused", cause: "application-error", error: { source: "page", by: "role", role: "alert", value: "" } });
+      assert.ok(end.ok, end.output);
+    },
+    {
+      observations,
+      answer: (request, response) => {
+        if (request.url === "/go") {
+          response.writeHead(302, { location: `/keys?key=${KEY}` }).end();
+          return true;
+        }
+        if (!request.url!.startsWith("/api/")) return false;
+        response.writeHead(500, { "content-type": "text/plain" }).end(`No key ${KEY}`);
+        return true;
+      },
+    },
+  );
+  clean(kept, "what is kept");
+  assert.doesNotMatch(kept, /482913/);
+  assert.match(kept, /Your key is \[not shown\] today/);
+  assert.match(kept, /Key \[not shown\] was refused/);
+  assert.match(kept, /\/api\/keys\/\[not shown\]\/use/);
+  // The assertion that rests on what was not read says so.
+  assert.match(kept, /A1 rests on the observation \\?"code\\?", which takes its value from a text that repeats/);
+});
+
+test("what was kept before the field was met holds none of it either", async () => {
+  const observations = [{ name: "said", what: "said", when: "now", unit: "plain" as const, type: "text" as const }, { name: "code", what: "code", when: "now", unit: "plain" as const, type: "number" as const }];
+  const kept = await planned(
+    `<!doctype html><h1>Before</h1><p data-testid="said">Made ${KEY} for you</p><p data-testid="code">482913</p>`,
+    [],
+    async (session) => {
+      for (const name of ["said", "code"]) {
+        const { ok, output } = await runTool(session, "observe", { name, target: { source: "page", by: "testid", value: name } });
+        assert.ok(ok, output);
+      }
+      assert.deepEqual([session.texts?.said, session.observations.code], [`Made ${KEY} for you`, 482913]);
+      const { ok, output } = await runTool(session, "navigate", { path: "/keys" });
+      assert.ok(ok, output);
+    },
+    {
+      observations,
+      answer: (request, response) => {
+        if (request.url !== "/keys") return false;
+        response.writeHead(200, { "content-type": "text/html" }).end(REPEATS);
+        return true;
+      },
+    },
+  );
+  assert.match(kept, /Made \[not shown\] for you/);
+  clean(kept, "what is kept");
+  assert.doesNotMatch(kept, /482913/);
+});
+
+test("a short code is taken out beside a word that names a secret, and around its field, and an ordinary word nowhere else", async () => {
+  const body = `<!doctype html><h1>Door</h1><h2 data-testid="door">PIN 4821</h2>
+<table><tr><th>Security code</th><td data-testid="cell"><input aria-label="Security code" value="737"></td></tr><tr><th>Room</th><td><input aria-label="Room" value="737"></td></tr></table>
+<p><label><input type="checkbox"> Use PIN 4821</label></p><p><label>PIN <input value="4821"></label></p><p><button>Token swordfish</button></p><p><label>Token <input value="swordfish"></label></p>
+<label>Purchase token type <select><option>Fast</option><option selected>Room</option></select></label>
+<label>Secret notes <textarea>first line
+second</textarea></label><label>Hidden key list<div contenteditable aria-label="Access token list"><p data-testid="line">DB_PASS=hunter2</p><p>other</p></div></label>
+<p data-testid="plain">Flat 4821 has a swordfish in the Room for $737</p>`;
+  await planned(
+    body,
+    [
+      { id: "A1", kind: "text_equals", expected: { literal: "Flat 4821 has a swordfish in the Room for $737" } },
+      { id: "A2", kind: "text_equals", expected: { literal: "abc" } },
+      { id: "A3", kind: "text_contains", expected: { literal: "DB" } },
+      { id: "A4", kind: "number_equals", expected: { literal: 4821 } },
+    ],
+    async (session) => {
+      const { output } = await runTool(session, "press", { element: { by: "label", value: "Room" }, key: "Tab" });
+      assert.match(output, /Flat 4821 has a swordfish in the Room for \$737/);
+      assert.match(output, /option "Fast"/);
+      const others = output.split("\n").filter((line) => !line.includes("Flat 4821"));
+      for (const line of others) assert.doesNotMatch(line, /4821|swordfish|hunter2|first line|(code|cell).*737/i, line);
+      const plain = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "plain" } });
+      assert.ok(plain.ok, plain.output);
+      // A cell that holds nothing but such a field shows nothing of its own, which is no mismatch.
+      for (const [assertionId, target] of [["A2", { source: "page", by: "testid", value: "cell" }], ["A3", { source: "page", by: "testid", value: "line" }], ["A4", { source: "page", by: "testid", value: "door", pattern: "(\\d+)" }]] as const) {
+        const refused = await runTool(session, "check", { assertionId, target });
+        assert.equal(refused.ok, false, refused.output);
+        assert.ok(session.notRead?.has(assertionId), `${assertionId}: ${refused.output}`);
+        assert.doesNotMatch(refused.output, /4821|737|hunter2/);
+      }
+      assert.deepEqual(session.assertionResults.map(({ assertionId, pass }) => [assertionId, pass]), [["A1", true]]);
+    },
+  );
+});
+
+test("an ordinary number is compared, though a field named for a token holds the same", async () => {
+  const body = `<!doctype html><h1>Model</h1><label>Max tokens <input type="number" value="128000"></label><p data-testid="room">Room for 128,000 words</p>`;
+  await planned(body, [{ id: "A1", kind: "number_equals", expected: { literal: 128000 } }], async (session) => {
+    const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "room" } });
+    assert.ok(ok, output);
+    assert.equal(session.assertionResults[0]?.pass, true);
+  });
+});
+
+test("a card's number is known together and in fours", async () => {
+  await planned(`<!doctype html><h1>Card</h1><label>Card number <input value="4111111111111111"></label><p>Kept: 4111 1111 1111 1111 and 4111-1111-1111-1111</p>`, [], async (session) => {
+    const { output } = await runTool(session, "press", { element: { by: "label", value: "Card number" }, key: "Tab" });
+    assert.match(output, /Kept: \[not shown\] and \[not shown\]/);
+  });
+});
+
+test("no picture is kept of a page that shows it outside its field", async () => {
+  const pictures: Record<string, unknown> = {};
+  for (const [name, body] of Object.entries({ repeats: `${REPEATS}<p data-testid="plain">Two keys</p>`, holds: `<!doctype html><h1>Keys</h1><label>API key <input value="${KEY}"></label><p data-testid="plain">Two keys</p>` })) {
+    await planned(body, [{ id: "A1", kind: "text_equals", expected: { literal: "Two keys" } }], async (session) => {
+      startCovering(session);
+      const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "plain" } });
+      assert.ok(ok, output);
+      const [result] = session.assertionResults;
+      pictures[name] = result?.screenshot ?? result?.noScreenshot;
+    });
+  }
+  assert.deepEqual(pictures, { repeats: "The picture could not be taken.", holds: "check-A1.jpg" });
+});
+
+test("whom a message goes to is not taken for the run's own because a field that holds a secret holds it", async () => {
+  const sent: string[] = [];
+  const body = `<!doctype html><h1>Inbox</h1><label>Access token <input value="anna_k99"></label><label>Name <input id="a"></label><label>Words <input id="x"></label>
+<button onclick="fetch('/api/threads', { method: 'POST', body: JSON.stringify({ to: 'anna_k99', body: x.value }) })">Go</button>`;
+  await planned(
+    body,
+    [],
+    async (session) => {
+      assert.ok(session.vault.holdsLearned("anna_k99"));
+      await runTool(session, "fill", { element: { by: "label", value: "Words" }, text: "Hello" });
+      await runTool(session, "click", { element: { by: "role", role: "button", value: "Go" } });
+      await session.page.waitForTimeout(150);
+      assert.deepEqual(sent, []);
+      assert.equal(session.guard!.refusedRequests().kept.filter(({ why }) => why.startsWith("writes to somebody")).length, 1);
+    },
+    {
+      functional: true,
+      answer: (request, response) => {
+        if (request.method !== "POST") return false;
+        sent.push(request.url!);
+        response.writeHead(200).end("{}");
+        return true;
+      },
+    },
+  );
 });

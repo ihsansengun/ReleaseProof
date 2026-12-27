@@ -5,7 +5,7 @@ import { liveFrame } from "./execute/capture.ts";
 import { closeSession, openSession } from "./execute/run.ts";
 import { ACCOUNT_AREA, type Safeguards } from "./execute/safeguards.ts";
 import { livePath, type LiveLog } from "./live.ts";
-import { describePage, partOfAPage, settle, type Session } from "./execute/tools.ts";
+import { describePage, failureOf, partOfAPage, settle, type Session } from "./execute/tools.ts";
 import { START_PATH_REFUSED, startAddress, type AppMap, type Manifest, type Outcome, type Scenario } from "./schema.ts";
 import { engineFetch, type TargetAccess } from "./target-access.ts";
 import { isNewAccount, NEW_ACCOUNT } from "./test-accounts.ts";
@@ -243,8 +243,9 @@ async function crawl(session: Session, manifest: Manifest, view: View, guide?: D
     } catch {
       continue;
     }
-    // A page that is a bot challenge is not mapped, and ends the run.
-    if (await session.guard?.afterPage()) break;
+    // A page that is a bot challenge is not mapped, and ends the run. One that is frozen does not say whether it is one:
+    // nothing more is loaded, and what was found until then stays.
+    if (await session.guard?.afterPage().catch(() => true)) break;
     const landed = new URL(session.page.url());
     // An application can put what it was sent into its own addresses: the path is scrubbed like the page's text.
     const landedPath = session.vault.scrub(landed.pathname + landed.search);
@@ -254,7 +255,14 @@ async function crawl(session: Session, manifest: Manifest, view: View, guide?: D
 
     // A piece the application loads into another page is mapped as that, so nobody plans to open it by its address.
     // Scrubbed of what the vault holds, the access secret among it: an application can show what it was sent.
-    const text = session.vault.scrub(`${part ? `${part}\n` : ""}${await describePage(session)}`);
+    let described: string;
+    try {
+      described = await describePage(session);
+    } catch (error) {
+      if (failureOf(error) !== "timeout") throw error;
+      break;
+    }
+    const text = session.vault.scrub(`${part ? `${part}\n` : ""}${described}`);
     const title = session.vault.scrub(await session.page.title());
     if (session.live) {
       // What the discovery reads, as it reads it, for someone watching: the page's path and title, and a covered picture.
@@ -362,7 +370,14 @@ async function discoverView(
     session.outcome = { kind: "completed", reason: "Discovery finished." };
   }
   await closeSession(open, { mode: "agent", driver: driver.label });
-  return view;
+  // What a later page's fields hold may stand in what was kept of an earlier one, or in the address of a request.
+  const known = (text: string) => session.vault.scrub(text);
+  return {
+    ...view,
+    pages: view.pages.map((page) => ({ ...page, path: known(page.path), title: known(page.title), snapshot: known(page.snapshot) })),
+    requests: view.requests.map((request) => ({ ...request, path: known(request.path) })),
+    skippedLinks: view.skippedLinks.map(known),
+  };
 }
 
 /**
