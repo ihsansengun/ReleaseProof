@@ -3699,6 +3699,11 @@ export class SessionGuard {
     return said === undefined || texts.some((t) => said.includes(t));
   }
 
+  /** The page gave no answer before a step: whether a bot challenge is on it is not known, and is looked for next. */
+  unanswered(): void {
+    this.unlooked = true;
+  }
+
   /**
    * Before a step: looks for a bot challenge on the page a reading is taken from, and on a page the last action left
    * without being looked at; refuses an action the scope or the write limits do not allow, which ends the scenario;
@@ -3711,6 +3716,8 @@ export class SessionGuard {
     if (this.unlooked || READINGS.has(tool)) {
       this.unlooked = false;
       await this.lookForChallenge().catch((error: unknown) => {
+        // Nobody has looked yet: the next step does.
+        this.unlooked = true;
         // A page that gives no answer does not keep the scenario from ending as one that could not be tested.
         if (!endsWithoutThePage(tool, input) || (input as { outcome?: unknown }).outcome !== "blocked") throw error;
       });

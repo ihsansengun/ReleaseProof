@@ -291,11 +291,18 @@ export class Held {
 
 /** Words that name a secret, in a text of small letters and digits with a space for everything else (`namesSecret`). */
 const SECRET_NAMES =
-  /pass ?(word|code|phrase)|passwd|\bpwd\b|secret|token|\bcredentials?\b|\b(api|access|private|auth|license|licence|signing|encryption|recovery|ssh) ?keys?\d*\b|\bcards? ?(numbers?|no|num|nr)\d*\b|\bcc ?(number|num|no|nr)\b|\bccn\b|\b(credit|debit) ?card\b|\bcvv ?2?\b|\bcvc ?2?\b|\bcsc\b|\bcvn\b|security ?code|card ?code|verification ?(code|value|number)|\botps?\d*\b|\btotp\d*\b|one ?time|\b2 ?fa\b|two ?factor|\bmfa\b|\b(auth|authentication|login|sms|confirmation|access|recovery|backup|reset|unlock) ?codes?\d*\b|\b\d+ ?digits? codes?\b|\bpins?\d*\b/;
-/** Names that hold such a word and name no secret: how many tokens there may be, what one is called, what is given once. */
-const NAMES_NO_SECRET = /\b(max|maximum|min|minimum|total) (input |output |completion )?tokens?\b|\btokens? (name|limit|count|budget|amount|expiry|expires|expiration|lifetime)\b|\bone ?time (donation|gift|fee|charge|purchase|amount)\b|\bsecret santa\b/g;
+  /pass ?(word|code|phrase)|passwd|\bpwd\b|secret|token|\b(api|access|private|auth|license|licence|signing|encryption|recovery|ssh) ?keys?\d*\b|\bcards? ?(numbers?|no|num|nr)\d*\b|\bcc ?(number|num|no|nr)\b|\bccn\b|\b(credit|debit) ?card\b|\bcvv ?2?\b|\bcvc ?2?\b|\bcsc\b|\bcvn\b|security ?code|card ?code|verification ?(code|value|number)|\botps?\d*\b|\btotp\d*\b|one ?time|\b2 ?fa\b|two ?factor|\bmfa\b|\b(auth|authentication|login|sms|confirmation|access|recovery|backup|reset|unlock) ?codes?\d*\b|(?<!\b(?:zip|post|postal|area|sort|country) (?:code )?)\b\d+ ?digits? codes?\b|\bpin\d*\b/;
+/**
+ * Names that hold such a word and name no secret, as a whole: how many tokens there may be, what one is called, what is
+ * given once. A longer name may be a token's own ("Token (expires in 30 days)").
+ */
+const NAMES_NO_SECRET = /^((max|maximum|min|minimum|total) (input |output |completion )?tokens?|tokens? (name|limit|count|budget|amount)|one ?time (donation|gift|fee|charge|purchase|amount)|secret santa)$/;
+/** Names that are a secret's as a whole. In a longer one the word speaks of the user's name and the address as well. */
+const WHOLE_NAMES = /^((api|client|access) ?)?credentials?$/;
+/** Written as a key is: one long word with a piece in it that mixes letters and digits, or a very long one of both. */
+export const KEY_LIKE = /^(?=\S{8,}$)(?:(?=\S*(?<![\p{L}\d])(?=[\p{L}\d]*\p{L})(?=[\p{L}\d]*\d)[\p{L}\d]{4})|(?=\S{20})(?=\S*\p{L})(?=\S*\d))\S+$/u;
 /** Whether a line of text names a secret, as the name of a field does. */
-export const namesSecret = (line: string): boolean => SECRET_NAMES.test(line.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase().replace(NAMES_NO_SECRET, " "));
+export const namesSecret = (line: string): boolean => SECRET_NAMES.test(line.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase());
 
 /** A field as the run reads it: whether it holds a secret by its purpose, what it holds, and where it is drawn in its own document. */
 export type FieldFacts = { secret: boolean; values: string[]; box: [number, number, number, number] };
@@ -314,11 +321,15 @@ export const FIELD_FACTS = new Function(
   `
   const most = ${MOST_OF_A_VALUE};
   const purpose = ${SECRET_NAMES};
-  const other = ${NAMES_NO_SECRET};` +
+  const other = ${NAMES_NO_SECRET};
+  const whole = ${WHOLE_NAMES};
+  const keyLike = ${KEY_LIKE};` +
     String.raw`
   if (!node || node.nodeType !== 1) return null;
   const tag = node.tagName;
   const editable = node.isContentEditable === true;
+  // What a button that opens a list shows is a choice, mostly a few words the page shows anyway ("Read-only").
+  if (node.getAttribute("role") === "combobox" && !editable && !["INPUT", "TEXTAREA", "SELECT"].includes(tag) && !keyLike.test(String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "").trim())) return null;
   if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !editable && !["textbox", "searchbox", "combobox", "spinbutton"].includes(node.getAttribute("role"))) return null;
   const type = tag === "INPUT" ? (node.getAttribute("type") || "text").toLowerCase() : "";
   if (["hidden", "checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"].includes(type)) return null;
@@ -336,9 +347,11 @@ export const FIELD_FACTS = new Function(
     }
     return words.slice(0, 200);
   };
-  // Each name by itself: what one says of a token is not said by two that happen to stand side by side.
   let named = "";
-  const add = (name) => { named += " " + String(name || "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase().replace(other, " ").trim(); };
+  const add = (name) => {
+    const words = String(name || "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase().trim();
+    named += " " + (other.test(words) ? "" : whole.test(words) ? "secret" : words);
+  };
   for (const key of ["name", "id", "placeholder", "aria-label", "title", "autocomplete"]) add(node.getAttribute(key));
   // Every data- attribute counts as a name, as a test or framework may name a field only there.
   const attributes = node.attributes;

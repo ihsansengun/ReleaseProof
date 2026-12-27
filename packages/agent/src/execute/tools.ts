@@ -88,6 +88,8 @@ export type Session = {
   uninformative?: Map<string, string>;
   /** Assertions not compared because they were pointed at a field that holds a secret (`FieldHoldsSecret`), with why. Final too. */
   notRead?: Map<string, string>;
+  /** Observations not recorded for the same reason, with why, until they are. */
+  notObserved?: Map<string, string>;
   /** What the run itself put into fields, as it was given: known to it, so it is told back where a field that holds a secret holds it. */
   given?: string[];
   /**
@@ -375,6 +377,8 @@ const STABLE_TIMEOUT_MS = 5_000;
 const TYPING_PAUSE_MS = 400;
 /** How long a page is given to say what its fields hold: as long as the browser gives it for its text. */
 const ANSWER_TIMEOUT_MS = 30_000;
+/** How long it is given to say where one element lies, for the picture shown live. */
+const PLACE_TIMEOUT_MS = 2_000;
 
 /** What a page answers. One that is frozen answers nothing, and is given up on. */
 export const inTime = <T>(answer: Promise<T>, most = ANSWER_TIMEOUT_MS): Promise<T> =>
@@ -423,9 +427,9 @@ function withoutFieldValues(text: string, fields: readonly SecretField[]): strin
   }
   /** Whether a line that holds a value may be one of the fields'. */
   const theirs = (value: string, name: string): boolean => {
-    const own = fields.filter(({ kind, written }) => kind !== "choice" && readForms(written.trim()).includes(value)).map(({ names }) => names.map(called));
+    const own = fields.filter(({ kind, written }) => kind !== "choice" && readForms(written.trim()).includes(value)).map(({ name }) => called(name));
     const found = holders.get(value) ?? new Set<string>();
-    return !own.every((names) => names.some((one) => found.has(one))) || own.some((names) => names.includes(name));
+    return !own.every((one) => found.has(one)) || own.includes(name);
   };
   let within: number | undefined;
   let around = "";
@@ -1994,6 +1998,18 @@ export function scrubbed<T>(vault: SecretVault, value: T): T {
 const isSecretNumber = (value: number, scrub: (text: string) => string) => /^(?:\{\{secret:[^}]+\}\}|\[not shown\])$/.test(scrub(String(value)));
 
 /** Assembles the record behind one comparison from what the session holds. Secrets are scrubbed. */
+/** Keeps back each check that rests on an observation that was refused, with the reason, and no other for that. */
+function keepBack(s: Session): void {
+  const RESTS = 'rests on the observation "';
+  for (const one of s.scenario.assertions) {
+    if (s.notRead?.get(one.id)?.startsWith(RESTS) === false) continue;
+    const names = [...(one.actual ? [one.actual.observation] : []), ...(one.expected && "formula" in one.expected ? formulaVariables(one.expected.formula) : [])];
+    const name = names.find((given) => s.notObserved?.has(given));
+    if (name === undefined) s.notRead?.delete(one.id);
+    else (s.notRead ??= new Map()).set(one.id, `${RESTS}${name}", which ${s.notObserved!.get(name)}`);
+  }
+}
+
 async function gatherEvidence(
   s: Session,
   assertion: Scenario["assertions"][number],
@@ -2650,9 +2666,8 @@ const handlers: Handlers = {
     // An assertion that rests on what was not read is not compared either, and says why.
     const refused = (error: unknown): never => {
       if (error instanceof FieldHoldsSecret) {
-        for (const one of s.scenario.assertions) {
-          if (one.actual?.observation === name || (one.expected && "formula" in one.expected && formulaVariables(one.expected.formula).includes(name))) (s.notRead ??= new Map()).set(one.id, `rests on the observation "${name}", which ${error.why}`);
-        }
+        (s.notObserved ??= new Map()).set(name, error.why);
+        keepBack(s);
       }
       throw error;
     };
@@ -2664,7 +2679,7 @@ const handlers: Handlers = {
     const where = await placeOfTarget(s, target, locator);
     const reading = () => {
       // What was refused for this observation alone can be compared after all.
-      for (const [id, why] of s.notRead ?? []) if (why.startsWith(`rests on the observation "${name}", which `)) s.notRead?.delete(id);
+      if (s.notObserved?.delete(name)) keepBack(s);
       (s.observedBy ??= {})[name] = target;
       trail.observed[name] = s.steps.length + 1;
       (trail.readings ??= {})[name] = {
@@ -3095,7 +3110,12 @@ export async function runTool(
     const resolved = session.vault.resolve(parsed.data);
     // A page that is frozen answers nothing, and what a step asks of it would wait for good. Leaving the page has a
     // limit of its own, and a scenario ends as one that could not be tested without the page.
-    if (tool !== "navigate" && tool !== "api_request" && !endsWithoutThePage(tool, resolved)) await inTime(askPage(session.page, () => true));
+    if (tool !== "navigate" && tool !== "api_request" && !endsWithoutThePage(tool, resolved)) {
+      await inTime(askPage(session.page, () => true)).catch((error: unknown) => {
+        session.guard?.unanswered();
+        throw error;
+      });
+    }
     // Before anything is done: what the run's scope and limits allow, and the action's turn at the run's pace.
     await session.guard?.before(tool, resolved);
     const before = session.appErrors?.length ?? 0;
@@ -3272,7 +3292,7 @@ async function holdActed(session: Session, locator: Locator): Promise<void> {
 async function releaseActed(session: Session): Promise<void> {
   const held = session.acted;
   session.acted = undefined;
-  await held?.dispose().catch(() => undefined);
+  if (held) await inTime(held.dispose(), PLACE_TIMEOUT_MS).catch(() => undefined);
 }
 
 /**
@@ -3284,8 +3304,7 @@ async function liveBox(session: Session): Promise<{ x: number; y: number; width:
   const held = session.acted;
   if (!held) return undefined;
   try {
-    if (!(await held.isVisible())) return undefined;
-    const box = await held.boundingBox();
+    const box = await inTime(held.isVisible().then((seen) => (seen ? held.boundingBox() : null)), PLACE_TIMEOUT_MS);
     const view = session.page.viewportSize();
     if (!box || !view || box.width <= 0 || box.height <= 0) return undefined;
     if (box.x >= view.width || box.y >= view.height || box.x + box.width <= 0 || box.y + box.height <= 0) return undefined;

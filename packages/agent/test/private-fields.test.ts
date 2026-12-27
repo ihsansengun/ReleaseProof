@@ -504,8 +504,8 @@ test("a field is known by the names such fields have, and not by what is chosen 
 <label>API keys <textarea>key-one-1234</textarea></label><input id="apiKey1" name="apiKey1" aria-label="First" value="key-two-1234">
 ${[1, 2, 3].map((n) => `<input id="otp${n}" aria-label="Box ${n}" value="${n + 5}">`).join("")}
 ${field("Recovery code", "rec-ov-1234")}${field("Enter the 6-digit code", "604 913")}${field("Credential", "cred-en-1234")}${field("SSH keys", "ssh-ke-1234")}
-<button role="combobox" aria-label="Access token">key-box-1234</button><div role="searchbox" tabindex="0" aria-label="PIN">9 4 7 1</div>
-${field("Max tokens", "128000")}${field("Token name", "ci-deploy-7")}${field("One-time donation", "250000")}
+<button role="combobox" aria-label="Access token">key-box-12a4</button><div role="searchbox" tabindex="0" aria-label="PIN">9 4 7 1</div>
+${field("Max tokens *", "128000")}${field("Token name", "ci-deploy-7")}${field("One-time donation", "250000")}
 <p data-testid="room">Room for 128000 words, 250000 given by ci-deploy-7</p>
 <label>Pay with <select data-testid="way"><option>Credit card</option><option selected>By hand</option></select></label>
 <label>Message <textarea data-testid="note">Please pin this note</textarea></label>`;
@@ -522,13 +522,63 @@ ${field("Max tokens", "128000")}${field("Token name", "ci-deploy-7")}${field("On
       for (const value of ["key-one", "key-two", "rec-ov", "604", "cred-en", "ssh-ke", "key-box", "9 4 7 1"]) assert.ok(!output.includes(value), `${value}: ${output}`);
       assert.doesNotMatch(output, /"Box \d": "?\d/);
       assert.match(output, /Room for 128000 words, 250000 given by ci-deploy-7/);
-      for (const [assertionId, target] of Object.entries({ A1: { by: "testid", value: "room" }, A2: { by: "testid", value: "way" }, A3: { by: "testid", value: "note" }, A4: { by: "label", value: "Max tokens" } })) {
+      for (const [assertionId, target] of Object.entries({ A1: { by: "testid", value: "room" }, A2: { by: "testid", value: "way" }, A3: { by: "testid", value: "note" }, A4: { by: "label", value: "Max tokens *" } })) {
         const { ok, output: said } = await runTool(session, "check", { assertionId, target: { source: "page", ...target } });
         assert.ok(ok, `${assertionId}: ${said}`);
       }
       assert.deepEqual(session.assertionResults.map(({ pass }) => pass), [true, true, true, true]);
     },
   );
+});
+
+test("a name that says more than how many tokens there may be is the name of a token", async () => {
+  const names = ["Token (expires in 30 days)", "API token <small>expires 3 Jan 2027</small>", "Your token expires in 7 days", "Access token (expires in 30 days)", "Bearer token (limit 100 calls)", "One-time purchase code", "Token: name ci-deploy", "Client credentials"];
+  for (const [index, name] of names.entries()) {
+    const value = `tok_live_99Zz88Y${index}`;
+    const body = `<!doctype html><h1>New</h1><label>${name} <input readonly data-testid="key" value="${value}"></label><p>Use ${value} in the header</p>`;
+    const kept = await planned(body, [{ id: "A1", kind: "text_contains", expected: { literal: "tok_" } }], async (session) => {
+      const { output } = await runTool(session, "navigate", { path: "/" });
+      assert.ok(!output.includes(value), `${name}: ${output}`);
+      const seen = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "key" } });
+      assert.equal(seen.ok, false, `${name}: ${seen.output}`);
+    });
+    assert.ok(!kept.includes(value), name);
+  }
+});
+
+test("ordinary fields and lists beside a word that also names a secret are read, and leave the page as it is", async () => {
+  const field = (name: string, value: string, more = "") => `<p><label>${name} <input ${more} value="${value}"></label></p>`;
+  const box = (id: string, name: string, value: string) => `<p id="${id}">${name}</p><div role="combobox" tabindex="0" aria-labelledby="${id}">${value}</div>`;
+  const texts = { who: "Demo user: anna-tester, anna@shop.test", seats: "Read-only: 3 seats", back: "Returns within 30 days", region: "Made in eu-west-1", pins: "Pins: 12, sent to 90210" };
+  const body = `<!doctype html><h1>All</h1>
+${field("Username", "anna-tester", 'name="username" id="input-username-for-credentials-provider"')}${field("Email", "anna@shop.test", 'name="credentials[email]"')}
+${box("may", "Token permissions", "Read-only")}${box("long", "Token validity", "30 days")}
+<label>Token region <select><option>us-east-1</option><option selected>eu-west-1</option></select></label>
+${field("Pins", "12", 'type="number"')}${field("ZIP (5-digit code)", "90210")}
+${Object.entries(texts).map(([id, text]) => `<p data-testid="${id}">${text}</p>`).join("\n")}`;
+  const ids = Object.keys(texts);
+  await planned(body, Object.values(texts).map((literal, i) => ({ id: `A${i}`, kind: "text_equals", expected: { literal } })), async (session) => {
+    startCovering(session);
+    const { output } = await runTool(session, "navigate", { path: "/" });
+    for (const text of Object.values(texts)) assert.ok(output.includes(text), `${text}: ${output}`);
+    for (const [i, value] of ids.entries()) {
+      const { ok, output: said } = await runTool(session, "check", { assertionId: `A${i}`, target: { source: "page", by: "testid", value } });
+      assert.ok(ok, `${value}: ${said}`);
+    }
+    for (const one of session.assertionResults) assert.deepEqual([one.pass, one.noScreenshot], [true, undefined], one.assertionId);
+  });
+});
+
+test("a closed list of keys is covered in the picture, and a page that shows one of them leaves none", async () => {
+  const list = `<h1>Keys</h1><label>API key <select><option>key_live_11Aa</option><option>key_test_22Bb</option></select></label><p data-testid="doors">7 doors</p>`;
+  for (const [more, shown] of [["", false], ["<p>Yours: key_test_22Bb</p>", true], ["<label>Used <select><option>key_test_22Bb</option></select></label>", true], ["<p>Yours: key_test_22Bb</p><label>PIN <select><option>2</option></select></label>", true]] as const) {
+    await planned(`<!doctype html>${list}${more}`, [{ id: "A1", kind: "number_equals", expected: { literal: 7 } }], async (session) => {
+      startCovering(session);
+      const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "doors" } });
+      assert.ok(ok, output);
+      assert.equal(session.assertionResults[0]?.screenshot === undefined, shown, more);
+    });
+  }
 });
 
 test("a list that holds a key tells neither the one chosen nor the others, drawn open or closed", async () => {
@@ -581,6 +631,30 @@ test("a check that the refusal of another reading had kept back is made once its
     assert.equal((await runTool(session, "check", { assertionId: "A2", target: pin })).ok, false);
     assert.match((await runTool(session, "check", { assertionId: "A2", target: count })).output, /refused earlier in this scenario: it reads a field that holds a secret/);
   }, { observations: [{ name: "n", when: "at the start" }] as Scenario["observations"] });
+});
+
+test("a check that rests on two readings keeps the reason of the one that was refused", async () => {
+  const body = `<!doctype html><h1>Code</h1><label>PIN <input data-testid="pin" value="4821"></label><p data-testid="count">7 doors</p>`;
+  const target = (value: string) => ({ source: "page", by: "testid", value, ...(value === "count" ? { pattern: "(\\d+)" } : {}) });
+  const observations = ["n", "m"].map((name) => ({ name, when: "at the start" })) as Scenario["observations"];
+  for (const recorded of ["n", "m"]) {
+    const other = recorded === "n" ? "m" : "n";
+    await planned(body, [{ id: "A1", kind: "number_equals", expected: { formula: "n + m" } }], async (session) => {
+      for (const name of ["n", "m"]) assert.equal((await runTool(session, "observe", { name, target: target("pin") })).ok, false);
+      assert.ok((await runTool(session, "observe", { name: recorded, target: target("count") })).ok);
+      assert.match(session.notRead?.get("A1") ?? "", new RegExp(`^rests on the observation "${other}", which reads a field that holds a secret`));
+    }, { observations });
+  }
+});
+
+test("a short code is hidden on its own line, whatever another field that holds the same is called", async () => {
+  // The page calls the first field "Digits": that it also has the title "Floor" does not make the other one's line its own.
+  const body = `<!doctype html><h1>Codes</h1><span id="l">Digits</span><input name="pin" title="Floor" aria-labelledby="l" value="737"><label>Floor <input value="737"></label>`;
+  await planned(body, [], async (session) => {
+    const { output } = await runTool(session, "navigate", { path: "/" });
+    assert.match(output, /"Digits": \[not shown/);
+    assert.match(output, /"Floor": "737"/);
+  });
 });
 
 test("a value that comes after the page was last read is in no picture and no result", async () => {

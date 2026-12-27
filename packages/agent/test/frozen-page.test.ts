@@ -11,7 +11,9 @@ import { discover } from "../src/discover.ts";
 import type { Driver } from "../src/drivers/driver.ts";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
 import { challengeFound, Pacer, Safeguards } from "../src/execute/safeguards.ts";
+import { startCovering } from "../src/execute/capture.ts";
 import { inTime, runTool, type Session } from "../src/execute/tools.ts";
+import { LiveLog } from "../src/live.ts";
 import { Manifest, type ScenarioResult } from "../src/schema.ts";
 
 /** A page that freezes as soon as it is loaded. */
@@ -21,7 +23,7 @@ const STUCK = "<!doctype html><h1>Stuck</h1><script>addEventListener('load', () 
 async function frozen<T>(work: (session: Session) => Promise<T>, freeze = true): Promise<{ given: T; result: ScenarioResult; closing: number }> {
   const server = createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html" });
-    response.end(request.url === "/stuck" ? STUCK : `<!doctype html><h1>Stock</h1><p data-testid="left">4</p><label>Name <input></label><button>Save</button>`);
+    response.end(request.url === "/stuck" ? STUCK : `<!doctype html><h1>Stock</h1><p data-testid="left">4</p><label>Name <input></label><button>Save</button><button onclick="setTimeout(() => { for (;;); }, 0)">Freeze</button>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const manifest = Manifest.parse({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, writes: "none", confine: true, scope: "read_only" });
@@ -115,6 +117,31 @@ test("the look over a website ends there, keeps what it found, and says so", { t
   } finally {
     server.close();
   }
+});
+
+test("a click that freezes the page ends while its steps are shown live, and so do the steps after it", { timeout: 300_000 }, async () => {
+  const { given } = await frozen(async (session) => {
+    session.live = { log: new LiveLog(mkdtempSync(path.join(tmpdir(), "rp-live-"))), attempt: "first" };
+    startCovering(session);
+    const pressed = await step(session, "click", { element: { by: "role", role: "button", value: "Freeze" } });
+    const seen = await step(session, "observe", STEPS[0]![1]);
+    return { pressed, seen, last: await step(session, "finish", { outcome: "blocked", reason: "it gave no answer", cause: "cannot-operate" }) };
+  }, false);
+  assert.equal(given.pressed.failure, "timeout", given.pressed.output);
+  assert.equal(given.seen.failure, "timeout", given.seen.output);
+  assert.ok(given.last.ok, given.last.output);
+});
+
+test("a scenario does not end as done on a page that froze before anyone looked at it", { timeout: 240_000 }, async () => {
+  await frozen(async (session) => {
+    assert.equal((await step(session, "observe", STEPS[0]![1])).ok, false);
+    // Asked once more, the answer is the same: what is owed is still owed.
+    for (let time = 0; time < 2; time++) {
+      const done = await step(session, "finish", { outcome: "completed", reason: "done" });
+      assert.equal(done.ok, false, done.output);
+    }
+    assert.ok((await step(session, "finish", { outcome: "blocked", reason: "it gave no answer", cause: "cannot-operate" })).ok);
+  });
 });
 
 test("a page that gave no answer is looked at again before the next step, whatever step that is", { timeout: 240_000 }, async () => {

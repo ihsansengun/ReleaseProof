@@ -32,7 +32,7 @@
 import path from "node:path";
 import type { ConsoleMessage, Frame, Locator, Page, Request, Response, ElementHandle } from "playwright";
 import { ask, askAll, askPage } from "./apart.ts";
-import { FIELD_FACTS_SOURCE } from "./held.ts";
+import { FIELD_FACTS_SOURCE, KEY_LIKE } from "./held.ts";
 import { endpointOf, MOST_COUNTED, type EvidenceRoute } from "./kept.ts";
 import type { Session } from "./tools.ts";
 
@@ -321,7 +321,7 @@ export const SECRET_FIELDS = ["input", "select", "textarea"].map((tag) => `${tag
  * password, a choice from a list, a text that is edited in place, or any other field; what it is called; and where it is
  * drawn. A list has one for each of its choices, with all it offers (`lines`), and a text its lines as they are shown.
  */
-export type SecretField = { written: string; kind: "password" | "choice" | "text" | "field"; lines?: string[]; names: string[]; box: Area };
+export type SecretField = { written: string; kind: "password" | "choice" | "text" | "field"; lines?: string[]; name: string; box: Area };
 const SECRET_FIELDS_OF =
   `
   const ask = ${FIELD_FACTS_SOURCE};` +
@@ -331,21 +331,25 @@ const SECRET_FIELDS_OF =
     const facts = ask(node, kinds);
     if (!facts || !facts.secret) continue;
     const tag = node.tagName;
-    const names = [...["aria-label", "placeholder", "title"].map((key) => node.getAttribute(key)), ...Array.from(node.labels || [], (label) => label.textContent)].filter(Boolean).slice(0, 8).map((name) => String(name).slice(0, 200));
+    // What the browser calls it: the first of these that says anything.
+    const root = node.getRootNode();
+    const by = (node.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => (id && root && root.getElementById ? root.getElementById(id) : null));
+    const words = (nodes) => Array.from(nodes || [], (one) => (one ? one.textContent : "")).join(" ").trim();
+    const name = [words(by), node.getAttribute("aria-label"), words(node.labels), node.getAttribute("title"), node.getAttribute("placeholder")].find((one) => one && one.trim() !== "") || "";
     if (tag === "SELECT") {
       const lines = Array.from(node.options || []).slice(0, 500).map((option) => String(option.textContent || "").trim());
       const chosen = Array.from(node.selectedOptions || []);
-      for (const written of chosen.length > 0 ? chosen.map((one) => String(one.textContent || "")) : [""]) found.push({ written, kind: "choice", lines, names, box: facts.box });
+      for (const written of chosen.length > 0 ? chosen.map((one) => String(one.textContent || "")) : [""]) found.push({ written, kind: "choice", lines, name, box: facts.box });
       continue;
     }
     if (tag === "INPUT" || tag === "TEXTAREA") {
       const kind = tag === "INPUT" && (node.getAttribute("type") || "").toLowerCase() === "password" ? "password" : "field";
-      found.push({ written: String(node.value || ""), kind, names, box: facts.box });
+      found.push({ written: String(node.value || ""), kind, name, box: facts.box });
       continue;
     }
     const written = String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "");
     const lines = String(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get.call(node) || "").split("\n");
-    found.push({ written, kind: "text", lines: lines.map((line) => line.trim()).filter((line) => line !== "").slice(0, 200), names, box: facts.box });
+    found.push({ written, kind: "text", lines: lines.map((line) => line.trim()).filter((line) => line !== "").slice(0, 200), name, box: facts.box });
   }
   return found;
 `;
@@ -386,26 +390,41 @@ const FIND_SECRET_FIELDS = new Function(
   }
   ${SECRET_FIELDS_OF}`,
 ) as (document: Document, kinds: string) => SecretField[];
-/** The text a document shows, its open components' too. */
+/**
+ * The text a document shows, its open components' too. A list of keys is covered in a picture, and what it offers is not
+ * drawn while it is closed: its own text is left out, once.
+ */
 const SHOWN_TEXT = new Function(
   "document",
+  "kinds",
   `
+  const ask = ${FIELD_FACTS_SOURCE};
+  const keyLike = ${KEY_LIKE};
   const shown = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get;
   const shadowOf = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot").get;
   const texts = [];
+  const textOf = (part) => {
+    let text = shown.call(part) || "";
+    for (const list of Element.prototype.querySelectorAll.call(part, "select")) {
+      if (Element.prototype.getClientRects.call(list).length === 0 || !Array.from(list.options).some((one) => keyLike.test(String(one.textContent || "").trim()))) continue;
+      const facts = ask(list, kinds);
+      if (facts && facts.secret) text = text.replace(shown.call(list) || "", () => " ");
+    }
+    return text;
+  };
   const body = Document.prototype.querySelector.call(document, "body");
-  if (body) texts.push(shown.call(body));
+  if (body) texts.push(textOf(body));
   for (const roots = [document]; roots.length > 0; ) {
     const root = roots.pop();
     for (const node of (root === document ? Document : DocumentFragment).prototype.querySelectorAll.call(root, "*")) {
       const shadow = shadowOf.call(node);
       if (!shadow) continue;
       roots.push(shadow);
-      for (const part of shadow.children) if (part instanceof HTMLElement) texts.push(shown.call(part));
+      for (const part of shadow.children) if (part instanceof HTMLElement) texts.push(textOf(part));
     }
   }
   return texts.join("\\n");`,
-) as (document: Document) => string;
+) as (document: Document, kinds: string) => string;
 /** The fields of a page, or of a frame in it, that hold a secret. */
 export const secretFieldsIn = (of: Page | Frame): Promise<SecretField[]> => askPage(of, FIND_SECRET_FIELDS, SECRET_FIELDS);
 
@@ -416,10 +435,10 @@ export const isGiven = (session: { given?: string[] }, written: string): boolean
  * Whether a value is looked for wherever it may stand, and not on its field's own line alone. A field named after a
  * token or a code can hold an ordinary word or a small number ("production", "500"): taken out everywhere, these would
  * take the page's own words and prices with them. What a list offers is mostly a few words that the page shows anyway:
- * of it, only what is written as a key is, one long word of letters and digits.
+ * of it, only what is written as a key is (`KEY_LIKE`).
  */
 const standsOut = (value: string, kind: SecretField["kind"]): boolean =>
-  kind === "choice" ? /^(?=\S*\p{L})(?=\S*\d)\S{8,}$/u.test(value) : (/[^\p{L}\s]/u.test(value) && value.length >= (kind === "text" ? 3 : 6)) || value.length >= 16;
+  kind === "choice" ? KEY_LIKE.test(value) : (/[^\p{L}\s]/u.test(value) && value.length >= (kind === "text" ? 3 : 6)) || value.length >= 16;
 
 /** What a field holds, in the ways a page may repeat it: as it is, by its lines, and a card's number together and in fours. */
 function valuesOf({ written, lines = [] }: SecretField): string[] {
@@ -519,7 +538,7 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   // The fields are read once more, a frame's too: one may have been filled since the page was last read.
   if (!session.moreSecretAreas) {
     for (const of of page.frames()) learnFields(session, await secretFieldsIn(of));
-    for (const of of page.frames()) if (session.vault.holdsLearned(await askPage(of, SHOWN_TEXT))) throw new Error("the page shows what a field that holds a secret has in it");
+    for (const of of page.frames()) if (session.vault.holdsLearned(await askPage(of, SHOWN_TEXT, SECRET_FIELDS))) throw new Error("the page shows what a field that holds a secret has in it");
   }
   if (collector.uncoverable) throw new Error("a field that holds a secret could not be taken hold of");
   // A held element is let go only when the browser has reported a new document since it was noted. In the same
