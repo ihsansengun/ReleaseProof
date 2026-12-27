@@ -580,7 +580,7 @@ test("what an ordinary list offers is no key, whatever letters and digits are in
     "Token model": ["gpt-4o-2024-08-06", "mixtral-8x7b-instruct"],
     "API key version": ["2024-10-01-preview", "3.0.0-rc.1"],
     "Secret region": ["us-central1", "northamerica-northeast1"],
-    "Send the verification code to": ["+44 7700 900123", "0044 7700 900123"],
+    "Send the verification code to": ["+44 7700 900123", "0044 7700 900123", "+4915123456789"],
     "Credit card": ["XXXX-XXXX-XXXX-4242", "Visa ending in 4242"],
     "Token kind": ["oauth2-client", "INV-2027-00123", "ISO27001", "WPA2-PSK"],
   };
