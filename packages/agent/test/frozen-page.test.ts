@@ -6,14 +6,14 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
 import { challengeFound, Pacer, Safeguards } from "../src/execute/safeguards.ts";
 import { inTime, runTool, type Session } from "../src/execute/tools.ts";
 import { Manifest, type ScenarioResult } from "../src/schema.ts";
 
-/** A session on a page that is frozen for good, up to the end of `work`. */
-async function frozen<T>(work: (session: Session) => Promise<T>): Promise<{ given: T; result: ScenarioResult; closing: number }> {
+/** A session on a page that is frozen for good (`freeze`), up to the end of `work`. */
+async function frozen<T>(work: (session: Session) => Promise<T>, freeze = true): Promise<{ given: T; result: ScenarioResult; closing: number }> {
   const server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/html" });
     response.end(`<!doctype html><h1>Stock</h1><p data-testid="left">4</p><label>Name <input></label><button>Save</button>`);
@@ -31,7 +31,7 @@ async function frozen<T>(work: (session: Session) => Promise<T>): Promise<{ give
   try {
     assert.ok((await runTool(session, "navigate", { path: "/" })).ok);
     assert.equal(await challengeFound(session.page), undefined);
-    void session.page.evaluate("for (;;);").catch(() => undefined);
+    if (freeze) void session.page.evaluate("for (;;);").catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve, 300));
     const given = await work(session);
     session.outcome ??= { kind: "blocked", reason: "the page stopped answering" };
@@ -59,8 +59,9 @@ const STEPS: [string, object][] = [
   ["press", { element: { by: "label", value: "Name" }, key: "Tab" }],
 ];
 
+describe("a page that is frozen for good", { concurrency: 5 }, () => {
 for (const [tool, input] of STEPS) {
-  test(`a page that is frozen for good: ${tool} ends as one that took too long, and the scenario ends too`, { timeout: 240_000, concurrency: true }, async () => {
+  test(`${tool} ends as one that took too long, and the scenario ends too`, { timeout: 240_000 }, async () => {
     const { given, result, closing } = await frozen(async (session) => {
       const found = await inTime(challengeFound(session.page), 500).catch((error: Error) => error.name);
       const ended = await step(session, tool, input);
@@ -79,3 +80,20 @@ for (const [tool, input] of STEPS) {
     assert.equal(result.verdict, "blocked");
   });
 }
+
+test("a page that gave no answer is looked at again before the next step, whatever step that is", { timeout: 240_000 }, async () => {
+  await frozen(async (session) => {
+    const { page } = session;
+    const evaluate = page.evaluate.bind(page);
+    page.evaluate = (() => new Promise(() => undefined)) as typeof page.evaluate;
+    const first = await step(session, "observe", STEPS[0]![1]);
+    page.evaluate = evaluate as typeof page.evaluate;
+    assert.equal(first.failure, "timeout");
+    await page.evaluate(() => void (document.body.innerHTML = '<div id="challenge-running">Checking</div><button onclick="document.title = \'pressed\'">Save</button>'));
+    const next = await step(session, "click", STEPS[1]![1]);
+    assert.equal(next.ok, false, next.output);
+    assert.equal(await page.title(), "");
+    assert.match(next.output, /challenge/);
+  }, false);
+});
+});

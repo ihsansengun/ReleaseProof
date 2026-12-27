@@ -415,8 +415,9 @@ async function secretFields(session: Pick<Session, "page" | "vault"> & Partial<P
 
 /**
  * The text of a page without what its secret fields hold, on the lines of these fields: a field gives its value at the
- * end of its line, or on a line of its own below it, and a list gives its choice in one below it. What lies around a
- * field may be named by what is in it, as a row of a table is: the value is taken out of the lines it lies under too.
+ * end of its line, or on a line of its own below it, a text that is edited in place all of its lines below it, and a
+ * list its choice. What lies around a field may be named by what is in it, as a row of a table is: the value is taken
+ * out of the lines it lies under too.
  */
 function withoutFieldValues(text: string, fields: readonly SecretField[]): string {
   if (fields.length === 0) return text;
@@ -424,13 +425,33 @@ function withoutFieldValues(text: string, fields: readonly SecretField[]): strin
   const [written, chosen] = [forms(false), forms(true)];
   const bare = (words: string) => /^(["'])([^]*)\1$/.exec(words)?.[2] ?? words;
   const alone = (value: string) => new RegExp(`(?<![\\p{L}\\p{N}])${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu");
+  const together = (words: string) => words.replace(/\s+/g, "");
+  const texts = new Set(fields.filter(({ kind }) => kind === "text").map((field) => together(field.written)));
   let within: number | undefined;
+  /** How far in a field is whose lines are left out: they are all of what it holds. */
+  let without: number | undefined;
+  const lines = text.split("\n");
+  /** What the lines below one say, one after another. */
+  const below = (at: number, indent: number): string => {
+    const said: string[] = [];
+    for (const line of lines.slice(at + 1)) {
+      const [, space, words] = /^(\s*)- (.*)$/.exec(line) ?? [];
+      if (space === undefined || words === undefined) continue;
+      if (space.length <= indent) break;
+      if (words.startsWith("/")) continue;
+      const [, name, value] = /^['"]?[a-z]+(?: "((?:[^"\\]|\\.)*)")?(?: \[[^\]]*\])*['"]?(?:: (.*))?$/.exec(words) ?? [];
+      said.push(bare(value ?? name ?? ""));
+    }
+    return together(said.join(""));
+  };
   const out: string[] = [];
   /** The lines the present one lies under: where each is, and how far in. */
   const above: { at: number; indent: number }[] = [];
-  for (const line of text.split("\n")) {
-    const at = out.push(line) - 1;
+  for (const [index, line] of lines.entries()) {
     const [, space, words] = /^(\s*)- (.*)$/.exec(line) ?? [];
+    if (without !== undefined && (space === undefined || space.length > without)) continue;
+    without = undefined;
+    const at = out.push(line) - 1;
     if (space === undefined || words === undefined) continue;
     while (above.length > 0 && above.at(-1)!.indent >= space.length) above.pop();
     const hide = (value: string, shown: string) => {
@@ -448,6 +469,10 @@ function withoutFieldValues(text: string, fields: readonly SecretField[]): strin
       within = space.length;
       const own = /^['"]?[a-z]+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*['"]?: (.*)$/.exec(words)?.[1];
       if (own !== undefined && written.has(bare(own))) hide(own, withoutValue(words));
+      else if (own === undefined && texts.has(below(index, space.length))) {
+        without = space.length;
+        out[at] = `${space}- ${withoutValue(words)}`;
+      }
     }
     above.push({ at, indent: space.length });
   }

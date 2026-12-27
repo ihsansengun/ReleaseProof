@@ -49,8 +49,13 @@ const CUT_LEAST = 4;
 function withoutForms(text: string, forms: readonly (readonly [form: string, shown: string])[]): string {
   let out = text;
   for (const [form, shown] of forms) if (out.includes(form)) out = out.split(form).join(shown);
-  if (!out.includes(CUT_MARK)) return out;
-  const parts = out.split(CUT_MARK);
+  return withoutCutStarts(out, forms);
+}
+
+/** The second half of it alone: the start of a form, left where a text was cut in the middle of one. */
+function withoutCutStarts(text: string, forms: readonly (readonly [form: string, shown: string])[]): string {
+  if (!text.includes(CUT_MARK)) return text;
+  const parts = text.split(CUT_MARK);
   for (let at = 0; at < parts.length - 1; at += 1) {
     const part = parts[at]!;
     for (const [form, shown] of forms) {
@@ -230,7 +235,7 @@ export class SecretVault {
     if (this.learned !== undefined) {
       out = this.learned.scrub(out);
       // And the start of one that a cut left.
-      if (out.includes(CUT_MARK)) out = withoutForms(out, this.learned.all().map((value) => [value, "[not shown]"] as const));
+      if (out.includes(CUT_MARK)) out = withoutCutStarts(out, this.learned.all().map((value) => [value, "[not shown]"] as const));
     }
     if (this.beside === undefined) return out;
     return out.split("\n").map((line) => (namesSecret(line) ? this.beside!.scrub(line) : line)).join("\n");

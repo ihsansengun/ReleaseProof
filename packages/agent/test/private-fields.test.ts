@@ -14,7 +14,7 @@ import type { Driver } from "../src/drivers/driver.ts";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
 import { Pacer, Safeguards } from "../src/execute/safeguards.ts";
 import { secretFieldsIn, startCovering } from "../src/execute/capture.ts";
-import { runTool, type Session } from "../src/execute/tools.ts";
+import { describePage, runTool, type Session } from "../src/execute/tools.ts";
 import { computeVerdict } from "../src/execute/verdict.ts";
 import { Manifest, type Scenario } from "../src/schema.ts";
 import { SecretVault } from "../src/secrets.ts";
@@ -198,7 +198,7 @@ test("a check that is not made for this has its reason, and the scenario neither
 });
 
 test("what the run itself typed is told back to it, and not what the page made of it", async () => {
-  const body = `<!doctype html><h1>Confirm</h1><label>Confirmation code <input></label><label>License key <input oninput="this.value = this.value.replace(/(.{4})(?=.)/g, '$1-')"></label>`;
+  const body = `<!doctype html><h1>Confirm</h1><label>Confirmation code <input></label><label>License key <input oninput="this.value = this.value.replace(/(.{4})(?=.)/g, '$1-')"></label><select aria-label="Token kind"><option selected>Short</option><option>Long</option></select>`;
   await planned(body, [], async (session) => {
     const code = await runTool(session, "fill", { element: { by: "label", value: "Confirmation code" }, text: "ABC-1234" });
     assert.ok(code.ok, code.output);
@@ -208,6 +208,10 @@ test("what the run itself typed is told back to it, and not what the page made o
     assert.match(key.output, /NOTE: the field now holds something other than what was given/);
     assert.doesNotMatch(key.output, /AB12-CD34/);
     assert.match(key.output, /textbox "License key": \[not shown/);
+    assert.match(key.output, /option \[not shown/);
+    assert.doesNotMatch(key.output, /option "Short"/);
+    const kind = await runTool(session, "select", { element: { by: "label", value: "Token kind" }, option: "Long" });
+    assert.match(kind.output, /option "Long" \[selected\]/);
   });
 });
 
@@ -218,6 +222,8 @@ test("a value learned from a page is taken out of words, and never counts as one
   assert.equal(vault.scrub("to jane.doe@people.example, 482913, 14829130, ab, own-pass-1"), "to [not shown], [not shown], 14829130, ab, {{secret:account.password}}");
   assert.equal(vault.scrubOwn("to jane.doe@people.example, own-pass-1"), "to jane.doe@people.example, {{secret:account.password}}");
   assert.equal(vault.touches("jane.doe@people.example"), true);
+  // Where a text was cut in the middle of one, the start that is left goes too; a longer number that holds a code stays.
+  assert.equal(vault.scrub("14829130 to jane.doe@peo\u2026 and more"), "14829130 to [not shown]\u2026 and more");
 });
 
 test("the look over a website before a run tells none of it either: not in a page's text, its title or its address", async () => {
@@ -264,12 +270,18 @@ test("what is kept of a scenario holds none of it: observations, an error shown 
   const observations = [["said", "text"], ["code", "number"], ["calls", "number"]].map(([name, type]) => ({ name: name!, what: name!, when: "now", unit: "plain" as const, type: type as "text" | "number" }));
   const kept = await planned(
     REPEATS,
-    [{ id: "A1", kind: "number_equals", expected: { formula: "code" } }],
+    [
+      { id: "A1", kind: "number_equals", expected: { formula: "code" } },
+      { id: "A2", kind: "number_equals", expected: { literal: 5 } },
+    ],
     async (session) => {
       const by = (value: string, more: object = {}) => ({ source: "page", by: "testid", value, ...more });
       assert.ok((await runTool(session, "observe", { name: "said", target: by("repeated") })).ok);
       const code = await runTool(session, "observe", { name: "code", target: by("code") });
       assert.equal(code.ok, false, code.output);
+      const compared = await runTool(session, "check", { assertionId: "A2", target: by("code") });
+      assert.equal(compared.ok, false, compared.output);
+      assert.match(session.notRead?.get("A2") ?? "", /repeats what a field that holds a secret/);
       // What stands beside the value is the page's own, and is read.
       const calls = await runTool(session, "observe", { name: "calls", target: by("usage", { pattern: "(\\d+) calls" }) });
       assert.ok(calls.ok, calls.output);
@@ -335,6 +347,10 @@ test("a short code is taken out beside a word that names a secret, and around it
 <table><tr><th>Security code</th><td data-testid="cell"><input aria-label="Security code" value="737"></td></tr><tr><th>Room</th><td><input aria-label="Room" value="737"></td></tr></table>
 <p><label><input type="checkbox"> Use PIN 4821</label></p><p><label>PIN <input value="4821"></label></p><p><button>Token swordfish</button></p><p><label>Token <input value="swordfish"></label></p>
 <label>Purchase token type <select><option>Fast</option><option selected>Room</option></select></label>
+<label>API key plan <select><option selected>Plan 2027</option></select></label><p>Plan 2027 is new</p>
+<p><label>Secret word <input placeholder="One word" value="bluebell"></label></p><p>The bluebell is a flower</p>
+<p><label>Token phrase <input value="correcthorsebatterystaple"></label></p><p>It says correcthorsebatterystaple there</p>
+<div contenteditable role="textbox" aria-label="Recovery token words"><p>maple</p><p>river <b>stone</b></p></div>
 <label>Secret notes <textarea>first line
 second</textarea></label><label>Hidden key list<div contenteditable aria-label="Access token list"><p data-testid="line">DB_PASS=hunter2</p><p>other</p></div></label>
 <p data-testid="plain">Flat 4821 has a swordfish in the Room for $737</p>`;
@@ -351,7 +367,9 @@ second</textarea></label><label>Hidden key list<div contenteditable aria-label="
       assert.match(output, /Flat 4821 has a swordfish in the Room for \$737/);
       assert.match(output, /option "Fast"/);
       const others = output.split("\n").filter((line) => !line.includes("Flat 4821"));
-      for (const line of others) assert.doesNotMatch(line, /4821|swordfish|hunter2|first line|(code|cell).*737/i, line);
+      for (const line of others) assert.doesNotMatch(line, /4821|swordfish|hunter2|first line|correcthorse|maple|river|stone|(code|cell).*737/i, line);
+      assert.match(output, /Plan 2027 is new/);
+      assert.deepEqual(output.match(/.*bluebell.*/g)?.map((line) => line.trim()), ["- paragraph: The bluebell is a flower"]);
       const plain = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "plain" } });
       assert.ok(plain.ok, plain.output);
       // A cell that holds nothing but such a field shows nothing of its own, which is no mismatch.
@@ -420,5 +438,57 @@ test("whom a message goes to is not taken for the run's own because a field that
         return true;
       },
     },
+  );
+});
+
+test("a value the page puts in place of another is known when a target is read, and while the page is described", async () => {
+  const observations = [{ name: "said", what: "said", when: "now", unit: "plain" as const, type: "text" as const }];
+  const change = (session: Session, value: string) => session.page.evaluate((now) => {
+    const field = document.querySelector("input");
+    if (field) field.value = now;
+    document.querySelector("[data-testid=said]")!.textContent = `Now ${now} is used`;
+  }, value);
+  await planned(
+    `<!doctype html><h1>Keys</h1><label>API key <input value="${KEY}"></label><label>PIN <input value="12"></label><p data-testid="said">Now ${KEY} is used</p>`,
+    [],
+    async (session) => {
+      await change(session, "second-key-77Ab");
+      const said = await runTool(session, "observe", { name: "said", target: { source: "page", by: "testid", value: "said" } });
+      assert.ok(said.ok, said.output);
+      assert.match(said.output, /Now \[not shown\] is used/);
+      // What happens just before the text of the page is read, and just after.
+      const around = async (before: () => Promise<unknown>, after: () => Promise<unknown>) => {
+        const { page } = session;
+        const locator = page.locator.bind(page);
+        page.locator = ((of: string, options?: object) => {
+          const found = locator(of, options);
+          if (of !== "body") return found;
+          const read = found.ariaSnapshot.bind(found);
+          found.ariaSnapshot = async (given) => {
+            await before();
+            const text = await read(given);
+            await after();
+            return text;
+          };
+          return found;
+        }) as typeof page.locator;
+        try {
+          return await describePage(session);
+        } finally {
+          page.locator = locator as typeof page.locator;
+        }
+      };
+      const none = async () => undefined;
+      const third = await around(() => change(session, "third-key-88Cd"), none);
+      assert.match(third, /Now \[not shown\] is used/);
+      assert.doesNotMatch(third, /third-key/);
+      await session.page.evaluate(() => void (document.querySelector("input")!.value = "fourth-key-99Ef"));
+      await session.page.evaluate(() => void (document.querySelector("[data-testid=said]")!.textContent = "Now fourth-key-99Ef is used"));
+      const fourth = await around(none, () => session.page.evaluate(() => document.querySelectorAll("label").forEach((label) => label.remove())));
+      assert.match(fourth, /Now \[not shown\] is used/);
+      assert.doesNotMatch(fourth, /fourth-key/);
+      assert.match(fourth, /textbox "PIN": \[not shown/);
+    },
+    { observations },
   );
 });
