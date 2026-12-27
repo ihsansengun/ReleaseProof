@@ -532,7 +532,7 @@ ${field("Max tokens *", "128000")}${field("Token name", "ci-deploy-7")}${field("
 });
 
 test("a name that says more than how many tokens there may be is the name of a token", async () => {
-  const names = ["Token (expires in 30 days)", "API token <small>expires 3 Jan 2027</small>", "Your token expires in 7 days", "Access token (expires in 30 days)", "Bearer token (limit 100 calls)", "One-time purchase code", "Token: name ci-deploy", "Client credentials"];
+  const names = ["Token (expires in 30 days)", "API token <small>expires 3 Jan 2027</small>", "Your token expires in 7 days", "Access token (expires in 30 days)", "Bearer token (limit 100 calls)", "One-time purchase code", "Token: name ci-deploy", "Token for a one-time purchase", "Client credentials"];
   for (const [index, name] of names.entries()) {
     const value = `tok_live_99Zz88Y${index}`;
     const body = `<!doctype html><h1>New</h1><label>${name} <input readonly data-testid="key" value="${value}"></label><p>Use ${value} in the header</p>`;
@@ -565,6 +565,10 @@ ${Object.entries(texts).map(([id, text]) => `<p data-testid="${id}">${text}</p>`
       const { ok, output: said } = await runTool(session, "check", { assertionId: `A${i}`, target: { source: "page", by: "testid", value } });
       assert.ok(ok, `${value}: ${said}`);
     }
+    for (const [name, value] of [["Pins", "12"], ["ZIP (5-digit code)", "90210"]] as const) {
+      const seen = await runTool(session, "observe", { name: `n${value}`, target: { source: "page", by: "label", value: name } });
+      assert.ok(seen.ok, `${name}: ${seen.output}`);
+    }
     for (const one of session.assertionResults) assert.deepEqual([one.pass, one.noScreenshot], [true, undefined], one.assertionId);
   });
 });
@@ -578,6 +582,64 @@ test("a closed list of keys is covered in the picture, and a page that shows one
       assert.ok(ok, output);
       assert.equal(session.assertionResults[0]?.screenshot === undefined, shown, more);
     });
+  }
+});
+
+/** How far apart the colours in a part of a kept picture are, from 0 for one flat colour to 255. */
+async function spreadIn(session: Session, file: string, area: number[]): Promise<number> {
+  const page = await session.page.context().newPage();
+  try {
+    return await page.evaluate(
+      async ({ data, area: [x, y, width, height] }) => {
+        const image = new Image();
+        image.src = `data:image/jpeg;base64,${data}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        const reds = Array.from(context.getImageData(x!, y!, width!, height!).data).filter((_value, index) => index % 4 === 0);
+        return reds.reduce((most, one) => Math.max(most, one), 0) - reds.reduce((least, one) => Math.min(least, one), 255);
+      },
+      { data: readFileSync(file).toString("base64"), area },
+    );
+  } finally {
+    await page.close();
+  }
+}
+
+test("an open list of keys is covered in the picture, whether one is chosen or none", async () => {
+  for (const chosen of ["", " selected"]) {
+    const body = `<!doctype html><style>*{margin:0;background:#fff}select{display:block;width:400px;height:200px;border:0}</style><select aria-label="API keys" multiple size="4"><option${chosen}>tok_live_99Zz88Yy</option><option>tok_test_11Aa22Bb</option></select><p data-testid="doors">7 doors</p>`;
+    await planned(body, [{ id: "A1", kind: "number_equals", expected: { literal: 7 } }], async (session) => {
+      startCovering(session);
+      const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "testid", value: "doors" } });
+      assert.ok(ok, output);
+      const [result] = session.assertionResults;
+      assert.ok(result?.screenshot, result?.noScreenshot);
+      // One colour from edge to edge where the list is: the cover.
+      const spread = await spreadIn(session, path.join(session.outDir, result.screenshot), [10, 10, 380, 180]);
+      assert.ok(spread < 12, `${chosen || "none chosen"}: colours ${spread} apart`);
+    });
+  }
+});
+
+test("a key is known inside what a list or its button shows, with other words around it", async () => {
+  const shown = { "API key": "Production (tok_live_99Zz88Yy)", "Access token": "tok_test_11Aa22Bb ▾", "License key": "ACME-4471-8820", "Card number": "Visa 4111 1111 1111 1111" };
+  const values = ["tok_live_99Zz88Yy", "tok_test_11Aa22Bb", "ACME-4471-8820", "4111 1111 1111 1111"];
+  const kinds = {
+    button: (name: string, value: string) => `<button role="combobox" aria-label="${name}">${value}</button>`,
+    // The one chosen says nothing: the key is among the others.
+    list: (name: string, value: string) => `<label>${name} <select><option selected>Choose one</option><option>${value}</option></select></label>`,
+  };
+  for (const [kind, drawn] of Object.entries(kinds)) {
+    const body = `<!doctype html><h1>Keys</h1>${Object.entries(shown).map(([name, value]) => drawn(name, value)).join("")}${values.map((value) => `<p>Used: ${value}.</p>`).join("")}`;
+    const kept = await planned(body, [], async (session) => {
+      const { output } = await runTool(session, "navigate", { path: "/" });
+      for (const value of values) assert.ok(!output.includes(value), `${kind}, ${value}: ${output}`);
+    });
+    for (const value of values) assert.ok(!kept.includes(value), `${kind}, ${value}`);
   }
 });
 

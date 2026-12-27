@@ -299,8 +299,20 @@ const SECRET_NAMES =
 const NAMES_NO_SECRET = /^((max|maximum|min|minimum|total) (input |output |completion )?tokens?|tokens? (name|limit|count|budget|amount)|one ?time (donation|gift|fee|charge|purchase|amount)|secret santa)$/;
 /** Names that are a secret's as a whole. In a longer one the word speaks of the user's name and the address as well. */
 const WHOLE_NAMES = /^((api|client|access) ?)?credentials?$/;
-/** Written as a key is: one long word with a piece in it that mixes letters and digits, or a very long one of both. */
-export const KEY_LIKE = /^(?=\S{8,}$)(?:(?=\S*(?<![\p{L}\d])(?=[\p{L}\d]*\p{L})(?=[\p{L}\d]*\d)[\p{L}\d]{4})|(?=\S{20})(?=\S*\p{L})(?=\S*\d))\S+$/u;
+/**
+ * The keys in what a list offers, or the button that opens one shows, where most words are ordinary ones ("Read-only",
+ * "eu-west-1"): each long word with a piece in it that mixes letters and digits, or with letters and four digits or
+ * more, and each number as long as a card's. A function made of text, as `FIELD_FACTS` is, for the page asks it too.
+ */
+export const KEYS_IN = new Function(
+  "text",
+  String.raw`
+  const key = /^(?=.{8})(?=.*\p{L})(?:(?=.*(?<![\p{L}\d])(?=[\p{L}\d]*\p{L})(?=[\p{L}\d]*\d)[\p{L}\d]{4})|(?=(?:\D*\d){4}))/u;
+  const words = text.slice(0, 4000);
+  const cards = words.match(/(?<!\d)\d(?:[ -]?\d){11,18}(?!\d)/g) || [];
+  return [...new Set([...cards, ...words.split(/\s+/).map((word) => word.replace(/^[^\p{L}\d]+|[^\p{L}\d=]+$/gu, "")).filter((word) => key.test(word))])];
+`,
+) as (text: string) => string[];
 /** Whether a line of text names a secret, as the name of a field does. */
 export const namesSecret = (line: string): boolean => SECRET_NAMES.test(line.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").toLowerCase());
 
@@ -323,13 +335,15 @@ export const FIELD_FACTS = new Function(
   const purpose = ${SECRET_NAMES};
   const other = ${NAMES_NO_SECRET};
   const whole = ${WHOLE_NAMES};
-  const keyLike = ${KEY_LIKE};` +
+  const keysIn = ${KEYS_IN.toString()};` +
     String.raw`
   if (!node || node.nodeType !== 1) return null;
   const tag = node.tagName;
   const editable = node.isContentEditable === true;
-  // What a button that opens a list shows is a choice, mostly a few words the page shows anyway ("Read-only").
-  if (node.getAttribute("role") === "combobox" && !editable && !["INPUT", "TEXTAREA", "SELECT"].includes(tag) && !keyLike.test(String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "").trim())) return null;
+  const text = () => String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "");
+  // A button that opens a list shows a choice, which holds a secret where a key is in it.
+  const button = node.getAttribute("role") === "combobox" && !editable && !["INPUT", "TEXTAREA", "SELECT"].includes(tag);
+  if (button && keysIn(text()).length === 0) return null;
   if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !editable && !["textbox", "searchbox", "combobox", "spinbutton"].includes(node.getAttribute("role"))) return null;
   const type = tag === "INPUT" ? (node.getAttribute("type") || "text").toLowerCase() : "";
   if (["hidden", "checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"].includes(type)) return null;
@@ -379,7 +393,7 @@ export const FIELD_FACTS = new Function(
     if (chosen) values.push(String(chosen.textContent || ""));
   } else if (tag === "INPUT" || tag === "TEXTAREA") values.push(String(node.value || ""));
   // By the browser's own property.
-  else values.push(String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || ""));
+  else values.push(...(button ? keysIn(text()) : [text()]));
   const box = node.getBoundingClientRect();
   return { secret, values: values.map((value) => value.trim().slice(0, most)).filter((value) => value.length >= 3).slice(0, 4), box: [box.x, box.y, box.width, box.height] };
 `,

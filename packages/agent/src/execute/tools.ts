@@ -1997,7 +1997,6 @@ export function scrubbed<T>(vault: SecretVault, value: T): T {
 /** Whether a number, as written, is a value the vault keeps as a secret: such a number is never recorded. One read from a page's text is held to `requireApart` as well. */
 const isSecretNumber = (value: number, scrub: (text: string) => string) => /^(?:\{\{secret:[^}]+\}\}|\[not shown\])$/.test(scrub(String(value)));
 
-/** Assembles the record behind one comparison from what the session holds. Secrets are scrubbed. */
 /** Keeps back each check that rests on an observation that was refused, with the reason, and no other for that. */
 function keepBack(s: Session): void {
   const RESTS = 'rests on the observation "';
@@ -2010,6 +2009,7 @@ function keepBack(s: Session): void {
   }
 }
 
+/** Assembles the record behind one comparison from what the session holds. Secrets are scrubbed. */
 async function gatherEvidence(
   s: Session,
   assertion: Scenario["assertions"][number],

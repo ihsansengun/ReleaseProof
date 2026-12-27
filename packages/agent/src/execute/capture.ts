@@ -32,7 +32,7 @@
 import path from "node:path";
 import type { ConsoleMessage, Frame, Locator, Page, Request, Response, ElementHandle } from "playwright";
 import { ask, askAll, askPage } from "./apart.ts";
-import { FIELD_FACTS_SOURCE, KEY_LIKE } from "./held.ts";
+import { FIELD_FACTS_SOURCE, KEYS_IN } from "./held.ts";
 import { endpointOf, MOST_COUNTED, type EvidenceRoute } from "./kept.ts";
 import type { Session } from "./tools.ts";
 
@@ -349,7 +349,9 @@ const SECRET_FIELDS_OF =
     }
     const written = String(Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get.call(node) || "");
     const lines = String(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get.call(node) || "").split("\n");
-    found.push({ written, kind: "text", lines: lines.map((line) => line.trim()).filter((line) => line !== "").slice(0, 200), name, box: facts.box });
+    // A button that opens a list: what it shows is a choice.
+    const kind = node.getAttribute("role") === "combobox" && node.isContentEditable !== true ? "choice" : "text";
+    found.push({ written, kind, lines: lines.map((line) => line.trim()).filter((line) => line !== "").slice(0, 200), name, box: facts.box });
   }
   return found;
 `;
@@ -399,14 +401,14 @@ const SHOWN_TEXT = new Function(
   "kinds",
   `
   const ask = ${FIELD_FACTS_SOURCE};
-  const keyLike = ${KEY_LIKE};
+  const keysIn = ${KEYS_IN.toString()};
   const shown = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get;
   const shadowOf = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot").get;
   const texts = [];
   const textOf = (part) => {
     let text = shown.call(part) || "";
     for (const list of Element.prototype.querySelectorAll.call(part, "select")) {
-      if (Element.prototype.getClientRects.call(list).length === 0 || !Array.from(list.options).some((one) => keyLike.test(String(one.textContent || "").trim()))) continue;
+      if (Element.prototype.getClientRects.call(list).length === 0 || !Array.from(list.options).some((one) => keysIn(String(one.textContent || "")).length > 0)) continue;
       const facts = ask(list, kinds);
       if (facts && facts.secret) text = text.replace(shown.call(list) || "", () => " ");
     }
@@ -435,27 +437,37 @@ export const isGiven = (session: { given?: string[] }, written: string): boolean
  * Whether a value is looked for wherever it may stand, and not on its field's own line alone. A field named after a
  * token or a code can hold an ordinary word or a small number ("production", "500"): taken out everywhere, these would
  * take the page's own words and prices with them. What a list offers is mostly a few words that the page shows anyway:
- * of it, only what is written as a key is (`KEY_LIKE`).
+ * of it, only the keys in it are (`KEYS_IN`).
  */
 const standsOut = (value: string, kind: SecretField["kind"]): boolean =>
-  kind === "choice" ? KEY_LIKE.test(value) : (/[^\p{L}\s]/u.test(value) && value.length >= (kind === "text" ? 3 : 6)) || value.length >= 16;
+  kind === "choice" || (/[^\p{L}\s]/u.test(value) && value.length >= (kind === "text" ? 3 : 6)) || value.length >= 16;
 
-/** What a field holds, in the ways a page may repeat it: as it is, by its lines, and a card's number together and in fours. */
-function valuesOf({ written, lines = [] }: SecretField): string[] {
-  const value = written.trim();
-  const digits = value.replace(/[\s-]/g, "");
-  const fours = /^\d{12,19}$/.test(digits) ? (digits.match(/\d{1,4}/g) ?? []) : [];
-  return [...new Set([value, ...lines, ...(fours.length > 0 ? [digits, fours.join(" "), fours.join("-")] : [])])];
+/**
+ * What a field holds, in the ways a page may repeat it: as it is, by its lines, and a card's number together and in
+ * fours. Of a list, the keys in all it offers.
+ */
+function valuesOf({ written, kind, lines = [] }: SecretField): string[] {
+  const all = [written.trim(), ...lines];
+  return [
+    ...new Set(
+      (kind === "choice" ? all.flatMap(KEYS_IN) : all).flatMap((value) => {
+        const digits = value.replace(/[\s-]/g, "");
+        const fours = /^\d{12,19}$/.test(digits) ? (digits.match(/\d{1,4}/g) ?? []) : [];
+        return fours.length > 0 ? [value, digits, fours.join(" "), fours.join("-")] : [value];
+      }),
+    ),
+  ];
 }
 
 /**
  * Takes what fields that hold a secret have in them out of every text from here on (`SecretVault.learn`): what stands
  * out wherever it is, and anything else beside a word that names a secret. The choice of a list is hidden on the
- * list's own lines.
+ * list's own lines. What the run chose in a list itself says nothing of the others in it.
  */
 export function learnFields(session: Pick<Session, "vault"> & Partial<Pick<Session, "given">>, fields: readonly SecretField[]): void {
-  const others = fields.filter(({ written }) => !isGiven(session, written));
-  session.vault.learn(others.flatMap((field) => valuesOf(field).filter((value) => standsOut(value, field.kind))));
+  const others = fields.filter(({ kind, written }) => kind === "choice" || !isGiven(session, written));
+  const own = (value: string) => (session.given ?? []).some((given) => given.includes(value));
+  session.vault.learn(others.flatMap((field) => valuesOf(field).filter((value) => standsOut(value, field.kind) && !(field.kind === "choice" && own(value)))));
   session.vault.learnBeside(others.filter(({ kind }) => kind !== "choice").flatMap(valuesOf));
 }
 
@@ -531,8 +543,8 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   const page = session.page;
   if (page.frames().length > MOST_FRAMES + 1) throw new Error("too many frames to look into");
   const areas: Area[] = await askAll(page.locator(SECRET_FIELDS), rectsOf);
-  // And those that hold one by their name or their label. The agent looks for them itself, in more places (`moreSecretAreas`).
-  const byPurpose = async (of: Page | Frame) => (session.moreSecretAreas ? [] : (await secretFieldsIn(of)).filter(({ written }) => written !== "").map(({ box }) => box));
+  // And those that hold one by their name or their label: a list also where none is chosen, for it may be drawn open. The agent looks for them itself, in more places (`moreSecretAreas`).
+  const byPurpose = async (of: Page | Frame) => (session.moreSecretAreas ? [] : (await secretFieldsIn(of)).filter(({ kind, written }) => kind === "choice" || written !== "").map(({ box }) => box));
   areas.push(...(await byPurpose(page)));
   // The page may show elsewhere, as text, what such a field holds. Where it stands is not looked for: no picture is kept.
   // The fields are read once more, a frame's too: one may have been filled since the page was last read.
