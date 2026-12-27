@@ -533,11 +533,14 @@ ${field("Max tokens", "128000")}${field("Token name", "ci-deploy-7")}${field("On
 
 test("a list that holds a key tells neither the one chosen nor the others, drawn open or closed", async () => {
   const options = (ids: string) => ["tok_live_99Zz", "tok_test_11Aa"].map((one, i) => `<option data-testid="${ids}${i}"${i === 0 ? " selected" : ""}>${one}</option>`).join("");
-  const body = `<!doctype html><h1>Tokens</h1><label>Access token <select>${options("closed")}</select></label><label>Access token to end <select size="3">${options("open")}</select></label><p data-testid="used">Using tok_live_99Zz now</p>`;
+  const body = `<!doctype html><h1>Tokens</h1><label>Access token <select>${options("closed")}</select></label><label>Access token to end <select size="3">${options("open")}</select></label><p data-testid="used">Using tok_live_99Zz now</p>
+<label>Token of the day <select size="3"><option data-testid="plan" selected>Plan 7</option><option>Plan 8</option></select></label><p>Plan 7 is new</p>`;
   const kept = await planned(body, [], async (session) => {
     const { output } = await runTool(session, "navigate", { path: "/" });
     assert.doesNotMatch(output, /99Zz|11Aa/);
-    for (const [index, value] of ["open0", "used"].entries()) {
+    // A choice of ordinary words is hidden on its list's own lines alone, and is not read there either.
+    assert.deepEqual(output.match(/.*Plan \d.*/g)?.map((line) => line.trim()), ['- option "Plan 8"', "- paragraph: Plan 7 is new"]);
+    for (const [index, value] of ["open0", "used", "plan"].entries()) {
       const seen = await runTool(session, "observe", { name: `n${index}`, target: { source: "page", by: "testid", value, pattern: "(\\d+)" } });
       assert.equal(seen.ok, false, seen.output);
     }
@@ -551,6 +554,8 @@ test("what a field holds is known in the ways an address writes it, and around a
   vault.learn(["ab~cd/ef gh!1", "zz-pw-1-long-4eC39HqLy"]);
   for (const text of ["/done?k=ab%7Ecd%2Fef+gh%211", "/done?k=ab~cd%2fef%20gh!1", "ab~cd\\/ef gh!1"]) assert.ok(!/ab|cd|ef/.test(vault.scrub(text)), vault.scrub(text));
   assert.equal(vault.scrub("It is zz-pw-1-long-4eC39HqLy."), "It is [not shown].");
+  assert.ok(vault.holdsLearned("It is zz-{{secret:account.password}}-4eC39HqLy."));
+  assert.ok(!vault.holdsLearned("It is {{secret:account.password}}."));
   assert.equal(vault.scrub("It is pw-1-long."), "It is {{secret:account.password}}.");
   // Half of a character, which no address can carry, is a value like any other.
   vault.learn(["half-\ud83d-value-1"]);
@@ -562,14 +567,16 @@ test("a check that the refusal of another reading had kept back is made once its
   const assertions: Partial<Assertion>[] = [
     { id: "A1", kind: "number_equals", expected: { formula: "n" } },
     { id: "A2", kind: "number_equals", expected: { literal: 4 } },
+    { id: "A3", kind: "number_equals", expected: { literal: 7 }, actual: { observation: "n" } },
   ];
   await planned(body, assertions, async (session) => {
     const count = { source: "page", by: "testid", value: "count", pattern: "(\\d+)" };
     const pin = { source: "page", by: "testid", value: "pin" };
     assert.equal((await runTool(session, "observe", { name: "n", target: pin })).ok, false);
     assert.match((await runTool(session, "check", { assertionId: "A1", target: count })).output, /it rests on the observation "n", which reads a field that holds a secret/);
+    assert.ok(session.notRead?.has("A3"), "a check whose own value is that observation");
     assert.ok((await runTool(session, "observe", { name: "n", target: count })).ok);
-    assert.equal(session.notRead?.has("A1"), false);
+    assert.deepEqual([session.notRead?.has("A1"), session.notRead?.has("A3")], [false, false]);
     // A check that was itself pointed at the field stays as it is.
     assert.equal((await runTool(session, "check", { assertionId: "A2", target: pin })).ok, false);
     assert.match((await runTool(session, "check", { assertionId: "A2", target: count })).output, /refused earlier in this scenario: it reads a field that holds a secret/);
@@ -580,15 +587,18 @@ test("a value that comes after the page was last read is in no picture and no re
   const late = "late-key-77Ab99";
   const body = `<!doctype html><h1>Late</h1><label>Access token <textarea></textarea></label><p id="told"></p><button>Show</button>
 <script>const show = () => { document.querySelector("textarea").value = "${late}"; document.querySelector("#told").textContent = "Your key is ${late}"; };</script>`;
+  for (const pictures of [true, false]) {
   const kept = await planned(body, [{ id: "A1", kind: "present" }], async (session) => {
-    startCovering(session);
+    if (pictures) startCovering(session);
     await session.page.evaluate("show()");
     const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "label", value: "Access token" } });
     assert.ok(ok, output);
     assert.ok(!output.includes(late), output);
-    assert.deepEqual([session.assertionResults[0]?.pass, session.assertionResults[0]?.screenshot], [true, undefined]);
+    assert.equal(session.assertionResults[0]?.pass, true);
+    if (pictures) assert.equal(session.assertionResults[0]?.screenshot, undefined);
   });
   assert.ok(!kept.includes(late), kept.slice(Math.max(0, kept.indexOf(late) - 200), kept.indexOf(late)));
+  }
 });
 
 test("a text that repeats what a frame's field holds leaves no picture; another field that repeats a value is covered in it", async () => {

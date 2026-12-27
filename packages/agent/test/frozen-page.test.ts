@@ -123,6 +123,9 @@ test("a page that gave no answer is looked at again before the next step, whatev
     const evaluate = page.evaluate.bind(page);
     page.evaluate = (() => new Promise(() => undefined)) as typeof page.evaluate;
     const first = await step(session, "observe", STEPS[0]![1]);
+    // Nor does the scenario end as one whose work is done, while nothing tells whether a check is on the page.
+    const done = await step(session, "finish", { outcome: "completed", reason: "done" });
+    assert.equal(done.ok, false, done.output);
     page.evaluate = evaluate as typeof page.evaluate;
     assert.equal(first.failure, "timeout");
     await page.evaluate(() => void (document.body.innerHTML = '<div id="challenge-running">Checking</div><button onclick="document.title = \'pressed\'">Save</button>'));

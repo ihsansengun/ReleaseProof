@@ -2651,7 +2651,7 @@ const handlers: Handlers = {
     const refused = (error: unknown): never => {
       if (error instanceof FieldHoldsSecret) {
         for (const one of s.scenario.assertions) {
-          if (one.expected && "formula" in one.expected && formulaVariables(one.expected.formula).includes(name)) (s.notRead ??= new Map()).set(one.id, `rests on the observation "${name}", which ${error.why}`);
+          if (one.actual?.observation === name || (one.expected && "formula" in one.expected && formulaVariables(one.expected.formula).includes(name))) (s.notRead ??= new Map()).set(one.id, `rests on the observation "${name}", which ${error.why}`);
         }
       }
       throw error;
