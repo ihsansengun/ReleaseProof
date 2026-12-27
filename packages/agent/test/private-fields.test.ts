@@ -587,17 +587,24 @@ test("a value that comes after the page was last read is in no picture and no re
   const late = "late-key-77Ab99";
   const body = `<!doctype html><h1>Late</h1><label>Access token <textarea></textarea></label><p id="told"></p><button>Show</button>
 <script>const show = () => { document.querySelector("textarea").value = "${late}"; document.querySelector("#told").textContent = "Your key is ${late}"; };</script>`;
+  // The result keeps the text around what was looked for: around the heading, that is the whole page.
+  const targets = [
+    { source: "page", by: "label", value: "Access token" },
+    { source: "page", by: "role", role: "heading", value: "Late" },
+  ];
   for (const pictures of [true, false]) {
-  const kept = await planned(body, [{ id: "A1", kind: "present" }], async (session) => {
-    if (pictures) startCovering(session);
-    await session.page.evaluate("show()");
-    const { ok, output } = await runTool(session, "check", { assertionId: "A1", target: { source: "page", by: "label", value: "Access token" } });
-    assert.ok(ok, output);
-    assert.ok(!output.includes(late), output);
-    assert.equal(session.assertionResults[0]?.pass, true);
-    if (pictures) assert.equal(session.assertionResults[0]?.screenshot, undefined);
-  });
-  assert.ok(!kept.includes(late), kept.slice(Math.max(0, kept.indexOf(late) - 200), kept.indexOf(late)));
+    for (const target of targets) {
+      const kept = await planned(body, [{ id: "A1", kind: "present" }], async (session) => {
+        if (pictures) startCovering(session);
+        await session.page.evaluate("show()");
+        const { ok, output } = await runTool(session, "check", { assertionId: "A1", target });
+        assert.ok(ok, output);
+        assert.ok(!output.includes(late), output);
+        assert.equal(session.assertionResults[0]?.pass, true);
+        if (pictures) assert.equal(session.assertionResults[0]?.screenshot, undefined);
+      });
+      assert.ok(!kept.includes(late), kept.slice(Math.max(0, kept.indexOf(late) - 200), kept.indexOf(late)));
+    }
   }
 });
 
