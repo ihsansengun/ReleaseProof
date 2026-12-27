@@ -921,6 +921,33 @@ test("payments: card details only where the page shows a provider's test mode, a
   }
 });
 
+test("payments: a form that says only “Test mode” is a test one, and the demonstration shop's payment form says itself that its payments are simulated", async () => {
+  const card = `<label>Card number <input name="card"></label><button>Pay now</button>`;
+  // The shop's own form, from its source: its words and its fields, without the action and what is written in braces.
+  const source = await readFile(path.join(import.meta.dirname, "..", "..", "..", "apps", "shop", "app", "checkout", "page.tsx"), "utf8");
+  const [, inside] = /<form action=\{payAction\}>([\s\S]*?)<\/form>/.exec(source) ?? [];
+  assert.equal(typeof inside, "string", "the shop's payment form is found in its source");
+  const shop = inside!.replaceAll("className=", "class=").replaceAll("htmlFor=", "for=").replace(/\{[^{}]*\}/g, "");
+  const pages: Record<string, string> = {
+    "/words": `<form method="post" action="/pay"><p>Test mode</p>${card}</form>`,
+    "/other-words": `<form method="post" action="/pay"><p>This is a test.</p>${card}</form>`,
+    "/shop": `<form method="post" action="/pay">${shop}</form>`,
+  };
+  const app = await site((hit, response) => page(response, `<title>Pay</title><h1>Pay</h1>${pages[hit.path] ?? ""}`));
+  const safeguards = quick("functional");
+  try {
+    for (const [where, taken] of [["/words", true], ["/other-words", false], ["/shop", true]] as const) {
+      const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
+      await s.run("navigate", { path: where });
+      const typed = await s.run("fill", { element: field("Card number"), text: "4242 4242 4242 4242" });
+      await s.close();
+      assert.equal(typed.ok, taken, `${where}: ${typed.output}`);
+    }
+  } finally {
+    app.close();
+  }
+});
+
 // ---- messages to other people, and removals -----------------------------------------------------------------
 
 test("nothing is sent to an address the run did not make: invitations, shares, messages to someone else", async () => {
