@@ -3292,7 +3292,7 @@ async function holdActed(session: Session, locator: Locator): Promise<void> {
 async function releaseActed(session: Session): Promise<void> {
   const held = session.acted;
   session.acted = undefined;
-  if (held) await inTime(held.dispose(), PLACE_TIMEOUT_MS).catch(() => undefined);
+  await held?.dispose().catch(() => undefined);
 }
 
 /**
