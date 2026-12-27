@@ -1243,9 +1243,9 @@ const MOST_FIELDS_ASKED = 150;
 /** How long the fields of one reading are asked for, one after another. */
 const MOST_ASKING_MS = 5_000;
 
-/** A line of a field without the value it holds. */
+/** A line of a field without the value it holds, and without the quotes the browser puts it in where a name has a colon. */
 const withoutValue = (words: string): string => {
-  const head = /^((?:'|")?[a-z/]+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*)(:.*)?$/i.exec(words);
+  const head = /^['"]?([a-z/]+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*)['"]?(:.*)?$/i.exec(words);
   return head ? `${head[1]}: [not shown: a field that holds a secret]` : "textbox: [not shown: a field that holds a secret]";
 };
 

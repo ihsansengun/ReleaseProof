@@ -198,7 +198,8 @@ export class SecretVault {
   scrub(text: string): string {
     let out = text;
     // Longest first, so a secret that contains another is replaced whole.
-    const entries = [...this.byName, ...this.withheldForms].flatMap(([name, value]) => readForms(value).map((form) => [name, form] as const)).sort((a, b) => b[1].length - a[1].length);
+    const given = [...this.byName].flatMap(([name, value]) => readForms(value).map((form) => [name, form] as const));
+    const entries = [...given, ...this.withheldForms].sort((a, b) => b[1].length - a[1].length);
     for (const [name, value] of entries) out = out.split(value).join(`{{secret:${name}}}`);
     // And the start of a withheld value that a cut left.
     return this.withheldForms.length === 0 ? out : withoutForms(out, this.withheldShown());
