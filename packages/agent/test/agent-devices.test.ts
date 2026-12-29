@@ -1608,7 +1608,7 @@ describe("a test on the devices its brief names", () => {
     assert.match(text, /The instructions name 2 more devices or window sizes than one test takes \(4\); they were not looked at\./);
   });
 
-  test("where the instructions say how to answer a cookie notice, their answer comes before sharing least, and either can be given", async () => {
+  test("where the instructions say how to answer a cookie notice, their answer comes before accepting it, and either can be given", async () => {
     const cookies = [{ answer: "accept" as const, words: "accept all cookies on desktop" }, { answer: "manage" as const, words: "in one case, switch them off under Manage" }];
     const said: string[] = [];
     const { driver, text, outcome } = await run({ cookies }, [
@@ -1625,11 +1625,25 @@ describe("a test on the devices its brief names", () => {
     assert.match(said[0]!, /Chosen: all\./);
     assert.match(said[1]!, /Chosen: necessary\./);
     const system = String(driver.turns[0]!.system);
-    assert.match(system, /shares least/);
-    assert.match(system, /Where the instructions for this test say how to answer a cookie notice, answer it as they say/);
+    assert.match(system, /Accept a cookie notice \("Accept all"\), as most visitors do/);
+    assert.match(system, /Two things come before that\. Where the instructions for this test say how to answer a cookie notice, answer it as they say, in each case they say it of/);
     assert.match(first(driver), /How the instructions say to answer a cookie notice:\n- accept it: accept all cookies on desktop\n- open its settings and choose there: in one case, switch them off under Manage\n/);
     assert.match(text, /How to answer a cookie notice, as read from the instructions: accept it \("accept all cookies on desktop"\); open its settings and choose there \("in one case, switch them off under Manage"\)\./);
     assert.equal(outcome.declined.length, 0);
+  });
+
+  test("where the instructions say nothing of a cookie notice, the agent is told to accept it, unless the notice itself is what is tested", async () => {
+    const { driver, text } = await run({}, [() => [answered(), finish()]], { startPath: "/notice" });
+    const system = String(driver.turns[0]!.system);
+    assert.match(system, /- Accept a cookie notice \("Accept all"\)[^\n]* before you test anything else, in each browser session/);
+    assert.match(system, /where an item is about the notice itself, about cookies, or about what the site does before the notice is answered or after another answer, do what the item asks before you answer it/);
+    assert.match(system, /In every other case, accept\. Where a notice offers no way to accept, close it, or give it the answer it does offer\./);
+    // The rule for whatever else is in the way does not reach the notice.
+    assert.match(system, /Deal with all but the cookie notice as a visitor would/);
+    // One rule, and not another beside it.
+    assert.doesNotMatch(system, /shares? least|only necessary/i);
+    assert.doesNotMatch(first(driver), /How the instructions say to answer a cookie notice/);
+    assert.doesNotMatch(text, /How to answer a cookie notice/);
   });
 
   test("every usual answer of a cookie notice can be given in a test that changes nothing and sends no form", async () => {

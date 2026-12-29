@@ -10,7 +10,7 @@ Who runs your plan: a separate executor that has never seen the application. It 
 
 Each scenario:
 - One coherent flow with a clear end. Prefer several small scenarios to one long one; the executor has about 60 tool calls.
-- "intent": the objective in plain language: what to do, in what sequence, and at which moments to look at what. Name the observations to record and when. Do not put selectors or expected values in it, and do not describe UI details you cannot see in the application map.
+- "intent": the objective in plain language: what to do, in what sequence, and at which moments to look at what. Name the observations to record and when. Where the requirements say how to answer a cookie notice, say so. Do not put selectors or expected values in it, and do not describe UI details you cannot see in the application map.
 - "fixtures": the test data it needs, chosen from the available fixture types and existing accounts, each with an alias. Do not rely on anything another scenario did.
 - "setup": data the scenario needs that no fixture provides, described in plain language for the executor to create through the application's own interface before the checks, signed in with one of the accounts (for example another user, or a record to act on). Keep it to what the scenario needs; it uses the same tool-call allowance. Leave it empty when the fixtures are enough. Never put an expected value in it. If the data cannot be created through the interface either, block the scenario.
 - "assertions": deterministic comparisons that code will carry out.
