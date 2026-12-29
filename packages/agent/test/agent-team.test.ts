@@ -102,7 +102,7 @@ describe("where each thing is asked for", () => {
       const { asked } = await readAs({ devices: [], cookies: [], checks: checks({}) }, several);
       const rules = asked.instructions;
       assert.match(rules, /never name them here where the instructions say nothing of them: whether a form of the website, a quiz or a finder included, may be filled in, answered or submitted, and how a cookie notice is answered\. Leaving something out of a form, such as an e-mail address or an opt-in, says nothing against the form itself\./);
-      assert.match(rules, /Leaving out an "opt-in", a newsletter or an e-mail address is about a form or marketing, not an answer to a cookie notice/);
+      assert.match(rules, /Leaving out an "opt-in", a newsletter or an e-mail address is about a form or marketing, not an answer to a cookie notice, unless they name cookies, tracking or consent\./);
       assert.match(rules, /Limits are only what the writer wrote: staying on one page, not submitting forms/);
     }
   });
