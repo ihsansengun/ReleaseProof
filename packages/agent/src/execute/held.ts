@@ -130,6 +130,8 @@ export class Held {
   private readonly values = new Set<string>();
   private ordered: string[] = [];
   private patterns: { pattern: RegExp; anywhere: boolean }[] = [];
+  /** What each value is looked for as, worked out once: a new value leaves the others' as they are. */
+  private readonly written = new Map<string, { pattern: RegExp; anywhere: boolean }[]>();
   private readonly pieces = new Set<string>();
   /** What has been looked up in the run's own words, so that a place met again is not looked up again. */
   private readonly looked = new Map<string, boolean>();
@@ -174,6 +176,8 @@ export class Held {
     }
     this.ordered = [...this.values].sort((one, other) => other.length - one.length);
     this.patterns = this.ordered.flatMap((value) => {
+      const known = this.written.get(value);
+      if (known) return known;
       const forms = new Set(value.length > READ_FORMS_TO ? [value] : readForms(value));
       try {
         forms.add(encodeURIComponent(value));
@@ -181,7 +185,9 @@ export class Held {
       } catch {
         // A value that no address can carry has one form only.
       }
-      return [...forms].map((form) => ({ pattern: patternOf(form), anywhere: form.length >= WHOLE_FROM }));
+      const patterns = [...forms].map((form) => ({ pattern: patternOf(form), anywhere: form.length >= WHOLE_FROM }));
+      this.written.set(value, patterns);
+      return patterns;
     });
     this.learned(fresh);
   }

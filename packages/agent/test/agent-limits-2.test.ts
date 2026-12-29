@@ -1798,8 +1798,11 @@ describe("the agent's limits, second part", () => {
     const held = new Held();
     const secret = "correct horse/battery 12";
     held.add([secret, "Kestrel&Ümber 5519"]);
-    for (const address of [`https://shop.example/a.png?q=${secret}`, `https://shop.example/${secret}`]) assert.equal(held.scrub(`Picture (${new URL(address).href})`), `Picture (${address.replace(secret, "[not shown]")})`);
-    assert.equal(held.scrub(new URL("https://shop.example/a.png?q=Kestrel&Ümber 5519").href), "https://shop.example/a.png?q=[not shown]");
+    for (const [shown, told] of [
+      ["/a.png?q=correct%20horse/battery%2012", "/a.png?q=[not shown]"],
+      ["/files/correct%20horse/battery%2012", "/files/[not shown]"],
+      ["/a.png?q=Kestrel&%C3%9Cmber%205519", "/a.png?q=[not shown]"],
+    ]) assert.equal(held.scrub(`Picture (${shown})`), `Picture (${told})`);
   });
 
   test("a secret that is read and not kept is known as one for pictures, however long it is, and is taken out of no words", () => {

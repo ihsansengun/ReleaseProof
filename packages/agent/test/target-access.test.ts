@@ -218,17 +218,29 @@ test("the engine's own requests go through one call: the headers for that addres
 });
 
 test("a value is taken out as a browser writes it into an address that a page puts it in as it is", () => {
-  // The browser encodes some characters and leaves others, and not the same ones in a path and behind the question mark.
-  for (const value of ["correct horse/battery 12", "Kestrel&Ümber 5519/Wharf+Q", "it's {a} |b| ^c^ `d` [e]", 'say "no" <now>, 7=8', "two words"]) {
+  // As Chromium writes them: it encodes some characters and leaves others, and not the same ones in a path, behind the
+  // question mark and behind the number sign. The last two of each: a script that sets the path or the query alone.
+  const written: readonly [value: string, path: string, query: string, fragment: string, ...alone: string[]][] = [
+    ["correct horse/battery 12", "correct%20horse/battery%2012", "correct%20horse/battery%2012", "correct%20horse/battery%2012"],
+    ["Kestrel&Ümber 5519/Wharf+Q", "Kestrel&%C3%9Cmber%205519/Wharf+Q", "Kestrel&%C3%9Cmber%205519/Wharf+Q", "Kestrel&%C3%9Cmber%205519/Wharf+Q"],
+    ["it's {a} |b| ^c^ `d` [e]", "it's%20%7Ba%7D%20%7Cb%7C%20%5Ec%5E%20%60d%60%20[e]", "it%27s%20{a}%20|b|%20^c^%20`d`%20[e]", "it's%20{a}%20|b|%20^c^%20%60d%60%20[e]"],
+    ["aB<3^k#9`x|Q", "aB%3C3%5Ek#9%60x|Q", "aB%3C3^k#9%60x|Q", "aB%3C3^k#9%60x|Q", "aB%3C3%5Ek%239%60x%7CQ", "aB%3C3^k%239`x|Q"],
+    ["G@^k?H'm{#^'S", "G@%5Ek?H%27m{#^'S", "G@^k?H%27m{#^'S", "G@^k?H'm{#^'S", "G@%5Ek%3FH'm%7B%23%5E'S", "G@^k?H%27m{%23^%27S"],
+    ["Qx7Vw3\\Zk9m %5", "Qx7Vw3/Zk9m%20%5", "Qx7Vw3\\Zk9m%20%5", "Qx7Vw3\\Zk9m%20%5"],
+    ["two words", "two%20words", "two%20words", "two%20words"],
+  ];
+  for (const [value, path, query, fragment, ...alone] of written) {
     const scrub = withheldScrubber([value]);
-    const behind = new URL(`https://shop.example/a.png?q=${value}`).href;
-    const path = new URL(`https://shop.example/files/${value}/a.png`).href;
-    assert.equal(scrub(behind), "https://shop.example/a.png?q=[withheld]", value);
-    assert.equal(scrub(path), "https://shop.example/files/[withheld]/a.png", value);
-    assert.equal(scrub(`/go?to=${encodeURI(value)}&x=1`), "/go?to=[withheld]&x=1", value);
+    assert.equal(scrub(`/files/${path}/a.png`), "/files/[withheld]/a.png", value);
+    assert.equal(scrub(`/a.png?q=${query}`), "/a.png?q=[withheld]", value);
+    assert.equal(scrub(`/a.png#k=${fragment}`), "/a.png#k=[withheld]", value);
+    for (const one of alone) assert.equal(scrub(`/go/${one}`), "/go/[withheld]", value);
+    assert.equal(scrub(`/go?to=${path.replace(/%[0-9A-F]{2}/g, (code) => code.toLowerCase())}&x=1`), "/go?to=[withheld]&x=1", value);
     assert.equal(scrub(`/find?${new URLSearchParams({ q: value }).toString()}`), "/find?q=[withheld]", value);
   }
-  // Half of a character that takes two, which no address can hold, is taken out as it is.
+  // A script may encode it itself (`encodeURI`), which writes what a browser leaves.
+  assert.equal(withheldScrubber(["a[b]/c%d"])(`/go?to=${encodeURI("a[b]/c%d")}`), "/go?to=[withheld]");
+  // Half of a character that takes two is taken out as it is.
   assert.equal(withheldScrubber(["half \ud83d/of it"])("seen half \ud83d/of it."), "seen [withheld].");
 });
 
