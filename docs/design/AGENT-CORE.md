@@ -368,7 +368,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    secret: its two or three picture dots to a pixel, and its way of drawing a page small when the page does not say how
    wide a phone should draw it. `inspect` says so of such a page.
 
-   *How a cookie notice is answered.* With nothing said, the agent answers with what shares least. Where the
+   *How a cookie notice is answered.* With nothing said, the agent accepts it, as most visitors do, so that
+   everything the site offers is there to test. Where what is tested is the notice itself, or what the site does before
+   an answer or after another one, the check comes first and the notice is answered as it needs. Where the
    instructions name an answer (accept, refuse, or choose in the settings), theirs comes first, in the cases they
    say it of. It is a reading given to the agent beside the instructions themselves; no code answers a notice. An
    answer stays for the session, so a case that asks for another one takes a fresh session. Where more answers are named

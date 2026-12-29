@@ -97,6 +97,16 @@ describe("where each thing is asked for", () => {
   const both = [said("accept"), said("reject")];
   const only = (brief: Brief) => brief.checks.map((check) => check.askedOnly);
 
+  test("the reader is told what is settled before the test, so that it is not named as unclear, and that what is ruled out still is", async () => {
+    for (const several of [undefined, true]) {
+      const { asked } = await readAs({ devices: [], cookies: [], checks: checks({}) }, several);
+      const rules = asked.instructions;
+      assert.match(rules, /never name them here where the instructions say nothing of them: whether a form of the website, a quiz or a finder included, may be filled in, answered or submitted, and how a cookie notice is answered\. Leaving something out of a form, such as an e-mail address or an opt-in, says nothing against the form itself\./);
+      assert.match(rules, /Leaving out an "opt-in", a newsletter or an e-mail address is about a form or marketing, not an answer to a cookie notice/);
+      assert.match(rules, /Limits are only what the writer wrote: staying on one page, not submitting forms/);
+    }
+  });
+
   test("it is asked of the reader only where a test may have several browsers: with one, the request is what it always was", async () => {
     const reading = { devices: [wide, phone], cookies: [{ ...both[0]!, devices: [1] }, both[1]!], checks: checks({ devices: [2], cookies: [1] }) };
     const [none, one, several] = [await readAs(reading), await readAs(reading, false), await readAs(reading, true)];
