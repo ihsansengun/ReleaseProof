@@ -19,18 +19,30 @@ const ENCODED: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
 );
 
 /**
+ * A value as a browser writes it where a page puts it into an address as it is: letters outside ASCII, spaces and the
+ * characters of `encoded` with a percent sign, and the others left (URL Standard, percent-encode sets).
+ */
+const inAddress = (value: string, encoded: string): string =>
+  [...value].map((char) => (char === "'" && encoded.includes(char) ? "%27" : char <= " " || char > "~" || encoded.includes(char) ? encodeURIComponent(char) : char)).join("");
+/** Those sets, for what stands behind the question mark and for a path. */
+const ENCODED_IN_ADDRESS = [`"#<>'`, '"#<>?^`{}'] as const;
+
+/**
  * The forms a value can take when an application repeats it: as given; with each character that is neither a letter
  * nor a digit written in one of the ways an address, a page or JSON writes it (percent-encoded, as an HTML character
- * reference, escaped with a backslash), all of them the same way; and as `encodeURIComponent`, a form or query string
- * (`URLSearchParams`), both with their codes in small letters too, JSON with its slashes escaped, and a page's own text
- * with its few named characters (`&amp;`) write it. A value an application wrote in another mixture of
+ * reference, escaped with a backslash), all of them the same way; and as `encodeURIComponent`, `encodeURI`, a form or
+ * query string (`URLSearchParams`) and a browser that is given it raw in an address (`inAddress`), all with their codes
+ * in small letters too, JSON with its slashes escaped, and a page's own text with its few named characters (`&amp;`)
+ * write it. A value an application wrote in another mixture of
  * forms is not among them.
  */
 export function secretForms(value: string): string[] {
   const forms = new Set([value]);
-  if ([...value].some((char) => ENCODED[char] !== undefined)) {
+  if (/[^A-Za-z0-9]/.test(value)) {
     for (let way = 0; way < 6; way += 1) forms.add([...value].map((char) => ENCODED[char]?.[way] ?? char).join(""));
-    for (const address of [encodeURIComponent(value), new URLSearchParams([["v", value]]).toString().slice(2)]) {
+    // Half of a character that takes two is in no address.
+    const whole = !/\p{Surrogate}/u.test(value);
+    for (const address of whole ? [encodeURIComponent(value), encodeURI(value), new URLSearchParams([["v", value]]).toString().slice(2), ...ENCODED_IN_ADDRESS.map((encoded) => inAddress(value, encoded))] : []) {
       forms.add(address);
       forms.add(address.replace(/%[0-9A-F]{2}/g, (code) => code.toLowerCase()));
     }

@@ -217,6 +217,21 @@ test("the engine's own requests go through one call: the headers for that addres
   assert.equal(calls.at(-1)![1].maxRedirects, 0);
 });
 
+test("a value is taken out as a browser writes it into an address that a page puts it in as it is", () => {
+  // The browser encodes some characters and leaves others, and not the same ones in a path and behind the question mark.
+  for (const value of ["correct horse/battery 12", "Kestrel&Ümber 5519/Wharf+Q", "it's {a} |b| ^c^ `d` [e]", 'say "no" <now>, 7=8', "two words"]) {
+    const scrub = withheldScrubber([value]);
+    const behind = new URL(`https://shop.example/a.png?q=${value}`).href;
+    const path = new URL(`https://shop.example/files/${value}/a.png`).href;
+    assert.equal(scrub(behind), "https://shop.example/a.png?q=[withheld]", value);
+    assert.equal(scrub(path), "https://shop.example/files/[withheld]/a.png", value);
+    assert.equal(scrub(`/go?to=${encodeURI(value)}&x=1`), "/go?to=[withheld]&x=1", value);
+    assert.equal(scrub(`/find?${new URLSearchParams({ q: value }).toString()}`), "/find?q=[withheld]", value);
+  }
+  // Half of a character that takes two, which no address can hold, is taken out as it is.
+  assert.equal(withheldScrubber(["half \ud83d/of it"])("seen half \ud83d/of it."), "seen [withheld].");
+});
+
 test("a withheld value is taken out in every form an application writes it, also where a text was cut", () => {
   const value = "Ab+c/d=e_f.g~h-ij";
   const forms = secretForms(value);
