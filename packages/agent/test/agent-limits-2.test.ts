@@ -1794,6 +1794,17 @@ describe("the agent's limits, second part", () => {
     for (const words of ["Größe: 42 – naïve café", "価格は千円です", "مرحبا بالعالم", "one  two"]) assert.equal(plain(words), words);
   });
 
+  test("a kept secret is taken out of an address that a page put it into as it is, though the browser encodes only some of its characters", () => {
+    const held = new Held();
+    const secret = "correct horse/battery 12";
+    held.add([secret, "Kestrel&Ümber 5519"]);
+    for (const [shown, told] of [
+      ["/a.png?q=correct%20horse/battery%2012", "/a.png?q=[not shown]"],
+      ["/files/correct%20horse/battery%2012", "/files/[not shown]"],
+      ["/a.png?q=Kestrel&%C3%9Cmber%205519", "/a.png?q=[not shown]"],
+    ]) assert.equal(held.scrub(`Picture (${shown})`), `Picture (${told})`);
+  });
+
   test("a secret that is read and not kept is known as one for pictures, however long it is, and is taken out of no words", () => {
     const held = new Held();
     held.add(["password", ...Array.from({ length: 400 }, (_, index) => `zq${index}xw`)]);

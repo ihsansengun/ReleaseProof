@@ -18,19 +18,46 @@ const ENCODED: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
   }),
 );
 
+/** What a browser encodes in each part of an address, beside spaces, control characters and all outside ASCII, where a page gives it the characters as they are (Chromium 159, which adds `|` in a path to the percent-encode sets of the URL Standard). */
+const ENCODED_IN = { path: '"<>^`{|}', query: `"<>'`, fragment: '"<>`' } as const;
+/**
+ * A value as a browser writes it where a page puts it, as it is, into that part of an address. A `?` or `#` in it then
+ * begins the next part, and the rest goes by that part's rules; where a script sets the part alone (`alone`:
+ * `url.search = value`) it is encoded. What the browser leaves out of an address is not followed: a tab, a line break, and
+ * a part of a path that is `.` or `..`.
+ */
+function inAddress(value: string, begins: keyof typeof ENCODED_IN, alone = false): string {
+  let part = begins;
+  let out = "";
+  for (const char of value) {
+    const next = char === "#" && part !== "fragment" ? "fragment" : char === "?" && part === "path" ? "query" : undefined;
+    if (next !== undefined && !alone) {
+      part = next;
+      out += char;
+    } else if (char === "\\" && part === "path") out += "/";
+    else if (char === "'" && part === "query") out += "%27";
+    else out += next !== undefined || char <= " " || char > "~" || ENCODED_IN[part].includes(char) ? encodeURIComponent(char) : char;
+  }
+  return out;
+}
+
 /**
  * The forms a value can take when an application repeats it: as given; with each character that is neither a letter
  * nor a digit written in one of the ways an address, a page or JSON writes it (percent-encoded, as an HTML character
- * reference, escaped with a backslash), all of them the same way; and as `encodeURIComponent`, a form or query string
- * (`URLSearchParams`), both with their codes in small letters too, JSON with its slashes escaped, and a page's own text
- * with its few named characters (`&amp;`) write it. A value an application wrote in another mixture of
- * forms is not among them.
+ * reference, escaped with a backslash), all of them the same way; and as `encodeURIComponent`, `encodeURI`, a form or
+ * query string (`URLSearchParams`) and a browser that is given it as it is (`inAddress`) write it, all with their codes
+ * in small letters too; JSON with its slashes escaped; and a page's own text with its few named characters (`&amp;`).
+ * A value an application wrote in another mixture of forms is not among them.
  */
 export function secretForms(value: string): string[] {
   const forms = new Set([value]);
-  if ([...value].some((char) => ENCODED[char] !== undefined)) {
+  if (/[^A-Za-z0-9]/.test(value)) {
     for (let way = 0; way < 6; way += 1) forms.add([...value].map((char) => ENCODED[char]?.[way] ?? char).join(""));
-    for (const address of [encodeURIComponent(value), new URLSearchParams([["v", value]]).toString().slice(2)]) {
+    // Half of a character that takes two cannot be encoded (a browser writes a stand-in for it), and is looked for as it is.
+    const inAddresses = /\p{Surrogate}/u.test(value)
+      ? []
+      : [encodeURIComponent(value), encodeURI(value), new URLSearchParams([["v", value]]).toString().slice(2), inAddress(value, "path"), inAddress(value, "path", true), inAddress(value, "query"), inAddress(value, "query", true), inAddress(value, "fragment")];
+    for (const address of inAddresses) {
       forms.add(address);
       forms.add(address.replace(/%[0-9A-F]{2}/g, (code) => code.toLowerCase()));
     }
