@@ -18,12 +18,13 @@ const ENCODED: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
   }),
 );
 
-/** What a browser encodes in each part of an address, beside spaces, control characters and all outside ASCII, where a page gives it the characters as they are (Chromium 159; URL Standard, percent-encode sets). */
+/** What a browser encodes in each part of an address, beside spaces, control characters and all outside ASCII, where a page gives it the characters as they are (Chromium 159, which adds `|` in a path to the percent-encode sets of the URL Standard). */
 const ENCODED_IN = { path: '"<>^`{|}', query: `"<>'`, fragment: '"<>`' } as const;
 /**
  * A value as a browser writes it where a page puts it, as it is, into that part of an address. A `?` or `#` in it then
  * begins the next part, and the rest goes by that part's rules; where a script sets the part alone (`alone`:
- * `url.search = value`) it is encoded. A tab or a line break, which the browser leaves out of an address, is not followed.
+ * `url.search = value`) it is encoded. What the browser leaves out of an address is not followed: a tab, a line break, and
+ * a part of a path that is `.` or `..`.
  */
 function inAddress(value: string, begins: keyof typeof ENCODED_IN, alone = false): string {
   let part = begins;

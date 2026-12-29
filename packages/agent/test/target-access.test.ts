@@ -219,7 +219,7 @@ test("the engine's own requests go through one call: the headers for that addres
 
 test("a value is taken out as a browser writes it into an address that a page puts it in as it is", () => {
   // As Chromium writes them: it encodes some characters and leaves others, and not the same ones in a path, behind the
-  // question mark and behind the number sign. The last two of each: a script that sets the path or the query alone.
+  // question mark and behind the number sign. The last two, where given: a script that sets the path or the query alone.
   const written: readonly [value: string, path: string, query: string, fragment: string, ...alone: string[]][] = [
     ["correct horse/battery 12", "correct%20horse/battery%2012", "correct%20horse/battery%2012", "correct%20horse/battery%2012"],
     ["Kestrel&Ümber 5519/Wharf+Q", "Kestrel&%C3%9Cmber%205519/Wharf+Q", "Kestrel&%C3%9Cmber%205519/Wharf+Q", "Kestrel&%C3%9Cmber%205519/Wharf+Q"],
