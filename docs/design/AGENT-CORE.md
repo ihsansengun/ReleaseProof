@@ -720,17 +720,18 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the
   look above too (`casesCutShort`, `reachCutShort`).
 
-One thing in the list changes an answer. An item said to hold of which every rule is closed with a reason, and none was
-tried, would read as "no problem found" of something nobody tried. Finish names it once, and where it still stands so at
-the end the answer becomes "could not tell", with the reason (`NONE_TRIED`). A shared test is judged on its one list.
-Where merely nothing is written down of a rule the answer stays. Nothing else in the list changes an answer or a
-verdict, and nothing in it reads as a pass. The report says beside each item
-how many of its rules are recorded as tried and which are not, with the reason. It lists every case under "What was
-tried". The result of the run says how many rules were not tried, as far as the agent recorded, and apart from those for
-how many it wrote down no result. It may have looked at one of these and not said so: nothing is known of them, so they are
-not called untried. In the record `why` holds the agent's words alone, and `noWhy` what code knows where it gave none. A
-case that is still "to try" at the end has no result written down, which is all that is said of it, and of its rule: that
-one is not called untried because another case of it was closed.
+One thing in the list changes an answer. An item said to hold of which every rule is closed with a reason, and none
+was tried, would read as "no problem found" of something nobody tried. Finish names it once, and where it still stands
+so at the end the answer becomes "could not tell", with the reason (`NONE_TRIED`). A shared test is judged on its one
+list. Where merely nothing is written down of a rule the answer stays. Nothing else in the list changes an answer or a
+verdict, and nothing in it reads as a pass. The report says beside each item how many of its rules are recorded as
+tried and which are not, with the reason. It lists every case under "What was tried". The result of the run says how
+many rules were not tried, as far as the agent recorded, and apart from those for how many it wrote down no result. It
+may have looked at one of these and not said so: nothing is known of them, so they are not called untried. The record
+keeps up to 2,000 characters of each text, and the report fewer: what is cut ends in "…", and nothing the agent wrote
+is cut before the secrets the test learned of are taken out. In the record `why` holds the agent's words alone, and
+`noWhy` what code knows where it gave none. A case that is still "to try" at the end has no result written down, which
+is all that is said of it, and of its rule: that one is not called untried because another case of it was closed.
 
 A rule that was tried on one device says nothing of another. So at the end each rule that was tried names the devices its
 item is asked on that no result of it is of (`notOn`), with the reason the agent gave there or what code knows, and that

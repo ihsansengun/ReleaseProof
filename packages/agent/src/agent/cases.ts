@@ -5,7 +5,7 @@
 // what shows the rest: finish waits for it (`agent/core.ts`), and the report says what was not tried. The agent fills
 // it. Code gives the ids, holds that a result rests on a view, and never judges whether a case was a telling one.
 // Nothing here changes an answer. No browser and no model in this file.
-import { askedOn, type Brief } from "./brief.ts";
+import { askedOn, cutTo, WORDS_KEPT, type Brief } from "./brief.ts";
 import type { View } from "./views.ts";
 
 /** The most rules an agent may add to one item: what the site states about itself, and the item rests on. */
@@ -19,7 +19,6 @@ const MOST_NAMED = 12;
 /** Several things in one line, and past the most how many more there are. */
 export const firstOf = (some: readonly string[]): string => `${some.slice(0, MOST_NAMED).join("; ")}${some.length > MOST_NAMED ? `; and ${some.length - MOST_NAMED} more` : ""}`;
 /** How long the words of a rule and of a case may be in the report. */
-const [RULE_MOST, TRY_MOST, SAW_MOST] = [600, 300, 600];
 /** The device the harder cases are tried on, by the id `devicesOf` gives the first of a test. On the others the ordinary case is enough. */
 const FIRST_DEVICE = "d1";
 
@@ -240,14 +239,15 @@ export class Cases {
   }
 }
 
-/** The list as the report keeps it. Words are cut only here, once every secret the test learned of is taken out of them: none is then left in part. */
+const kept = (words: string): string => cutTo(words, WORDS_KEPT);
+/** The list as the record keeps it. Words are cut only here, once every secret the test learned of is taken out of them: none is then left in part. */
 export const shortened = (rules: readonly Rule[]): Rule[] =>
   rules.map((rule) => ({
     ...rule,
-    text: rule.text.slice(0, RULE_MOST),
-    cases: rule.cases.map((one) => ({ ...one, tried: one.tried.slice(0, TRY_MOST), expected: one.expected.slice(0, TRY_MOST), ...(one.saw === undefined ? {} : { saw: one.saw.slice(0, SAW_MOST) }) })),
-    ...(rule.why === undefined ? {} : { why: rule.why.slice(0, SAW_MOST) }),
-    ...(rule.notOn === undefined ? {} : { notOn: rule.notOn.map((one) => ({ ...one, ...(one.why === undefined ? {} : { why: one.why.slice(0, SAW_MOST) }) })) }),
+    text: kept(rule.text),
+    cases: rule.cases.map((one) => ({ ...one, tried: kept(one.tried), expected: kept(one.expected), ...(one.saw === undefined ? {} : { saw: kept(one.saw) }) })),
+    ...(rule.why === undefined ? {} : { why: kept(rule.why) }),
+    ...(rule.notOn === undefined ? {} : { notOn: rule.notOn.map((one) => ({ ...one, ...(one.why === undefined ? {} : { why: kept(one.why) }) })) }),
   }));
 
 type Said = Pick<Rule, "why" | "noWhy" | "cases">;

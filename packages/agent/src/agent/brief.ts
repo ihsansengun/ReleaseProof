@@ -442,13 +442,17 @@ function placesIn(draft: SharedBriefDraft, asked: SharedBriefDraft["checks"], de
   return { cookies, only, dropped: { ...(lost.checks.length > 0 ? { checks: lost.checks } : {}), ...(lost.cookies.length > 0 ? { cookies: [...new Set(lost.cookies)] } : {}) } };
 }
 
+/** The most characters that the record keeps of one text of the list of what was tried: a rule, or something said of a case. */
+export const WORDS_KEPT = 2_000;
+/** Words cut to a length, so that it shows: nobody takes half a sentence for a whole one. */
+export const cutTo = (words: string, most: number): string => (words.length > most ? `${words.slice(0, most - 1)}…` : words);
 /** The most rules one check is read as holding. */
 export const MOST_RULES = 8;
 /** The rules of a check, each once: none for one that holds a single rule, for that is the check itself. Past the most, the last one holds those that are left. */
 function rulesOf(read: readonly string[] = []): string[] {
   const rules = [...new Set(read.map((words) => words.trim()).filter(Boolean))];
   if (rules.length < 2) return [];
-  return (rules.length > MOST_RULES ? [...rules.slice(0, MOST_RULES - 1), rules.slice(MOST_RULES - 1).join("; ")] : rules).map((words) => words.slice(0, 600));
+  return (rules.length > MOST_RULES ? [...rules.slice(0, MOST_RULES - 1), rules.slice(MOST_RULES - 1).join("; ")] : rules).map((words) => cutTo(words, WORDS_KEPT));
 }
 
 /**
