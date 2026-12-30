@@ -35,8 +35,8 @@ const SpeedRead = z.object({
   elsewhere: z.boolean(),
   /** `address`: of the web, whole or without its query, or `TOO_LONG`; none where it is written into the page. */
   main: Named.extend({ at: Num, picture: z.boolean(), address: z.string().max(2_000).optional() }).optional(),
-  /** `full`: the browser keeps no more, so there may have been more. `list`: what moved most, from where in the window to where (top, left, width, height). */
-  moved: z.object({ score: Num, full: z.boolean(), list: z.array(Named.extend({ at: Num, from: Side, to: Side })).max(3) }).optional(),
+  /** `full`: the browser keeps no more, so there may have been more. `list`: what moved most, from where in the window to where (top, left, width, height), and in how many moves; that told is its largest. */
+  moved: z.object({ score: Num, full: z.boolean(), list: z.array(Named.extend({ at: Num, from: Side, to: Side, moves: Num })).max(3) }).optional(),
   /** `slow`: how many took longer than the limit by the page's own work. `unsure`: how many did by the browser's count alone. */
   pressed: z.object({ count: Num, slow: Num, unsure: Num, full: z.boolean(), list: z.array(z.object({ ms: Num, own: Num, key: z.boolean(), what: z.string().max(5_000).optional() })).max(3) }).optional(),
 });
@@ -88,11 +88,12 @@ export const measureSpeed = ({ nameOf, whereOf, placeOf }: Hands, acts: readonly
   const first = Math.min(...acts.map((moment) => moment - opened).filter((moment) => moment > 50), tried(() => kept("first-input")[0]?.startTime) ?? Infinity);
   const until = Math.min(first, now);
 
-  /** Whether a picture is on its way that shows, or will: not one that is only asked for once it is scrolled near. */
+  /** Whether a picture is on its way that shows, or will: not one that is only asked for once it is scrolled near, nor one too small to be seen, which only counts visitors. */
   const coming = (image: HTMLImageElement): boolean => {
     if (image.complete || !image.checkVisibility()) return false;
     const box = image.getBoundingClientRect();
-    return image.loading !== "lazy" || (box.top < innerHeight && box.bottom > 0);
+    const size = Math.max(box.width, box.height);
+    return (size === 0 || size >= 8) && (image.loading !== "lazy" || (box.top < innerHeight && box.bottom > 0));
   };
 
   const main = tried(() => {
@@ -118,9 +119,9 @@ export const measureSpeed = ({ nameOf, whereOf, placeOf }: Hands, acts: readonly
       // Of each movement the part that takes most of the window, and each part once, where it moved most.
       const part = [...one.sources].sort((one, other) => area(other.previousRect) + area(other.currentRect) - area(one.previousRect) - area(one.currentRect))[0];
       const element = elementOf(part?.node ?? null);
-      if (!part || list.has(element ?? one)) continue;
-      list.set(element ?? one, { at: one.startTime, from: side(part.previousRect), to: side(part.currentRect), ...named(element) });
-      if (list.size === LISTED) break;
+      const same = list.get(element ?? one);
+      if (same) same.moves += 1;
+      else if (part && list.size < LISTED) list.set(element ?? one, { at: one.startTime, from: side(part.previousRect), to: side(part.currentRect), moves: 1, ...named(element) });
     }
     return { score, full: all.length >= FULL && all.at(-1)!.startTime < until, list: [...list.values()] };
   });
@@ -226,7 +227,7 @@ export function speedWords(
     const much = `${full ? "at least " : ""}${score > 0 && score < 0.0005 ? "less than 0.001" : score.toFixed(3)}${full ? " (the browser's record is full)" : ""}`;
     if (score === 0 && !full) ofMoved = `none recorded${brief ? held(0, LIMIT.moved, "", "") : " in that time"}.`;
     else ofMoved = `${much}${held(Number(score.toFixed(3)), LIMIT.moved, "", full ? `, so not held against the limit of ${LIMIT.moved}` : `, within the limit of ${LIMIT.moved} for that time`)}.`;
-    movements.push(...list.map((one) => `${thing(one)}, ${wayOf(one.from, one.to)} after ${seconds(one.at)}${where(one.place)}.`));
+    movements.push(...list.map((one) => `${thing(one)}, ${wayOf(one.from, one.to)} after ${seconds(one.at)}${one.moves > 1 ? `, the largest of its ${one.moves} moves` : ""}${where(one.place)}.`));
   }
 
   let ofPresses = NONE;

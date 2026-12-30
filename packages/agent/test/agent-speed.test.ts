@@ -91,6 +91,8 @@ const PAGES: Record<string, string> = {
   "/slow-text": html(`<section><h2>Offers</h2><p id="story" style="font-size:30px;min-height:400px"></p></section>${after_(3_500, `document.getElementById("story").textContent = "${WORDS.repeat(8)}"`)}`),
   // The page is there at once, and its main picture is asked for by its script once it has loaded.
   "/by-script": html(`<main></main><script>addEventListener("load", () => setTimeout(() => { document.querySelector("main").innerHTML = '<img src="/wide.png?after=never" alt="A copper pan" width="600" height="300">'; }, 100))</script>`),
+  // A counting picture that never comes, as nobody would see: the page has loaded all the same.
+  "/counted": html(`<p style="font-size:30px">${WORDS.repeat(8)}</p><script>addEventListener("load", () => { const one = new Image(1, 1); one.src = "/wide.png?after=never"; document.body.append(one); })</script>`),
   "/never": html(`<p style="font-size:30px">${WORDS.repeat(8)}</p><img src="/wide.png?after=never" alt="" width="10" height="10">`),
   "/far-down": html(`<p style="font-size:30px">${WORDS.repeat(8)}</p><div style="height:9000px"></div><img src="/wide.png?after=never" loading="lazy" alt="Far down" width="600" height="300">`),
   // Larger words with each frame, more often than the browser keeps a record of, and then the largest of all, late.
@@ -102,6 +104,8 @@ const PAGES: Record<string, string> = {
   // Two movements, each small enough, with more than a second between them: they are not added up.
   "/twice": html(`<div id="top"></div><section style="height:640px;background:#eee"><h2>Below</h2></section>${after_(500, `top_.height = "100px"`)}${after_(2_600, `top_.height = "0"`)}<script>const top_ = document.getElementById("top").style;</script>`),
   "/often": html(`<div id="top"></div><section style="height:300px"><h2>Below</h2></section><script>let turn = 0; const next = () => { document.getElementById("top").style.height = turn % 2 ? "0" : "200px"; if (++turn < 260) requestAnimationFrame(next); }; setTimeout(next, 300);</script>`),
+  // One part that goes 200px in ten steps, and comes to rest.
+  "/slides": html(`<div id="top"></div><section style="height:500px;background:#eee"><h2>Below</h2></section><script>let gone = 0; const next = () => { document.getElementById("top").style.height = (gone += 20) + "px"; if (gone < 200) setTimeout(next, 60); }; setTimeout(next, 400);</script>`),
   "/gone": html(`<div id="top"></div><section id="below" style="height:300px;background:#eee"><h2>Below</h2></section>${after_(500, `document.getElementById("top").style.height = "200px"`)}${after_(1_500, `document.getElementById("below").remove()`)}`),
   // ---- set off by a step
   "/opens": html(`<button id="open" style="width:200px;height:40px">Open</button>${pushed()}<script>document.getElementById("open").onclick = () => setTimeout(push, 1500)</script>`),
@@ -244,8 +248,8 @@ describe("when the main content of a page was drawn", () => {
       const { said } = await looked(startPath, pass(4));
       assert.match(said, /^Speed and movement: not judged, for the page is still loading, [4-9]\.\d s after it was opened\.$/, startPath);
     }
-    // One far down that is only asked for once it is scrolled near is not on its way.
-    assert.match(under((await looked("/far-down", pass(4))).said, MAIN), /: after \d\.\d\d s, within/);
+    // One far down that is only asked for once it is scrolled near is not on its way, and one too small to be seen is not waited for.
+    for (const startPath of ["/far-down", "/counted"]) assert.match(under((await looked(startPath, pass(4))).said, MAIN), /: after \d\.\d\d s, within/);
   });
 
   test("what the run did before the page had loaded leaves nothing to judge of how it loaded, and that is said", async () => {
@@ -284,6 +288,12 @@ describe("what moved by itself on a page", () => {
 
   test("a page that moves more often than the browser keeps a record of is told as having moved at least so much", async () => {
     assert.match(under((await looked("/often", pass(7))).said, MOVED), /: at least \d+\.\d{3} \(the browser's record is full\), over the limit of 0\.1\. /);
+  });
+
+  test("a part that moves in many steps is told once, with how many there were", async () => {
+    const moved = under((await looked("/slides", pass(4))).said, MOVED).split("\n");
+    assert.match(moved[1]!, /^ {2}- "section 'Below' in 'Below'", 20px down after \d\.\d s, the largest of its (?:[4-9]|10) moves; in the window/);
+    assert.equal(moved.length, 2);
   });
 
   test("what has moved and is gone from the page since is said to be gone", async () => {
@@ -446,7 +456,7 @@ describe("what is said of speed and movement, by the numbers", () => {
     const address = "y".repeat(200);
     const most: Speed = {
       ...quiet, first: 8_000, elsewhere: true, main: { at: 3_000, picture: true, what, address, place },
-      moved: { score: 12.345, full: true, list: Array.from({ length: 3 }, () => ({ at: 1_234, what, place, from: [0, 0, 9, 9], to: [12_345, 0, 9, 9] })) },
+      moved: { score: 12.345, full: true, list: Array.from({ length: 3 }, () => ({ at: 1_234, what, place, from: [0, 0, 9, 9], to: [12_345, 0, 9, 9], moves: 150 })) },
       pressed: { count: 1_234, slow: 123, unsure: 123, full: true, list: Array.from({ length: 3 }, () => ({ ms: 12_345, own: 12_345, key: false, what })) },
     };
     const said = speedWords(most, { ...how, refused: () => 1_234, at: () => "12345678px down the page (to the side of the window)" });
@@ -455,7 +465,7 @@ describe("what is said of speed and movement, by the numbers", () => {
     for (const begins of [MAIN, MOVED, PRESS]) under(said, begins);
     assert.match(under(said, MAIN), /, over the limit of 2\.5 s/);
     // With names as long as they come, what moved most and what answered worst are told before where the main content is.
-    const long = "x".repeat(150);
+    const long = "x".repeat(130);
     const usual = speedWords({ ...quiet, main: { ...most.main!, what: long }, moved: { score: 0.3, full: false, list: most.moved!.list.map((one) => ({ ...one, what: long })) }, pressed: { count: 3, slow: 3, unsure: 0, full: false, list: most.pressed!.list.map((one) => ({ ...one, what: long })) } }, how);
     assert.ok(usual.length <= MOST_OF_SPEED);
     for (const begins of [MOVED, PRESS]) assert.equal(under(usual, begins).split("\n").length, 2, usual);
