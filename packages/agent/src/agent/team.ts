@@ -591,7 +591,7 @@ const LAST_TURNS = 3;
 const LAST_ANSWERS = 2_000;
 const LAST_MINUTES = 1;
 
-/** One call of a part's conversation: how long the conversation was with its answer, and the most it may have cost. */
+/** One call of a part's conversation: how long the conversation was with its answer, and what it cost. */
 export type Called = { tokens: number; usd: number };
 /** What the last turns of a part take, all together. `dearerUsd`: how much dearer its last call could be than one now, as the conversation grows until then. */
 export type Ahead = { tokens: number; usd: number; dearerUsd: number };
@@ -631,7 +631,7 @@ function lastCall(near: Limit, whole = false): string {
 }
 
 /** One call, as `aheadOf` goes by it. */
-const calledOf = (budget: Budget, { usage, model }: Parameters<Share["hasToEnd"]>[0]): Called => ({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model, true) });
+const calledOf = (budget: Budget, { usage, model }: Parameters<Share["hasToEnd"]>[0]): Called => ({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model) });
 /** What the last turns of a conversation will take, at the prices of its model. */
 const aheadOn = (budget: Budget, calls: readonly Called[], model: string): Ahead =>
   aheadOf(calls, (tokens) => Budget.worstTurn(model, tokens, 0, supportsFallbacks(model) ? 2 : 1), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model));

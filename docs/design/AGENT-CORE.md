@@ -765,14 +765,11 @@ before.
 
 *What a call can cost.* A test may run behind a service in front of the model that holds it to the same limit. Before it
 sends a call on, such a service sets aside the most that call can cost, and it refuses the call where that and what it has
-charged pass the limit. So a turn of the agent's conversation is counted here as dearly as it can be charged: the prompt
-with a margin of 5% and 1,000 tokens, as a cache write kept for an hour, and both attempts where the API may have another
-model answer a declined request. What the turns so far took counts against the limit at the dearest prices too
-(`Budget.recordTurn`): $4 a million tokens written and $0.20 read, where the list says $2.50 and $0.10. The cost that a report
-names is the one of the list, as before. For the other calls of the engine nothing changes. The price of it, worked out
-for the default limit of $2 and a conversation that grows by 3,000 to 5,000 tokens a turn: the last call comes at about
-turn 18 to 28 with $0.43 to $0.53 spent by the list, where it came at about turn 40 to 58 with $1.22 to $1.32 spent. Of
-several browsers fewer can ask at the same moment.
+charged pass the limit. So a turn of the agent's conversation asks for as much room here (`Budget.worstTurn`): the prompt
+with a margin of 5% and 1,000 tokens, as a cache write, and the longest answer, both twice where the API may have another
+model answer a declined request, because both attempts are billed. All of it is at list prices. What is kept for the last
+call as the conversation grows goes by the same sum. For the other calls of the engine nothing changes. Of several
+browsers fewer can ask at the same moment.
 
 ### A long conversation goes on afresh
 
@@ -799,9 +796,19 @@ limits for what is still open (`agent/afresh.ts`).
 A test that several browsers share does not do this. Each part of one is short already, and the parts work out together
 when they have to end.
 
-With a scripted model behind a stand-in for such a service, a limit of $2 and a growth of 3,000, 4,000 and 5,000 tokens a
-turn, the tests had 40, 33 and 28 turns with one new beginning, and 30, 24 and 20 without it. What a real agent forgets by
-it, and whether it then finds more, no test here can say.
+Measured with a scripted model behind a stand-in for such a service, with the limits of a run as they are ($2, 3,000,000
+tokens, 60 turns). Turns in all, and the limit that the agent was told to end for:
+
+| Growth a turn | In one conversation | Going on afresh |
+|---|---|---|
+| 3,000 tokens | 40, tokens | 59, turns |
+| 4,000 tokens | 35, tokens | 59, turns |
+| 5,000 tokens | 32, tokens | 54, cost |
+| 8,000 tokens | 22, cost | 44, cost |
+
+No call was refused. With one attempt counted and no margin, the service refused a call before the test had ended: from
+6,000 tokens a turn on where the conversation goes on afresh, and from 7,000 in one conversation. What a real agent forgets
+by going on afresh, and whether it then finds more, no test here can say.
 
 ## A page that stops responding
 

@@ -51,12 +51,6 @@ export function pricesFor(model: string | undefined, promptTokens: number, fallb
   return (model && MODEL_PRICES[model]) || fallback;
 }
 
-/**
- * The dearest prices the tokens of a conversation can be charged at: a cache write as one kept for an hour, and a cache
- * read as the models without a lower price for it have it. A service in front of the model may count so.
- */
-const dearestPrices = (p: Prices): Prices => ({ ...p, cacheRead: Math.max(p.cacheRead, p.input / 10), cacheWrite: Math.max(p.cacheWrite, p.input * 2) });
-
 export type StageUsage = {
   calls: number;
   inputTokens: number;
@@ -126,8 +120,6 @@ export class Budget {
   private wake: NodeJS.Timeout | undefined;
   /** The most that any call so far could have cost, as it asked for room. */
   private dearest = 0;
-  /** How much more than their cost the turns of conversations may have been charged at (`recordTurn`). */
-  private dearer = 0;
 
   constructor(
     readonly limits: Limits = DEFAULT_LIMITS,
@@ -154,11 +146,10 @@ export class Budget {
     return (this.byStage[this.stage] ??= empty());
   }
 
-  /** What a call cost, at the price of the model that served it. `most`: at the dearest it may have been charged at. */
-  billOf(usage: ReportedUsage, model?: string, most = false): number {
+  /** What a call cost, at the price of the model that served it. */
+  billOf(usage: ReportedUsage, model?: string): number {
     const prompt = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
-    const listed = pricesFor(model, prompt, this.prices);
-    const p = most ? dearestPrices(listed) : listed;
+    const p = pricesFor(model, prompt, this.prices);
     return (
       (usage.input_tokens * p.input +
         usage.output_tokens * p.output +
@@ -176,16 +167,6 @@ export class Budget {
     s.outputTokens += usage.output_tokens;
     s.cacheReadTokens += usage.cache_read_input_tokens ?? 0;
     s.cacheWriteTokens += usage.cache_creation_input_tokens ?? 0;
-  }
-
-  /**
-   * Counts a turn of a conversation. It costs what the list prices say, as every call does, and that is what a report
-   * says of it. What it may have been charged above that counts against the limit alone: a service in front of the model
-   * that charges more would otherwise refuse a call for which there still seems to be room here.
-   */
-  recordTurn(usage: ReportedUsage, model?: string) {
-    this.record(usage, model);
-    this.dearer += this.billOf(usage, model, true) - this.billOf(usage, model);
   }
 
   /**
@@ -244,13 +225,12 @@ export class Budget {
   }
 
   /**
-   * The most one turn of a conversation can be charged at, wherever it is counted. `attempts`: 2 where the API may have
-   * another model answer a request the first declined, because both are billed. The prompt is priced as a cache write
-   * kept for an hour, with a margin: its size is an estimate, and a service in front of the model counts one too.
+   * The most one turn of a conversation can cost. `attempts`: 2 where the API may have another model answer a request
+   * the first declined, because both are billed. The prompt has a margin: its size is an estimate, and a service in
+   * front of the model that sets the most a call can cost aside estimates it too.
    */
   static worstTurn(model: string, promptTokens: number, maxOutputTokens: number, attempts: number): number {
-    const p = dearestPrices(pricesFor(model, promptTokens));
-    return (attempts * ((promptTokens * 1.05 + 1_000) * p.cacheWrite + maxOutputTokens * p.output)) / 1_000_000;
+    return attempts * Budget.worstCase(model, promptTokens * 1.05 + 1_000, maxOutputTokens);
   }
 
   /**
@@ -268,8 +248,8 @@ export class Budget {
     if (over) return over;
     const cost = this.costUsd();
     // Written so that a cost that is not a number refuses, as every comparison with one is false.
-    if (!(cost + this.dearer + held + worstCaseUsd <= this.limits.maxUsd)) {
-      return `cost limit of $${this.limits.maxUsd} would be passed by the next model call (about $${cost.toFixed(2)} spent, ${this.dearer > 0 ? `for which up to $${(cost + this.dearer).toFixed(2)} may be charged, ` : ""}${held > 0 ? `up to $${held.toFixed(2)} in calls under way, ` : ""}up to $${worstCaseUsd.toFixed(2)} more)`;
+    if (!(cost + held + worstCaseUsd <= this.limits.maxUsd)) {
+      return `cost limit of $${this.limits.maxUsd} would be passed by the next model call (about $${cost.toFixed(2)} spent, ${held > 0 ? `up to $${held.toFixed(2)} in calls under way, ` : ""}up to $${worstCaseUsd.toFixed(2)} more)`;
     }
     const cap = this.limits.stageUsd?.[this.stage];
     if (cap !== undefined && !(this.current().usd + heldInStage + worstCaseUsd <= cap)) {
@@ -344,13 +324,12 @@ export class Budget {
   }
 
   /**
-   * What is left of each limit beside what is spent, for whoever has to end in good time. The turns of a conversation
-   * count here at the most they may have been charged at. `dearest`: the most that any call so far could have cost. A
-   * call is let through only with room for that, however little it then costs.
+   * What is left of each limit beside what is spent, for whoever has to end in good time. `dearest`: the most that any
+   * call so far could have cost. A call is let through only with room for that, however little it then costs.
    */
   left(): { usd: number; tokens: number; minutes: number; dearest: number } {
     const cap = this.limits.stageUsd?.[this.stage];
-    const usd = this.limits.maxUsd - this.costUsd() - this.dearer;
+    const usd = this.limits.maxUsd - this.costUsd();
     return { usd: cap === undefined ? usd : Math.min(usd, cap - this.current().usd), tokens: this.limits.maxTokens - this.tokens(), minutes: this.limits.maxMinutes - this.minutes(), dearest: this.dearest };
   }
 

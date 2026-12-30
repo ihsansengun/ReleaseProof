@@ -211,7 +211,7 @@ export class ApiDriver implements Driver {
         throw error;
       });
     budget.timed("model", Date.now() - asked);
-    budget.recordTurn(response.usage, response.model);
+    budget.record(response.usage, response.model);
     // The API may have another model answer a request the one asked for declined. The log says so: a comparison of
     // two models would otherwise be mixed without anyone knowing.
     if (!response.model.startsWith(model)) console.log(`driver: ${response.model} answered in place of ${model}`);

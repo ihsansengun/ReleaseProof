@@ -5,7 +5,7 @@ import { test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiDriver } from "../src/drivers/driver.ts";
+import { ApiDriver, type ApiDriverOptions } from "../src/drivers/driver.ts";
 import type { Session } from "../src/execute/tools.ts";
 import { SecretVault } from "../src/secrets.ts";
 
@@ -63,8 +63,9 @@ const fakeSession = () =>
   ({ steps: [], assertionResults: [], observations: {}, vault: new SecretVault(), scenario: { assertions: [] } }) as unknown as Session;
 const job = { name: "S1", system: "sys", briefing: "do it", tools: ["navigate", "finish"] as const, maxToolCalls: 5 };
 const finishCall = { type: "tool_use", id: "tu_1", name: "finish", input: { outcome: "completed", reason: "done", rationale: "r" } };
-const driverFor = (url: string, budget: Budget) =>
+const driverFor = (url: string, budget: Budget, more: Partial<ApiDriverOptions> = {}) =>
   new ApiDriver({
+    ...more,
     routing: { models: { analyse: "claude-sonnet-5-5", plan: "claude-sonnet-5-5", discover: "claude-sonnet-5-5", execute: "claude-sonnet-5-5", escalate: "claude-sonnet-5-5" }, efforts: DEFAULT_ROUTING.efforts, escalation: false },
     budget,
     client: { baseURL: url, apiKey: "test-key" },
@@ -188,8 +189,8 @@ const aWhile = () => new Promise((resolve) => setTimeout(resolve, 80));
 test("turns of several conversations asked at once never together pass the cost limit: one that would waits for the others' bills", async (t) => {
   const api = await heldApi();
   t.after(api.close);
-  // The most a turn can cost: 11,500 × $4 and 10,000 × $10 a million, both for each of two attempts, $0.292. Two fit in $0.70, three do not.
-  const budget = new Budget({ maxTokens: 1e6, maxUsd: 0.7, maxMinutes: 10 }, DEFAULT_PRICES);
+  // The dearest answer to a turn costs 11,500 × $2.50 and 10,000 × $10 a million, and as much again for a second attempt: $0.2575. Two fit in $0.60, three do not.
+  const budget = new Budget({ maxTokens: 1e6, maxUsd: 0.6, maxMinutes: 10 }, DEFAULT_PRICES);
   budget.enter("agent");
   const driver = driverFor(api.url, budget);
   const turn = { system: "s", tools: [], messages: [{ role: "user" as const, content: "x" }], promptTokens: 10_000, maxTokens: 10_000 };
@@ -203,7 +204,7 @@ test("turns of several conversations asked at once never together pass the cost 
   api.letGo();
   assert.deepEqual(await Promise.all(answers), ["answered", "answered", "answered"]);
   assert.equal(api.most(), 2);
-  assert.equal(budget.costUsd() <= 0.7, true, `spent ${budget.costUsd()}`);
+  assert.equal(budget.costUsd() <= 0.6, true, `spent ${budget.costUsd()}`);
   // What they really cost is spent now, and the dearest answer to a fourth still fits: a fifth beside it does not, and
   // is refused once the fourth has cost what it could.
   const last = [1, 2].map(() => driver.converse({ ...turn, maxTokens: 20_000 }).then(() => "answered", (error: Error) => error.message));
@@ -213,9 +214,27 @@ test("turns of several conversations asked at once never together pass the cost 
   api.letGo(200, { input_tokens: 10_000, output_tokens: 20_000 });
   const said = await Promise.all(last);
   assert.equal(said[0], "answered");
-  assert.match(said[1]!, /^Run budget exhausted: cost limit of \$0\.7 would be passed by the next model call/);
+  assert.match(said[1]!, /^Run budget exhausted: cost limit of \$0\.6 would be passed by the next model call/);
   assert.equal(api.answered(), 4, "the fifth was never asked");
-  assert.equal(budget.costUsd() <= 0.7, true, `spent ${budget.costUsd()}`);
+  assert.equal(budget.costUsd() <= 0.6, true, `spent ${budget.costUsd()}`);
+});
+
+test("a turn holds room for two attempts where the API may have another model answer, and for one where it makes one", async (t) => {
+  const api = await heldApi();
+  t.after(api.close);
+  const turn = { system: "s", tools: [], messages: [{ role: "user" as const, content: "x" }], promptTokens: 10_000, maxTokens: 10_000 };
+  // One attempt may cost $0.12875.
+  const asked = (more: Partial<ApiDriverOptions>) => driverFor(api.url, new Budget({ maxTokens: 1e6, maxUsd: 0.2, maxMinutes: 10 }, DEFAULT_PRICES), more).converse(turn).then(() => "answered", (error: Error) => error.message);
+  const refused = asked({});
+  await aWhile();
+  assert.equal(api.underWay(), 0, "two attempts do not fit");
+  assert.match(await refused, /^Run budget exhausted: cost limit of \$0\.2 would be passed by the next model call \(about \$0\.00 spent, up to \$0\.26 more\)/);
+  for (const more of [{ fallbacks: false }, { agent: { model: "claude-haiku-5-5", effort: "medium" } }] satisfies Partial<ApiDriverOptions>[]) {
+    const answer = asked(more);
+    await until(() => api.underWay() === 1, "the turn asked");
+    api.letGo();
+    assert.equal(await answer, "answered");
+  }
 });
 
 test("a call that fails gives back the room it held", async (t) => {

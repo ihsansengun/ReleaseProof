@@ -122,28 +122,9 @@ test("a call that could pass the limit is refused before it is made, for the run
   assert.deepEqual(stageLimitsFromEnv({ RELEASEPROOF_MAX_USD_ESCALATE: "0.25", RELEASEPROOF_MAX_USD_EXECUTE: "9", RELEASEPROOF_MAX_USD_PLAN: "x" }, 2), { escalate: 0.25, execute: 2 });
 });
 
-test("a turn of a conversation costs its list price, and counts against the limit at the most it may be charged at", () => {
-  const budget = new Budget({ maxTokens: 1e6, maxUsd: 2, maxMinutes: 10 }, DEFAULT_PRICES);
-  const usage = { input_tokens: 0, output_tokens: 1_000, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 10_000 };
-  budget.recordTurn(usage, SONNET);
-  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
-  // Written at $2.50 and read at $0.10 a million, by the list. A write kept for an hour is $4, and the other models read at $0.20.
-  near(budget.costUsd(), 0.01 + 0.01 + 0.025);
-  assert.equal(budget.summary().estimatedUsd, 0.045);
-  near(budget.left().usd, 2 - (0.01 + 0.02 + 0.04));
-  // The next call is let through only where it fits beside that.
-  assert.equal(budget.refuses(1.93), undefined);
-  assert.match(budget.refuses(1.94)!, /^cost limit of \$2 would be passed by the next model call \(about \$0\.0[45] spent, for which up to \$0\.07 may be charged, up to \$1\.94 more\)$/);
-  // A call that is not one of a conversation counts at its price alone, as before.
-  const other = new Budget({ maxTokens: 1e6, maxUsd: 2, maxMinutes: 10 }, DEFAULT_PRICES);
-  other.record(usage, SONNET);
-  near(other.left().usd, 2 - 0.045);
-  assert.match(other.refuses(1.96)!, /\(about \$0\.0[45] spent, up to \$1\.96 more\)$/);
-});
-
 test("the most a turn can cost has both attempts in it where the API may make two", () => {
-  // 100,000 tokens with a margin of 5% and 1,000, as a cache write kept for an hour, and 8,000 of an answer.
-  const once = (106_000 * 4 + 8_000 * 10) / 1e6;
+  // 100,000 tokens with a margin of 5% and 1,000, as a cache write, and 8,000 of an answer.
+  const once = (106_000 * 2.5 + 8_000 * 10) / 1e6;
   assert.ok(Math.abs(Budget.worstTurn(SONNET, 100_000, 8_000, 1) - once) < 1e-9);
   assert.ok(Math.abs(Budget.worstTurn(SONNET, 100_000, 8_000, 2) - 2 * once) < 1e-9);
 });
