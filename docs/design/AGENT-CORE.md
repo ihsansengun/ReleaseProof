@@ -151,7 +151,16 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
 4. **It measures what a picture cannot settle.** `inspect` runs probes written in code, not by the model:
    pictures that did not load (their natural size, their failed requests, and whether this run or the site is
    the cause), text drawn over other text, text cut off by its container, a page wider than the window, wording
-   that reads like a failure, errors on the console. They give places to look, not conclusions. A place given as
+   that reads like a failure, errors on the console. They give places to look, not conclusions. The pictures that
+   did load are measured as well (`pictures.ts`): which are squeezed or stretched, which have far more bytes than
+   their size on the screen needs, and which have no description for someone who cannot see them (no alt text, or
+   a file's name alone; WCAG 1.1.1). What counts as out of shape or as too many bytes is this engine's own rough
+   rule, and is told as that. A picture cut to its frame on purpose, one marked as decoration, an icon, a stand-in
+   for a picture to come and a difference of a few pixels are not listed. The bytes are those the browser was sent,
+   from the run's own record, so a picture of another website is weighed too. What was not judged is counted, with
+   why: not loaded, drawn from lines (SVG), of a size or with bytes that are not known. The measuring looks at the
+   first 2,000 pictures and takes 0.4 seconds at most, and says so where that was not all. A picture's address is
+   never cut where that may split a secret: one that is too long goes without its query, or is not told. A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries the page and
    the picture of the view it was seen in. Code numbers every view of the window the agent is told something of,
    and ends each such result with the number (`[View 7.]`). A view is taken before the next step that may change
