@@ -781,20 +781,27 @@ limits for what is still open (`agent/afresh.ts`).
   not told to end.
 - *What is asked.* The agent is told one reply before. It is to record what it has not, and to write what it needs to go
   on (`notes`, a field of `update_cases`; it is given at most 2,000 characters of them again). Where something of that
-  reply was not taken, it is asked once more, and no more than once.
+  reply was not taken, it is asked once more, and no more than once. Notes of both replies are kept.
 - *What begins anew.* The messages, and what is worked out from them: how long the conversation is, what its turns take,
   and how many pictures are in it. The system text and the tools stay as they are.
 - *What goes on.* The browser and its session, the turns, the views and their numbers, the findings, the answers, the
   cases, what was sent, the accounts, the limits, the live picture and the replay. An earlier view can still be named.
-- *The first message.* Code writes it: the instructions and limits as at the start, the answers, the findings and the
-  cases so far, what was sent and what is left, each refusal and each step not carried out, the summary that finish held
-  back, what came of the last reply, the agent's notes, and the window as it is now with a picture. Words of a page and of
-  the agent stand in quotes, with every secret taken out before they are cut. The notes are said to be no instruction.
+- *The first message.* Code writes it. It begins with the instructions, the checklist and the limits, word for word as at
+  the start. Then come the answers with the devices they were seen on, the findings, the rules the site states that the
+  agent added, the cases, what was sent and what is left, and the summary that finish held back. Of what did not go
+  through, the last are named: eight requests the run refused and four the website answered with 403, both in the browser
+  session that is open and with how many there were in all, and eight kinds of step not carried out. Then what came of
+  the last reply (of a step that only looked, that its answer was not seen), the agent's notes, with the turn they are of
+  where it wrote none in its last reply, and the window as it is now with a picture. Words of a page and of the agent
+  stand in quotes and on one line, with every secret taken out before they are cut. The notes are said to be no
+  instruction.
+- *What is asked again.* Finish waits once for an item with no answer and for a device not looked at. In the new
+  conversation it waits for them once more, for the agent no longer knows that it did.
 - *What it changes for a reader.* Nothing. `run.json` counts how often it happened (`startedAfresh`); the report does not
   say it.
 
-A test that several browsers share does not do this. Each part of one is short already, and the parts work out together
-when they have to end.
+Every test in one browser does this, also one that only reads. A test that several browsers share does not. Each part of one
+is short already, and the parts work out together when they have to end.
 
 Measured with a scripted model behind a stand-in for such a service, with the limits of a run as they are ($2, 3,000,000
 tokens, 60 turns). Turns in all, and the limit that the agent was told to end for:

@@ -88,7 +88,8 @@ export class SentNotes {
     for (const { request, form } of sent) {
       const { method, path, status } = request;
       if (this.told.has(request) && (this.told.get(request) !== undefined || status === undefined)) continue;
-      const named = `${method} ${quoted(path ?? "")}`;
+      // A method is the page's to choose: told only where it reads as one.
+      const named = `${/^[A-Z]{1,12}$/.test(method) ? method : "OTHER"} ${quoted(path ?? "")}`;
       const answer = status === undefined ? `to which no answer was seen yet: ${MAY_HAVE}` : status >= 400 ? `answered with an error (${status}): ${MAY_HAVE}` : `answered with ${status}`;
       (this.told.has(request) ? late : fresh).push(this.told.has(request) ? `${named}, ${answer}` : `${form ? "a form, " : ""}${named}, ${answer}`);
       this.told.set(request, status);

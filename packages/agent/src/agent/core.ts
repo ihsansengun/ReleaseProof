@@ -33,7 +33,7 @@ import { LIVE_LIMITS, livePath, type LiveEvent, type LiveLog } from "../live.ts"
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { accountWords, handTo, madeUpAccounts } from "./accounts.ts";
-import { isLong, MOST_OF_NOTES, NOT_YET_AFRESH, OWN_NOTES, recordedSoFar, RECORDS, SOON_AFRESH } from "./afresh.ts";
+import { isLong, MOST_OF_NOTES, NOT_YET_AFRESH, ownNotesHead, recordedSoFar, RECORDS, SOON_AFRESH } from "./afresh.ts";
 import { answersOn, askedAfter, casesOn, cutTo, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
 import { Cases, firstOf, LOOK_COUNTS, noneTried, SOURCES, type Rule } from "./cases.ts";
@@ -1496,7 +1496,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       });
       const next = [...(left.length > 0 ? [`Still without an answer: ${left.join(", ")}.`] : untried.length === 0 ? ["Every item has an answer."] : []), ...untried].join(" ");
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
-      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back}${notCounted([...new Set([...elsewhere.filter((check) => check.note.endsWith(SEEN_ELSEWHERE)), ...half])])} ${next}${unnamed.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unnamed.join(", ")}: the report cannot say what ${unnamed.length === 1 ? "it was" : "they were"} seen on. Give ${unnamed.length === 1 ? "it" : "them"} again with the views ${unnamed.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
+      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.map((id) => quoted(browser.takenOut(id), 40)).join(", ")}. ` : ""}Recorded.${back}${notCounted([...new Set([...elsewhere.filter((check) => check.note.endsWith(SEEN_ELSEWHERE)), ...half])])} ${next}${unnamed.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unnamed.join(", ")}: the report cannot say what ${unnamed.length === 1 ? "it was" : "they were"} seen on. Give ${unnamed.length === 1 ? "it" : "them"} again with the views ${unnamed.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
     }
     if (name === "update_cases") {
       const notes = notesIn(input);
@@ -1740,28 +1740,30 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     return { parts: [said(`"${name.slice(0, 40)}" is not a tool of this test.`)], error: true, failure: "form" };
   };
 
-  /** What this run refused since the agent was last told, in words for it. */
-  const newlyRefused = (): string | undefined => {
-    const all = session.guard?.refusedRequests().kept ?? [];
-    const fresh = all.slice(toldRefused);
+  /** What this run refused since the agent was last told, in words for it. `again`: all it refused in this session, with the last of it named, for an agent that has forgotten it. */
+  const newlyRefused = (again = false): string | undefined => {
+    const { kept: all, notKept } = session.guard?.refusedRequests() ?? { kept: [], notKept: 0 };
+    const fresh = again ? all : all.slice(toldRefused);
     toldRefused = all.length;
     if (fresh.length === 0) return undefined;
-    const lines = fresh.slice(0, 8).map((request) => {
+    const count = fresh.length + (again ? notKept : 0);
+    const lines = (again ? fresh.slice(-8) : fresh.slice(0, 8)).map((request) => {
       // The address and the kind are the page's own words: in quotes, and without the marks a note of the run's is set off with.
       const { weight, address: shown, method, resourceType } = listed(request);
       return `${method} "${shown}" (${resourceType}; ${weight === "harmless" ? "the page cannot read its answer" : weight === "unlikely" ? "a write to another site, unlikely to change what the page shows" : request.ownSite || method === "GET" || method === "HEAD" ? "the page may have needed it" : "a write to another site that a script sent: the page may have waited on its answer"}; asked for with the window on ${browser.pageAt(request.on)})`;
     });
-    return `[This run refused ${fresh.length} request${fresh.length === 1 ? "" : "s"} (the page's own, or set off by your last action; addresses in quotes are the page's words): ${lines.join("; ")}${fresh.length > lines.length ? "; and more" : ""}. That is the run's own limit, not a fault of the site.]`;
+    return `[This run refused ${count} request${count === 1 ? "" : "s"}${again ? " so far" : ""} (the page's own, or set off by ${again ? "an action of yours" : "your last action"}; addresses in quotes are the page's words): ${lines.join("; ")}${count > lines.length ? (again ? "; and others" : "; and more") : ""}. That is the run's own limit, not a fault of the site.]`;
   };
 
-  /** What the website answered with 403 since the agent was last told, in words for it. */
-  const newlySiteRefused = (): string | undefined => {
-    const all = session.guard?.siteRefusals().kept ?? [];
-    const fresh = all.slice(toldSiteRefused);
+  /** What the website answered with 403 since the agent was last told, in words for it. `again`: as above. */
+  const newlySiteRefused = (again = false): string | undefined => {
+    const { kept: all, more } = session.guard?.siteRefusals() ?? { kept: [], more: 0 };
+    const fresh = again ? all : all.slice(toldSiteRefused);
     toldSiteRefused = all.length;
     if (fresh.length === 0) return undefined;
-    const named = fresh.slice(0, 4).map((one) => `"${pageWords(browser.takenOut(one.what), 160)}", asked for with the window on ${browser.pageAt(one.on)}`).join("; ");
-    return `[The website answered ${fresh.length === 1 ? "a request" : `${fresh.length} requests`} for data with 403 Forbidden, ${fresh.every((one) => one.byPage) ? "sent by the page itself" : "on or just after your last action"} (${named}; in quotes: the page's words). A website may answer an automated browser so, or the page may have asked for something it is not allowed. What rested on that answer may not be what a visitor sees: do not report it as a fault of the site on this alone. If what you did had no effect, answer "could not tell" for what you could not check, and say why.]`;
+    const count = fresh.length + (again ? more : 0);
+    const named = (again ? fresh.slice(-4) : fresh.slice(0, 4)).map((one) => `"${pageWords(browser.takenOut(one.what), 160)}", asked for with the window on ${browser.pageAt(one.on)}`).join("; ");
+    return `[The website ${again ? "has " : ""}answered ${count === 1 ? "a request" : `${count} requests`} for data with 403 Forbidden${again ? " so far" : ""}, ${fresh.every((one) => one.byPage) ? "sent by the page itself" : `on or just after ${again ? "an action of yours" : "your last action"}`} (${named}${again && count > 4 ? "; and others" : ""}; in quotes: the page's words). A website may answer an automated browser so, or the page may have asked for something it is not allowed. What rested on that answer may not be what a visitor sees: do not report it as a fault of the site on this alone. If what you did had no effect, answer "could not tell" for what you could not check, and say why.]`;
   };
 
   /** What a functional test sent the website since the agent was last told, and how it was answered. A path is the page's words. */
@@ -1801,7 +1803,11 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     "",
     ...(share ? [share.words, ""] : []),
     "Read into a checklist (use these ids with update_checklist):",
-    ...checks.flatMap((check) => [`- ${check.id} [${check.kind}] ${check.text}${onlyWhere(check, brief)}`, ...(cases.of(check.id).length > 1 ? cases.of(check.id).map(({ id, text }) => `  - ${id} ${text}`) : [])]),
+    ...checks.flatMap((check) => {
+      // A rule that was added is the website's words and none of the instructions': `recordedSoFar` tells it, in quotes.
+      const rules = cases.of(check.id).filter(({ from }) => from !== "site");
+      return [`- ${check.id} [${check.kind}] ${check.text}${onlyWhere(check, brief)}`, ...(rules.length > 1 ? rules.map(({ id, text }) => `  - ${id} ${text}`) : [])];
+    }),
     "",
     "Limits set in the instructions:",
     `- Stay on the page under test: ${brief.stayOnStartPage ? "yes. Code refuses or undoes any step that leaves it. Links may be looked at, not followed." : "not required; the whole site under test may be visited."}`,
@@ -1830,7 +1836,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
    * the agent was told of. `came`: what came of its last reply. `meanwhile`: what the run has to say of that turn.
    */
   const anew = async (had: number, came: readonly string[], meanwhile: readonly string[]): Promise<Anthropic.Beta.BetaContentBlockParam[]> => {
-    [toldRefused, toldSiteRefused] = [0, 0];
+    // What finish waits for once, it waits for once more: the agent no longer knows of it.
+    finishRefused = false;
     const { told, window } = await lookAtEnd();
     // Of the views of its last reply it was told nothing: it has seen the one it is given here.
     toBeShown.clear();
@@ -1854,11 +1861,11 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         heldSummary === undefined ? "" : `You have called finish before, and it waited for what is open. Give your summary again then, brought up to date. It was: ${toldAgain(heldSummary, 1_000)}`,
         unseen && unseen.pages.length + unseen.forms.length > 0 ? reachWords(brief, unseen, mostTurns - outcome.turns, false, (words) => browser.takenOut(words)) : "",
         declined.length > 0 ? `What this run did not carry out, and that is final: ${declined.slice(-8).join(" ")}` : "",
-        newlyRefused() ?? "",
-        newlySiteRefused() ?? "",
+        newlyRefused(true) ?? "",
+        newlySiteRefused(true) ?? "",
       ],
       ["What came of your last reply:", ...came],
-      ownNotes.words === "" ? ["You wrote no notes for yourself."] : [OWN_NOTES, toldAgain(ownNotes.words, MOST_OF_NOTES)],
+      ownNotes.words === "" ? ["You wrote no notes for yourself."] : [ownNotesHead(ownNotes.turn < outcome.turns ? ownNotes.turn : undefined), toldAgain(ownNotes.words, MOST_OF_NOTES)],
       [...meanwhile, `The window as it is now: ${told}${browser.onSite() ? ` ${addView(window)}` : ""}`],
     ];
     return [
@@ -2103,6 +2110,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           if (lastCall !== undefined) extra.push(said(`[${lastCall}]`));
           else if (missed) {
             afresh = "asked again";
+            // Notes of its next reply come after those of this one, and not in their place.
+            if (ownNotes.turn === outcome.turns) ownNotes.turn += 1;
             extra.push(said(NOT_YET_AFRESH));
           } else if (alone && afresh === "no" && isLong(promptTokens, began) && turnsLeft > CASES_TURNS_LEFT && somethingOpen()) {
             afresh = "soon";
@@ -2112,10 +2121,11 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         if (begins) {
           // In place of the results: nothing of the old conversation is sent again. What came of its last reply is in the
           // message: in the run's own words where something was recorded, and for a step in the browser whether it was done.
+          // What it looked at is not: it was given nothing of that.
           const came = calls.map(({ name }, index) => {
             const { content, is_error } = results[index]!;
             const words = typeof content === "string" ? content : ((content ?? []) as Part[]).flatMap((part) => (part.type === "text" ? part.text : []))[0];
-            return `- ${name.replace(/\W/g, "").slice(0, 40)}: ${RECORDS.has(name) || name === "finish" ? cutTo(clean(words ?? ""), 1_500) : is_error ? "it was not carried out, or did not succeed." : "done."}`;
+            return `- ${name.replace(/\W/g, "").slice(0, 40)}: ${RECORDS.has(name) || name === "finish" ? cutTo(clean(words ?? ""), 1_500) : is_error ? "it was not carried out, or did not succeed." : READS.has(name) ? "done, but you were shown nothing of it: do it again if you need it." : "done."}`;
           });
           const message = await anew(had, came, meanwhile);
           messages.length = 0;

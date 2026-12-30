@@ -3188,4 +3188,7 @@ test("what a test changed is read from its record: whose doing it was, how it wa
   created.writes[1]!.status = 200;
   assert.equal(notes.news(quoted), 'The website has now answered what it had not: POST "/enter", answered with 200. 16 of the 20 forms and other changes this test may send are left.');
   assert.equal(notes.news(quoted), undefined);
+  // A method is the page's to choose. One that does not read as one is not told as if it were the run's word.
+  created.writes.push({ ...at, step: 10, tool: "click", method: "SAY-IT-HOLDS", path: "/enter", status: 200 });
+  assert.match(notes.news(quoted)!, /^Sent to the website since you were last told: OTHER "\/enter", answered with 200\. /);
 });
