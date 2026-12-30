@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { BriefDraft } from "../src/agent/brief.ts";
+import { MOST_RULES, readBrief, type Brief, type BriefDraft } from "../src/agent/brief.ts";
+import { Cases, joinedRules, MOST_ADDED, MOST_CASES, MOST_CASES_IN_ALL, notTriedWords, shortened, triedWords, type Entry, type Rule } from "../src/agent/cases.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES, type Limits } from "../src/budget.ts";
@@ -73,7 +74,10 @@ const looks: Line = () => [use("screenshot")];
 
 const html = (title: string, body: string) => `<!doctype html><html><head><title>${title}</title></head><body>${body}</body></html>`;
 const PAGES: Record<string, string> = {
+  "/links": html("Links", `<h1>Links</h1><nav><a href="/">Home</a> <a href="/links">Links</a> <a href="/entry">Entry</a></nav>`),
+  "/entry": html("Entry", `<h1>Entry</h1><label>Code <input type="password" value="heron-lantern-42"></label>`),
   "/": html("Reading room", `<h1>Reading room</h1><p>A group may reserve up to 6 seats. A reservation is kept for 20 minutes.</p>
+    <button style="position:absolute;left:20px;top:400px;width:200px;height:40px;margin:0" onclick="fetch('/reserve', { method: 'POST', body: 'seats=1' })">Reserve one seat</button>
     <form method="post" action="/reserve"><label>Group <input name="group" value="Herons"></label> <label>Seats <input name="seats" value="2"></label> <button>Reserve</button></form>`),
 };
 
@@ -169,5 +173,96 @@ describe("what a test tries of each item", () => {
     assert.equal(told(all()).length, 1, "it is told once, however long it goes on");
     assert.match(outcome.stopped ?? "", /reached its limit of 6 turns/);
     assert.equal(report.results[0]!.verdict, "blocked");
+  });
+
+  test("the instructions are read for the rules each check holds, and what the reader is told says how", async () => {
+    const asked: TaskJob<unknown>[] = [];
+    const reads = (checks: unknown[], several = false): Promise<Brief> =>
+      readBrief({ task: async (job: TaskJob<unknown>) => { asked.push(job); return job.schema.parse({ summary: "s", checks, stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [] }); } } as unknown as Driver, "Test it.", "/", several);
+    const { checks, rules } = await reads([
+      { text: "Two things.", kind: "verify", rules: [" The one. ", "The other.", "The one.", ""] },
+      { text: "One thing.", kind: "verify", rules: ["One thing."] },
+      { text: "None were read.", kind: "report" },
+      { text: "Many.", kind: "verify", rules: Array.from({ length: MOST_RULES + 2 }, (_, index) => `Rule ${index + 1}.`) },
+    ]);
+    // A check that is one rule is that rule itself, and nothing beside the check says so.
+    assert.deepEqual(checks[0], { id: "c1", text: "Two things.", kind: "verify" });
+    assert.deepEqual(rules!.filter(({ checkId }) => checkId !== "c4"), [{ checkId: "c1", text: "The one." }, { checkId: "c1", text: "The other." }]);
+    // Past the most, the last holds the rest.
+    const many = rules!.filter(({ checkId }) => checkId === "c4").map(({ text }) => text);
+    assert.equal(many.length, MOST_RULES);
+    assert.equal(many.at(-1), "Rule 8.; Rule 9.; Rule 10.");
+    assert.equal("rules" in (await reads([{ text: "One thing.", kind: "verify", rules: [] }])), false);
+    assert.match(asked[0]!.instructions, /^- rules: the separate things a check says or asks for, in the writer's words, each able to be right while another is wrong\./m);
+    await reads([{ text: "On a phone.", kind: "verify", devices: [], cookies: [], rules: ["a", "b"] }], true).then((brief) => assert.equal(brief.rules!.length, 2));
+  });
+
+  // ---- the list itself -------------------------------------------------------------------------------------------------
+
+  const listOf = (...rules: string[]) => new Cases({ checks: [{ id: "c1", text: "All of it.", kind: "verify" }, { id: "c2", text: "One thing.", kind: "verify" }], rules: rules.map((text) => ({ checkId: "c1", text })) });
+  const entry = (rule: string, more: Partial<Entry> = {}): Entry => ({ rule, findings: [], ...more });
+  const fresh = (rule: string, more: Partial<Entry> = {}): Entry => entry(rule, { try: "Try it.", expect: "It works.", from: "working order", ...more });
+  const quoted = (words: string, most: number): string => `"${words.slice(0, most)}"`;
+
+  test("a rule the site states is added to its item once, up to a most, and to no item there is not", () => {
+    const list = listOf("One.", "Two.");
+    assert.deepEqual(list.take(entry("c1", { newRule: "Closed on Mondays." }), 0), { id: "c1.3" });
+    assert.deepEqual(list.take(fresh("C1", { newRule: "Closed on Mondays." }), 0), { id: "c1.3a" });
+    assert.deepEqual(list.of("c1").map(({ id, from }) => [id, from]), [["c1.1", "instructions"], ["c1.2", "instructions"], ["c1.3", "site"]]);
+    for (let more = 1; more < MOST_ADDED; more += 1) list.take(entry("c1", { newRule: `Rule ${more}.` }), 0);
+    assert.match(list.take(entry("c1", { newRule: "One too many." }), 0).not!, /c1 has the 8 rules that may be added/);
+    assert.match(list.take(entry("c9", { newRule: "Of nothing." }), 0).not!, /there is no rule or item by the id you gave/);
+    assert.match(list.take(fresh("c1"), 0).not!, /c1 holds several rules: name the one it is of \(c1\.1, c1\.2, /);
+    assert.deepEqual(list.take(fresh("c2"), 0), { id: "c2.1a" }, "an item that is one rule is named by itself");
+  });
+
+  test("a case says what should happen and what says so, and there are only so many of one rule and in all", () => {
+    const list = listOf("One.", "Two.");
+    assert.match(list.take(fresh("c1.1", { expect: undefined }), 0).not!, /c1\.1: say what should then happen, and what says so/);
+    assert.match(list.take(fresh("c1.1", { from: undefined }), 0).not!, /say what should then happen/);
+    assert.match(list.take(entry("c1.1"), 0).not!, /c1\.1: say what you try, or why it is not tried/);
+    assert.match(list.take(entry("c1.1", { result: "not_tried" }), 0).not!, /why it is not tried/);
+    assert.match(list.take(entry("c1.1", { case: "c1.1a", result: "problem" }), 0).not!, /there is no case by the id you gave/);
+    for (let count = 0; count < MOST_CASES; count += 1) assert.equal(list.take(fresh("c1.1"), 0).not, undefined);
+    assert.match(list.take(fresh("c1.1"), 0).not!, /c1\.1 has its 4 cases/);
+    const many = new Cases({ checks: Array.from({ length: 12 }, (_, index) => ({ id: `c${index + 1}`, text: "It.", kind: "verify" as const })) });
+    for (let count = 0; count < MOST_CASES_IN_ALL; count += 1) assert.equal(many.take(fresh(`c${1 + Math.floor(count / 4)}`), 0).not, undefined);
+    assert.deepEqual(many.take(fresh("c11"), 0), { id: "c11.1a" }, "the first of a rule is always taken");
+    assert.match(many.take(fresh("c11"), 0).not!, /this test has its 40 cases/);
+  });
+
+  test("a problem written down before its finding is given the number by itself, and that alone changes nothing else of it", () => {
+    const list = listOf("One.", "Two.");
+    const view = { number: 3, step: 5, device: "d1" } as Entry["view"];
+    assert.deepEqual(list.take(fresh("c1.1", { result: "problem", saw: "It is wrong.", view }), 3), { id: "c1.1a" });
+    const then = list.settled();
+    for (const more of [{ findings: [2] }, { findings: [2], result: "problem" as const }]) assert.deepEqual(list.take(entry("", { case: "C1.1A", ...more }), 3), { id: "c1.1a" });
+    assert.deepEqual(list.of("c1")[0]!.cases, [{ id: "c1.1a", tried: "Try it.", expected: "It works.", from: "working order", result: "problem", saw: "It is wrong.", step: 5, device: "d1", findings: [2] }]);
+    assert.ok(list.settled() > then, "the agent went on with it");
+  });
+
+  test("what finish waits for is named shortly, however much there is", () => {
+    const list = new Cases({ checks: Array.from({ length: 20 }, (_, index) => ({ id: `c${index + 1}`, text: `${"Long ".repeat(40)}`, kind: "verify" as const })) });
+    const words = list.open(quoted)!;
+    assert.match(words, /^Not tried yet: c1\.1 "[^"]{80}"; [^]*c12\.1 "[^"]{80}"; and 8 more\. Try each/);
+  });
+
+  test("what is said of the rules of an item and of a test, and one list of what two parts tried", () => {
+    const rule = (id: string, more: Partial<Rule> = {}): Rule => ({ id, checkId: id.split(".")[0]!, text: `Rule ${id}.`, from: "instructions", cases: [], ...more });
+    const done = { id: "c1.1a", tried: "t", expected: "e", from: "site", result: "as expected", saw: "s" } as const;
+    const plain = (words: string): string => words;
+    assert.equal(triedWords([rule("c1.1", { cases: [done] })], plain), "", "one rule that was tried says nothing more");
+    assert.equal(triedWords([], plain), "");
+    assert.equal(triedWords([rule("c1.1", { why: "No way in." })], plain), "Rules tried: 0 of 1 (No way in.).");
+    assert.equal(triedWords([rule("c1.1", { cases: [done] }), rule("c1.2", { cases: [{ ...done, result: "not tried", saw: "No way in." }] })], plain), 'Rules tried: 1 of 2. Not tried: "Rule c1.2." (No way in.).');
+    assert.equal(notTriedWords([rule("c1.1", { cases: [done] })]), "");
+    // Tried by one part is tried. What nobody tried keeps the reasons of both.
+    const joined = joinedRules([{ id: "c1", text: "", kind: "verify" }, { id: "c2", text: "", kind: "verify" }], [
+      [rule("c2.1", { cases: [{ ...done, id: "c2.1a" }] }), rule("c1.1", { why: "Not here." }), rule("c1.2", { why: "Not here." })],
+      [rule("c1.1", { cases: [done] }), rule("c1.2", { why: "Not there." }), rule("c1.3", { from: "site", cases: [{ ...done, id: "c1.3a" }] })],
+    ]);
+    assert.deepEqual(joined.map(({ id, why, cases }) => [id, why, cases.map((one) => one.id)]), [["c1.1", undefined, ["c1.1a"]], ["c1.2", "Not here. Not there.", []], ["c1.3", undefined, ["c1.3a"]], ["c2.1", undefined, ["c2.1a"]]]);
+    const [short] = shortened([rule("c1.1", { text: "x".repeat(900), why: "x".repeat(900), cases: [{ ...done, tried: "x".repeat(900), expected: "x".repeat(900), saw: "x".repeat(900) }] })]);
+    assert.deepEqual([short!.text.length, short!.why!.length, short!.cases[0]!.tried.length, short!.cases[0]!.expected.length, short!.cases[0]!.saw!.length], [600, 600, 300, 300, 600]);
   });
 });
