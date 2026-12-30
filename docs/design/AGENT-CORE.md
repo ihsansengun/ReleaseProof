@@ -800,8 +800,8 @@ A test that several browsers share does not do this. Each part of one is short a
 when they have to end.
 
 With a scripted model behind a stand-in for such a service, a limit of $2 and a growth of 3,000, 4,000 and 5,000 tokens a
-turn, the tests had 40, 33 and 28 turns with one new beginning, where one conversation is worked out to end at about 28,
-22 and 18. What a real agent forgets by it, and whether it then finds more, no test here can say.
+turn, the tests had 40, 33 and 28 turns with one new beginning, and 30, 24 and 20 without it. What a real agent forgets by
+it, and whether it then finds more, no test here can say.
 
 ## A page that stops responding
 
