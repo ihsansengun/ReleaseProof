@@ -14,7 +14,7 @@ import type { Step } from "../schema.ts";
 import { answersOn, askedAfter, askedOn, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
 import { Cases, joinedRules, type Rule } from "./cases.ts";
-import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, endedWords, FOUND_THERE, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
+import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, endedWords, FOUND_THERE, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, untriedHolds, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { deviceWords, type Device } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
 
@@ -397,6 +397,8 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       cases: rule.cases.map((one) => ({ ...one, ...(one.saw === undefined ? {} : { saw: retold(part, one.saw) }), ...(one.findings ? { findings: one.findings.map((id) => renumbered[part]!.get(id) ?? id) } : {}), ...(one.step === undefined ? {} : { step: stepIn(part, one.step) }) })),
     })),
   }));
+  const rules = outcomes.some((outcome) => outcome.rules !== undefined) ? joinedRules(brief.checks, tried) : undefined;
+  untriedHolds(checks, rules ?? []);
   const summary = closingWords(parts, names, retold);
   const counted = {
     siteRefused: sum((one) => one.siteRefused),
@@ -428,7 +430,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     ...(lookupWays.length > 0 ? { lookupWays } : {}),
     ...(reachCutShort === "" ? {} : { reachCutShort }),
     ...(casesCutShort === "" ? {} : { casesCutShort }),
-    ...(outcomes.some(({ rules }) => rules !== undefined) ? { rules: joinedRules(brief.checks, tried) } : {}),
+    ...(rules ? { rules } : {}),
     ...(outcomes.some((one) => one.sharedSessions) ? { sharedSessions: true as const } : {}),
     ...(untried.length > 0 ? { untried } : {}),
     ...(Object.keys(environment).length > 0 ? { environment } : {}),

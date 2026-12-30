@@ -35,7 +35,7 @@ import { accessSecrets } from "../target-access.ts";
 import { accountWords, handTo, madeUpAccounts } from "./accounts.ts";
 import { answersOn, askedAfter, casesOn, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
-import { Cases, firstOf, SOURCES, type Rule } from "./cases.ts";
+import { Cases, firstOf, noneTried, SOURCES, type Rule } from "./cases.ts";
 import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from "./changed.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
@@ -683,6 +683,9 @@ export const OWN_DOING = "[Set by the run, not by the agent: the only finding th
 /** The note code puts on a check answered "holds" while a finding about the website is recorded against it. */
 export const AT_ODDS = "[Set by the run, not by the agent: the agent answered that this holds, and also recorded a finding about the website against it. The two are at odds, so it is left as could not tell.]";
 
+/** The note code puts on a check answered "holds" where the agent itself says that it tried none of it: see `untriedHolds`. */
+export const NONE_TRIED = "[Set by the run, not by the agent: the agent answered that this holds, and also says that it tried none of it. The two are at odds, so it is left as could not tell.]";
+
 /** The note code puts on an answer to a check that is asked for on some devices alone, where nothing says that it was seen on one of them: see `seenWhereAsked`. */
 export const SEEN_ELSEWHERE = "[Set by the run, not by the agent: this was read as asked for on some devices alone, and the agent's answer names nothing it saw on any of them, so it is left as could not tell.]";
 
@@ -716,7 +719,7 @@ function seenWhereAsked(check: Check, { devices, cookies }: Brief, findings: rea
 
 /**
  * A passage written in the form of a note of the run's own: the bracket such a note opens with and its first words
- * (`OWN_DOING`, `AT_ODDS`, `SEEN_ELSEWHERE`, `FOUND_THERE`, `notSeenOn`), in any case, however its letters are spaced or broken up, through the bracket that closes
+ * (`OWN_DOING`, `AT_ODDS`, `NONE_TRIED`, `SEEN_ELSEWHERE`, `FOUND_THERE`, `notSeenOn`), in any case, however its letters are spaced or broken up, through the bracket that closes
  * it, or to the end where none does. Up to three words may stand between the bracket and those words ("[Also set by
  * the run, …]"): whoever reads such a note takes it for the run's as well.
  */
@@ -761,6 +764,19 @@ function settle(checks: Check[], findings: readonly Finding[]): Check[] {
     changed.push(check);
   }
   return changed;
+}
+
+/**
+ * An answer "holds" of an item that the agent gave a reason for not trying, for every rule of it: nobody may read that
+ * as no problem found. Judged at the end, on the list of the whole test. Where merely nothing is written down of a rule,
+ * the agent may have looked all the same, and its answer stays.
+ */
+export function untriedHolds(checks: Check[], rules: readonly Rule[]): void {
+  for (const check of checks) {
+    if (check.status !== "holds" || !noneTried(rules.filter(({ checkId }) => checkId === check.id))) continue;
+    check.status = "could not tell";
+    check.note = `${check.note} ${NONE_TRIED}`.trim();
+  }
 }
 
 /**
@@ -1085,6 +1101,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   /** How often finish waited for what was not tried, how much of it was settled by the last time, the items it named as at odds with a case of theirs, and what finish last waited for. */
   let casesHeld = 0;
   const namedAtOdds = new Set<string>();
+  const namedUntried = new Set<string>();
   /** What of the list was not taken, in words for the agent, and in which turn: a finish of the same reply does not leave it behind. */
   let notTaken = { turn: 0, words: "" };
   const leftOut = (words: string): void => void (notTaken = { turn: outcome.turns, words: notTaken.turn === outcome.turns ? `${notTaken.words}; ${words}` : words });
@@ -1675,10 +1692,12 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const waits = left.length === 0 && !toEnd && casesHeld < MOST_CASES_HELD && turnsLeft >= CASES_TURNS_LEFT && cases.settled > settledThen;
       // Code does not choose between an answer and a case that say different things. It names them, once.
       const atOdds = waits ? checks.filter((check) => check.status === "holds" && !namedAtOdds.has(check.id) && cases.problems(check.id).length > 0).map(({ id }) => id) : [];
+      const untried = waits ? checks.filter((check) => check.status === "holds" && !namedUntried.has(check.id) && noneTried(cases.of(check.id))).map(({ id }) => id) : [];
       const open = [
         !toEnd && casesHeld < MOST_CASES_HELD && notTaken.turn === outcome.turns ? `Not taken in this reply: ${notTaken.words}. Give it again as it should be, or leave it out.` : "",
         (waits && cases.open((words, most) => quoted(browser.takenOut(words), most))) || "",
         atOdds.length > 0 ? `Said to hold, though a case of it is a problem: ${atOdds.map((id) => `${id} (${cases.problems(id).join(", ")})`).join(", ")}. Correct the answer, or the case.` : "",
+        untried.length > 0 ? `Said to hold, though you say that none of it was tried: ${untried.join(", ")}. Correct the answer, or give the case you did try.` : "",
       ].filter(Boolean).join(" ");
       if (unseenWithin || open !== "") {
         heldFor = { reach: unseenWithin, cases: open !== "" };
@@ -1692,6 +1711,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           casesHeld += 1;
           settledThen = cases.settled;
           for (const id of atOdds) namedAtOdds.add(id);
+          for (const id of untried) namedUntried.add(id);
           const sendings = functional && !brief.noFormSubmission && safeguards ? Math.max(0, safeguards.submissionsLeft) : undefined;
           told.push(`${unseenWithin ? "" : "Not finished. "}${open} At most ${turnsLeft} turns are left${sendings === undefined ? "" : `, and ${sendings || "none"} of the ${WRITE_LIMITS.submissions} forms and other changes this test may send${sendings === 0 ? ": close a case that needs one as not_tried" : ""}`}. Then call finish again, with your summary brought up to date.`);
         }
@@ -2062,6 +2082,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     if (outcome.turns > 0) outcome.rules = cases.ended(toEnd || (outcome.stopped ?? cutShortWords(outcome)) !== undefined ? "test ended" : "no reason");
     // A finding may have been tied to a check after the check was answered: the checklist is settled once more.
     settle(checks, findings);
+    // Of a part of a shared test nothing is said yet: another part may have tried it.
+    if (!share) untriedHolds(checks, outcome.rules ?? []);
     for (const check of seenByFinding()) {
       const there = findings.filter((finding) => (check.findings.includes(finding.id) || finding.checkId === check.id) && askedAfter(check, brief.cookies, finding.device).length > 0).map((finding) => finding.id);
       if (there.length === 0 || !check.note.endsWith(SEEN_ELSEWHERE)) continue;

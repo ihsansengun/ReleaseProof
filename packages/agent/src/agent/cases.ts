@@ -259,6 +259,8 @@ const reasonOf = (rule: Said): { why: string } | { noWhy: NoWhy } => {
   const why = whyNot(rule);
   return why === undefined ? { noWhy: noWhyOf(rule) } : { why };
 };
+/** Whether the agent itself says of an item, by its rules, that it tried none of it: it gave a reason for each. */
+export const noneTried = (rules: readonly Rule[]): boolean => rules.length > 0 && rules.every((rule) => !isTried(rule) && whyNot(rule) !== undefined);
 /** Those of some devices that none of a rule's cases has a result of, each with what is said of it there. */
 const withoutResult = (cases: readonly Case[], devices: readonly string[]): NonNullable<Rule["notOn"]> =>
   devices.filter((device) => !cases.some((one) => wasTried(one) && one.device === device)).map((device) => ({ device, ...reasonOf({ cases: cases.filter((one) => one.device === device) }) }));

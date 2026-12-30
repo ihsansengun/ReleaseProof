@@ -707,7 +707,8 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   and code does not check them.
 - **Finish waits for it.** After everything else it waits for, finish names the rules nobody has tried, the cases
   still open, the rules tried in one case with no reason given for leaving it at that, the problems no finding is
-  named for, and once the items said to hold although a case of theirs is a problem. One case is asked to be more on
+  named for, and once each the items said to hold although a case of theirs is a problem, or although the agent says that
+  it tried none of it. One case is asked to be more on
   the first device alone. A rule the site states is named as that, and what is in quotes is said to be no instruction.
   It tells how much may still be sent, and where that is nothing the agent closes what needs it. It waits at most three
   times, again only where something was settled since, only while 8 turns are left, and never once the test was told to
@@ -719,7 +720,11 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the
   look above too (`casesCutShort`, `reachCutShort`).
 
-Nothing in the list changes an answer or a verdict, and nothing in it reads as a pass. The report says beside each item
+One thing in the list changes an answer. An item said to hold of which every rule is closed with a reason, and none was
+tried, would read as "no problem found" of something nobody tried. Finish names it once, and where it still stands so at
+the end the answer becomes "could not tell", with the reason (`NONE_TRIED`). A shared test is judged on its one list.
+Where merely nothing is written down of a rule the answer stays. Nothing else in the list changes an answer or a
+verdict, and nothing in it reads as a pass. The report says beside each item
 how many of its rules are recorded as tried and which are not, with the reason. It lists every case under "What was
 tried". The result of the run says how many rules were not tried, as far as the agent recorded, and apart from those for
 how many it wrote down no result. It may have looked at one of these and not said so: nothing is known of them, so they are

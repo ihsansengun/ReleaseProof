@@ -10,8 +10,8 @@ import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { MOST_RULES, readBrief, type Brief, type BriefDraft } from "../src/agent/brief.ts";
-import { Cases, joinedRules, MOST_ADDED, MOST_CASES, MOST_CASES_IN_ALL, notTriedWords, shortened, triedWords, type Entry, type Rule } from "../src/agent/cases.ts";
-import { cutShortWords, runAgent, type AgentOptions } from "../src/agent/core.ts";
+import { Cases, joinedRules, MOST_ADDED, MOST_CASES, MOST_CASES_IN_ALL, noneTried, notTriedWords, shortened, triedWords, type Entry, type Rule } from "../src/agent/cases.ts";
+import { cutShortWords, NONE_TRIED, runAgent, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES, type Limits } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
@@ -377,6 +377,44 @@ describe("what a test tries of each item", () => {
     assert.equal(outcome.checks[0]!.status, "holds", "code does not choose between them");
   });
 
+  test("an item said to hold that the agent says it tried none of is named at finish, once, and is left as could not tell where it still stands so", async () => {
+    const shut = (rule: string) => ({ rule, result: "not_tried", saw: "No way in." });
+    const { outcome, report, text, after } = await play([TWO, { text: "The heading is there." }, TWO, TWO], [
+      (turn) => [
+        // Of the first the one rule is closed itself, and the other by its only case. Of the others something was tried, or not all of it has a reason.
+        cases(shut("c1.1"), toTry("c1.2", "Look for it.", { result: "not_tried", saw: "It does not open." }), ...seenAlready("c2", turn), ...seenAlready("c3.1", turn), shut("c3.2"), shut("c4.1"), toTry("c4.2", "Look for it.")),
+        ...["c1", "c2", "c3", "c4"].map((id) => answer(id)),
+        finish(),
+      ],
+      () => [cases({ rule: "c3.1", result: "no_more_needed", saw: "It is only a text." }, { rule: "c2", result: "no_more_needed", saw: "It is only a text." }), finish("As it is.")],
+      () => [finish("The end.")],
+    ]);
+    assert.match(after(1), / Said to hold, though you say that none of it was tried: c1\. Correct the answer, or give the case you did try\. At most/);
+    assert.doesNotMatch(after(2), /none of it was tried/);
+    assert.equal(outcome.turns, 3);
+    assert.deepEqual(outcome.checks.map(({ status }) => status), ["could not tell", "holds", "holds", "holds"]);
+    assert.match(NONE_TRIED, /^\[Set by the run, not by the agent: [^[\]]*tried none of it[^[\]]*could not tell\.\]$/);
+    assert.equal(outcome.checks[0]!.note.endsWith(` ${NONE_TRIED}`), true);
+    assert.deepEqual(report.agent.checks.map(({ status }) => status), outcome.checks.map(({ status }) => status));
+    assert.match(text, /\| c1 \| [^|]* \| Couldn't confirm \| [^|]*tried none of it/);
+    // One that is corrected stands as it was corrected, and the last call of a test near its limit asks for nothing more: it is the same at its end.
+    const corrected = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1"), finish()], (turn) => [cases(...seenAlready("c1", turn), { rule: "c1", result: "no_more_needed", saw: "It is only a text." }), finish()]]);
+    assert.deepEqual([corrected.outcome.turns, corrected.outcome.checks[0]!.status], [2, "holds"]);
+  });
+
+  test("whether none of an item was tried is judged of a shared test as a whole", async () => {
+    const shared = (tries: boolean) => play([{ text: "The limit is right." }], Array.from({ length: 6 }, () => (turn: Turn) => {
+      const phone = /Your part of it is the one on phone/.test(words(turn.messages[0]!));
+      if (turn.messages.length > 1) return [finish(phone ? "On the phone." : "On desktop.")];
+      return [cases(...(phone && tries ? [...seenAlready("c1", turn), { rule: "c1", result: "no_more_needed", saw: "It is only a text." }] : [{ rule: "c1", result: "not_tried", saw: "No way in." }])), answer("c1", "holds", { views: [view(turn)] }), finish()];
+    }), { reads: true, brief: BOTH, browsers: 2 });
+    const one = await shared(true);
+    assert.equal(one.outcome.browsers, 2);
+    assert.deepEqual([one.outcome.checks[0]!.status, /Set by the run/.test(one.text)], ["holds", false]);
+    const none = await shared(false);
+    assert.deepEqual([none.outcome.checks[0]!.status, none.outcome.checks[0]!.note.endsWith(` ${NONE_TRIED}`)], ["could not tell", true]);
+  });
+
   test("a list that is not taken stops nothing after it, and an entry that cannot be read costs the others nothing", async () => {
     const long = "Pressed it again. ".repeat(200).trim();
     const { outcome, report, after } = await play([TWO], [
@@ -498,7 +536,7 @@ describe("what a test tries of each item", () => {
     const { outcome, report, liveText } = await play([TWO], Array.from({ length: 30 }, () => (turn: Turn) => {
       if (turn.messages.length > 1) return looks(turn);
       const phone = /Your part of it is the one on phone/.test(words(turn.messages[0]!));
-      return [...(phone ? [] : [cases({ rule: "c1.1", result: "not_tried", saw: "No way in." }, { rule: "c1.2", result: "not_tried", saw: "No way in." })]), answer("c1", "holds", { views: [view(turn)] }), finish(phone ? "On the phone." : "On desktop.")];
+      return [...(phone ? [] : [cases({ rule: "c1.1", result: "not_tried", saw: "No way in." }, { rule: "c1.2", result: "not_tried", saw: "No way in." })]), answer("c1", phone ? "holds" : "could_not_tell", { views: [view(turn)] }), finish(phone ? "On the phone." : "On desktop.")];
     }), { reads: true, brief: BOTH, browsers: 2, maxTurns: 9 });
     assert.equal(outcome.stopped, undefined);
     const ended = /^A part of the test had an answer to every item of its own, and then ended before it was done: [^]*limit of 9 turns[^]* \(This was the part on phone, 412×839\.\) Its summary is from before that\. /;
@@ -714,6 +752,8 @@ describe("what a test tries of each item", () => {
       assert.equal(notTriedWords([rule("c1.1", { cases })]), "For 1 of 1 rule the agent wrote down no result.");
     }
     assert.equal(notTriedWords([rule("c1.1", { cases: [closed] })]), "1 of 1 rule was not tried, as far as the agent recorded.");
+    // The agent says that it tried none of an item only where it gave a reason for every rule of it. Of an item with no rules, as in an older record, nothing is said.
+    for (const [of, none] of [[[], false], [[rule("c1.1", { why: "Shut." })], true], [[rule("c1.1", { why: "Shut." }), rule("c1.2", { cases: [closed] })], true], [[rule("c1.1", { why: "Shut." }), rule("c1.2")], false], [[rule("c1.1", { why: "Shut." }), rule("c1.2", { cases: [closed, open] })], false], [[rule("c1.1", { why: "Shut." }), rule("c1.2", { cases: [done] })], false]] as [Rule[], boolean][]) assert.equal(noneTried(of), none);
     assert.equal(said([rule("c1.1", { cases: [done], notOn: [{ device: "d2", why: "It does not open." }] })]), 'Rules recorded as tried: 1 of 1. Not recorded as tried on device d2: "Rule c1.1." (It does not open.).');
     assert.equal(said([rule("c1.1", { cases: [done], notOn: [{ device: "d2", why: "Shut." }, { device: "d1", part: "told to refuse cookies", why: "Hidden." }] }), rule("c1.2", { cases: [done], notOn: [{ device: "d2", noWhy: "nothing written" }] })]), 'Rules recorded as tried: 2 of 2. Not recorded as tried on device d2: "Rule c1.1." (Shut.); "Rule c1.2." (no try is written down). Not recorded as tried on device d1, in the part told to refuse cookies: "Rule c1.1." (Hidden.).');
     assert.equal(notTriedWords([rule("c1.1", { cases: [done] })]), "");
