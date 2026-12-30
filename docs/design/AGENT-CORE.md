@@ -161,27 +161,22 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    why: not loaded, drawn from lines (SVG), of a size or with bytes that are not known, small enough to be an icon.
    The measuring ends after 2,000 pictures or 0.4 seconds, and says so where that was not all of them. A picture's
    address is never cut before secrets are taken out of it: one that is too long is not told.
-   How the page came is read from the browser's own record (`speed.ts`), against the public limits for good of Core
-   Web Vitals: when its main content was drawn (2.5 s), what moved by itself (0.1), and how long it took to answer a
-   press or a key of the run. Of the first two only what came before the run's first step on the page counts: from then
-   on the run may have set off what comes, and the browser stops looking for the main content. Looking and waiting are
-   no steps. What stands fixed in the window or in a dialog is not taken for the main content, and it is said that it
-   was left out. What only sticks while the page is scrolled is taken, for that is often a page's main picture. Of a
-   main content that came late the largest thing there was by 2.5 s is told beside it, by which a notice or a later
-   slide can be known; or that nothing had been drawn by then that takes 2% of the window. Nothing is judged of a page
-   that is still loading, or whose picture is still on its way, until it has had 15 seconds: then it is judged, and
-   what is still on its way is told. A page watched for less than 2.5 s is not said to be within a limit, and one the
-   run did a step on before it had loaded is said to be not measured. The agent is told how long the page was watched,
-   how many of its requests this run had refused by then, and that the times are of this run's own browser. A press is
-   told as slow only past 500 ms, the limit for poor. Those past 200 ms, the limit for good, are counted and told as no
-   fault by themselves, for the machine a run is on may be slower than a visitor's. Of both only the page's own scripts
-   and drawing count, for the run reads what it presses; a press that is slow for any other reason is counted as not
-   judged. Where the browser lays a page out before it begins to draw, as it may after a press of the pointer, that is
-   such a reason. A script of the run's that works in the page's own world (`preloading.ts`) is counted with the page's:
-   the browser does not tell them apart. A page that changes its address without loading, but for the place in the page
-   it names, has no such record of the view that may have come with it, and that is said. What came inside a frame is
-   not in the record. All of it has 1,200 characters: where they do not hold it, the lists give way, then what is only
-   told beside a number, and never the numbers.
+   What moved by itself (0.1) and how long the page took to answer a press or a key of the run (200 ms) are read from
+   the browser's own record (`speed.ts`), against the public limits for good of Core Web Vitals. Of what moved
+   only what came before the run's first step on the page counts, for from then on the run may have set it off. Looking
+   and waiting are no steps. It is not judged while the page or a picture on it is still loading, until that has had 15
+   seconds: then it is judged, and what is still on its way is told. A page watched for less than 2.5 s is not said to
+   be within the limit, and one the run did a step on before it had loaded is said to be not measured. The agent is
+   told how long the page was watched, and how many of its requests this run had refused by then. The first line says
+   of all of it that the machine a run is on may be slower or busier than a visitor's. A press is told as slow only past 500 ms, the
+   limit for poor. Those past 200 ms, the limit for good, are counted and told as no fault by themselves. Of both only
+   the page's own scripts and drawing count, for the run reads what it presses; a press that is slow for any other
+   reason is counted as not judged. Where the browser lays a page out before it begins to draw, as it may after a press
+   of the pointer, that is such a reason. A script of the run's that works in the page's own world (`preloading.ts`) is
+   counted with the page's: the browser does not tell them apart. A page that changes its address without loading, but
+   for the place in the page it names, has no such record of the view that may have come with it, and that is said.
+   What came inside a frame is not in the record. All of it has 1,200 characters: where they do not hold it, the lists
+   give way, and never the numbers.
    A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries the page and
    the picture of the view it was seen in. Code numbers every view of the window the agent is told something of,

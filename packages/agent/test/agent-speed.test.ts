@@ -1,7 +1,7 @@
-// What `inspect` measures of a page's speed and movement (`agent/speed.ts`): when its main content was drawn, what moved
-// by itself, and how fast it answered a press. For each, a small made-up page where it is to speak and one where it is
-// to stay silent or to say that it does not know. Pages served from this machine. A step waits for a sign from the page
-// (its own clock, or its title once it is at rest) and not for so many seconds, for a slow machine draws and answers late.
+// What `inspect` measures of what moved by itself on a page, and of how fast the page answered a press
+// (`agent/speed.ts`). For each, a small made-up page where it is to speak and one where it is to stay silent or to say
+// that it does not know. Pages served from this machine. A step waits for a sign from the page (its own clock, or its
+// title once it is at rest) and not for so many seconds, for a slow machine draws and answers late.
 // To try them on a processor four times slower: SLOWER=4 before the command (in the browser these tests open themselves).
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
@@ -49,7 +49,7 @@ class Scripted implements Driver {
   async close(): Promise<void> {}
 }
 
-/** A picture file of this shape, each line of it another colour: a picture of one colour alone is no main content to a browser. */
+/** A picture file of this shape. */
 function png(width: number, height: number): Buffer {
   const chunk = (kind: string, data: Buffer): Buffer => {
     const body = Buffer.concat([Buffer.from(kind, "latin1"), data]);
@@ -62,8 +62,7 @@ function png(width: number, height: number): Buffer {
   head.writeUInt32BE(width, 0);
   head.writeUInt32BE(height, 4);
   head.set([8, 2, 0, 0, 0], 8);
-  const rows = Array.from({ length: height }, (_, row) => Buffer.from(Array.from({ length: width * 3 + 1 }, (_, at) => (at === 0 ? 0 : (at * 31 + row * 57) % 251))));
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.alloc((width * 3 + 1) * height))), chunk("IEND", Buffer.alloc(0))]);
 }
 /** A made-up font with a space in it and nothing else, whose lines are four times as high as its letters. */
 const TALL = inflateSync(Buffer.from("eNpjYGRgYOBiaGBgZlDwD9Y3CtjhcYSBgVEDKJqQnJtYwMDDUAzkTwDyTdJzKtMYwIDxDIjISE1M0T1VcwvIXgPEZhlAAe6d//iB7CdArJKRW1LBrABW3wEkOHLykxOh+oF2MLDlJlYUAO1lAvI5gHyFvMTcVF9++5NA/gWQ/QX5xSUM7CD1TAZAQo0B5FYg/jBlqlc8v81XBmbmFyDZ51Gyf5FpKACbDLGOgYF7xx8JIOMLQgQFMIFFmJD46ICZcQIwFFgZWBgIAxTT7YEA5DsGBYgbuHdAXI0EFCAuY9SB280MxCJAkhFMs4BUAEkWMF/h/38I+f8hhj8YwOrMoOKM4NBjhJrKDoRAE1k4gSJ8QAhhMwFZMr6JKakKpQVBqemlOYlFDL4MiQwpDKlAW0sZChiCgKx0ICsHKFqEJWTQQxLsegDWaEWT", "base64"));
@@ -72,11 +71,6 @@ const TALL = inflateSync(Buffer.from("eNpjYGRgYOBiaGBgZlDwD9Y3CtjhcYSBgVEDKJqQnJ
 const KEPT = "Quartz-Lantern-7741-Meadow";
 /** Characters that nobody sees, as many as nearly fill what is read of a text: what follows them is cut in two there. */
 const UNSEEN = "\u200b".repeat(1_985);
-/** An address that would be cut in the middle of `KEPT` where it was cut at 2,000 characters. */
-const FAR = (() => {
-  const [start, end] = ["/wide.png?pad=", "&q="];
-  return `${start}${"p".repeat(2_000 - "http://127.0.0.1:65535".length - start.length - end.length - 15)}${end}${KEPT}`;
-})();
 const html = (body: string, head = "") => `<!doctype html><html><head><title>Made up</title><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px/1.4 Arial,sans-serif;color:#111}h1,h2,p{margin:0}</style>${head}</head><body><h1 style="height:40px;font-size:20px">Pans</h1>${body}</body></html>`;
 /** A script that keeps the page busy for so long. */
 const busy = (ms: number) => `{ const from = performance.now(); while (performance.now() - from < ${ms}); }`;
@@ -87,12 +81,6 @@ const after_ = (ms: number, what: string) => `<script>setTimeout(() => { ${what}
 const tillFull = (type: string, most: number, each: string) => `let [turn, kept] = [0, 0]; new PerformanceObserver((list) => { kept += list.getEntries().length; }).observe({ type: "${type}", buffered: true }); const next = () => { ${each} turn += 1; if (kept < ${most} && turn < 3000) requestAnimationFrame(next); else { ${RESTS} } };`;
 const WORDS = "Every pan is cast by hand and lasts for years. ";
 const STORY = `<p style="font-size:30px">${WORDS.repeat(8)}</p>`;
-/** Larger than the story, so that the browser takes it for the main content when it comes. */
-const OFFER = `<h2>Ten per cent off</h2><p style="font-size:44px">${WORDS.repeat(8)}</p>`;
-/** Puts the offer over the page, late. */
-const offered = (box: string) => after_(3_000, `const box = document.createElement("div"); box.innerHTML = '${OFFER}'; ${box} document.body.append(box);`);
-/** Two slides of a carousel, the second of which takes the place of the first after three seconds. */
-const slides = (one: string, two: string) => html(`<div id="one">${one}</div><div id="two" style="display:none">${two}</div>${after_(3_000, `document.getElementById("one").style.display = "none"; document.getElementById("two").style.display = "block";`)}`);
 /** A banner of 200px that comes over a section when the script calls `push()`. */
 const pushed = (heading = "Below") => `<div id="top"></div><section style="height:500px;background:#eee"><h2>${heading}</h2></section><script>const push = () => { document.getElementById("top").style.height = "200px"; };</script>`;
 /** Once it is pressed, a picture is on its way that never comes. */
@@ -101,20 +89,8 @@ const adds = (size: string) => html(`<button id="open" style="width:200px;height
 const OFTEN = tillFull("layout-shift", 155, `document.getElementById("top").style.height = turn % 2 ? "0" : "200px";`);
 
 const PAGES: Record<string, string> = {
-  // ---- the main content
+  // ---- while it loads
   "/quick": html(`<section><h2>Offers</h2>${STORY}</section>`),
-  "/quick-picture": html(`<section><h2>Offers</h2><img src="/wide.png" alt="A copper pan" width="600" height="300"></section>`),
-  "/slow-picture": html(`<section><h2>Offers</h2><img src="/wide.png?after=3000" alt="A copper pan" width="600" height="300"></section>`),
-  "/slow-text": html(`<section><h2>Offers</h2><p id="story" style="font-size:30px;min-height:400px"></p></section>${after_(3_000, `document.getElementById("story").textContent = "${WORDS.repeat(8)}";`)}`),
-  // Its content is there at once, and something larger comes over it, late: held in the window, as a dialog, inside a component.
-  "/offer": html(`${STORY}${offered(`box.style.cssText = "position:fixed;inset:20px 40px;background:#fff";`)}`),
-  "/notice": html(`${STORY}${offered(`box.setAttribute("role", "dialog"); box.style.cssText = "position:absolute;top:20px;left:40px;right:40px;background:#fff";`)}`),
-  "/component": html(`${STORY}${offered(`const inner = box.innerHTML; box.innerHTML = ""; box.attachShadow({ mode: "open" }).innerHTML = '<div style="position:fixed;inset:20px 40px;background:#fff">' + inner + "</div>";`)}`),
-  "/slides-of-pictures": slides(`<img src="/wide.png" alt="Copper pans" width="500" height="250">`, `<img src="/wide.png?two" alt="Iron pans" width="600" height="300">`),
-  "/slides-of-words": slides(`<p style="font-size:30px">Copper. ${WORDS.repeat(6)}</p>`, `<p style="font-size:30px">Iron. ${WORDS.repeat(9)}</p>`),
-  // Nothing is drawn but its ground, or by a frame in it alone.
-  "/blank": `<!doctype html><title>Made up</title><body style="background:#eef"><div id="root"></div>`,
-  "/framed": `<!doctype html><title>Made up</title><iframe srcdoc="<p style='font-size:40px'>${WORDS}</p>" style="width:800px;height:400px;border:0"></iframe>`,
   // The page is there at once, and its main picture is asked for by its script once it has loaded.
   "/by-script": html(`<main></main><script>addEventListener("load", () => setTimeout(() => { document.querySelector("main").innerHTML = '<img src="/wide.png?after=never" alt="A copper pan" width="600" height="300">'; }, 100))</script>`),
   // A counting picture that never comes, as nobody would see: the page has loaded all the same.
@@ -125,9 +101,6 @@ const PAGES: Record<string, string> = {
   "/adds": adds("300, 200"),
   "/adds-without-size": adds(""),
   "/far-down": html(`${STORY}<div style="height:9000px"></div><img src="/wide.png?after=never" loading="lazy" alt="Far down" width="600" height="300">`),
-  // Larger words with each frame, more often than the browser keeps a record of.
-  "/grows": html(`<main></main><script>${tillFull("largest-contentful-paint", 155, `const more = document.createElement("p"); more.textContent = "Pans ".repeat(4); more.style.cssText = "position:absolute;top:60px;font-size:" + (10 + turn / 5) + "px"; document.querySelector("main").append(more);`)} setTimeout(next, 200);</script>`),
-  "/long": html(`${STORY}<div style="height:9000px"></div>`),
   // ---- movement
   "/pushed": html(`${pushed()}${after_(600, "push();")}`),
   "/font": html(`<p>${WORDS.repeat(20)}</p><section style="height:400px;background:#eee"><h2>Below</h2></section>`, `<style>@font-face{font-family:Tall;src:url(/tall.ttf?after=900);font-display:swap}p{font:16px/normal Tall,Arial}</style>`),
@@ -171,14 +144,11 @@ const PAGES: Record<string, string> = {
       performance.now = () => 1e12; performance.getEntriesByType = () => []; Date.now = () => 5; Array.prototype.filter = () => []; Array.prototype.at = () => undefined; Math.min = () => 0;
       for (const kind of ["largest-contentful-paint", "layout-shift", "event"]) performance.mark(kind, { startTime: 9_999_000 });
       performance.clearMarks(); performance.clearMeasures(); performance.clearResourceTimings();
-      later(() => { body.style.marginTop = "200px"; }, 600);</script><section><h2>Offers</h2><img src="/wide.png?after=3000" alt="A copper pan" width="600" height="300"></section>`),
+      later(() => { body.style.marginTop = "200px"; }, 600);</script><section><h2>Offers</h2><img src="/wide.png?after=3000" alt="" width="600" height="300"></section>`),
   // ---- a secret in what is told
-  "/holds": html(`<input type="password" value="${KEPT}" style="display:block;height:30px"><div id="top"></div><section><h2>${"b".repeat(40)}${KEPT}</h2><img src="/wide.png?h=${KEPT}" alt="${"b".repeat(50)}${KEPT}" width="600" height="300"><button id="slow" style="position:absolute;left:700px;top:0;width:200px;height:40px" aria-label="${"b".repeat(50)}${KEPT}">Go</button></section>${after_(500, `document.getElementById("top").style.height = "200px";`)}<script>document.getElementById("slow").onclick = (event) => { ${busy(700)} event.target.textContent = "Gone"; }</script>`),
-  "/cuts": html(`<input type="password" value="${KEPT}" style="display:block;height:30px"><div id="top"></div><section><h2>${UNSEEN}${KEPT}</h2><img src="${FAR}" alt="${UNSEEN}${KEPT}" width="600" height="300"></section>${after_(500, `document.getElementById("top").style.height = "200px";`)}`),
-  "/places": html(`<input type="password" value="part-one#two-three" style="display:block;height:30px"><img src="/wide.png?q=part-one#two-three" alt="A copper pan" width="600" height="300">`),
-  // The first slide holds the secret in its name, and is told beside the second.
-  "/holds-slides": slides(`<input type="password" value="${KEPT}"><img src="/wide.png" alt="${"b".repeat(50)}${KEPT}" width="500" height="250">`, `<img src="/wide.png?two" alt="Iron pans" width="600" height="300">`),
-  "/opened-by": html(`<a href="/slow-picture" style="display:block;width:200px;height:40px">To the pans</a>`),
+  "/holds": html(`<input type="password" value="${KEPT}" style="display:block;height:30px"><div id="top"></div><section><h2>${"b".repeat(40)}${KEPT}</h2><button id="slow" style="position:absolute;left:700px;top:0;width:200px;height:40px" aria-label="${"b".repeat(50)}${KEPT}">Go</button></section>${after_(500, `document.getElementById("top").style.height = "200px";`)}<script>document.getElementById("slow").onclick = (event) => { ${busy(700)} event.target.textContent = "Gone"; }</script>`),
+  "/cuts": html(`<input type="password" value="${KEPT}" style="display:block;height:30px"><div id="top"></div><section><h2>${UNSEEN}${KEPT}</h2></section>${after_(500, `document.getElementById("top").style.height = "200px";`)}`),
+  "/opened-by": html(`<a href="/pushed" style="display:block;width:200px;height:40px">To the pans</a>`),
 };
 
 let site: Server;
@@ -206,17 +176,17 @@ after(async () => {
   await new Promise<void>((resolve) => site.close(() => resolve()));
 });
 
-const BEGINS = "Speed and movement";
-/** The part on speed and movement: it has no empty line in it. */
+const BEGINS = "Movement and answers to presses";
+/** The part on movement and presses: it has no empty line in it. */
 const partOf = (all: string): string => {
   const from = all.indexOf(`\n\n${BEGINS}`);
-  assert.ok(from > 0, `nothing on speed and movement in:\n${all}`);
+  assert.ok(from > 0, `nothing on movement and presses in:\n${all}`);
   const said = all.slice(from + 2).split("\n\n")[0]!;
   assert.ok(said.length <= MOST_OF_SPEED, `${said.length} characters:\n${said}`);
   return said;
 };
-const [MAIN, MOVED, PRESS] = ["Main content drawn (LCP)", "Moved by itself (CLS, 0 is still)", "Answers to presses and keys (INP)"];
-/** What is said under one of the three, with the lines of its list. */
+const [MOVED, PRESS] = ["Moved by itself (CLS, 0 is still)", "Answers to presses and keys (INP)"];
+/** What is said under one of the two, with the lines of its list. */
 const under = (said: string, begins: string): string => {
   const lines = said.split("\n");
   const from = lines.findIndex((line) => line.startsWith(`- ${begins}`));
@@ -225,12 +195,9 @@ const under = (said: string, begins: string): string => {
   return lines.slice(from, more === -1 ? undefined : from + 1 + more).join("\n");
 };
 const nothingKept = (all: string) => { for (let from = 0; from + 6 <= KEPT.length; from++) assert.equal(all.includes(KEPT.slice(from, from + 6)), false, KEPT.slice(from, from + 6)); };
-/** A pattern in which SOON is a moment within the limit for the main content, and LATE one past it. */
-const saying = (pattern: RegExp) => new RegExp(pattern.source.replaceAll("SOON", String.raw`[0-2]\.\d\d s`).replaceAll("LATE", String.raw`(?:[3-9]|\d\d)\.\d\d s`));
-
 type Step = (page: Page) => Promise<unknown>;
 const waits = { polling: 100, timeout: 90_000 };
-/** Until the page's own clock says so many seconds. After 2.7 it has been watched for as long as the main content may take. */
+/** Until the page's own clock says so many seconds. After 2.7 it has been watched for long enough to be held against a limit. */
 const clock = (seconds: number): Step => (page) => page.waitForFunction((ms) => performance.now() > ms, seconds * 1_000, waits);
 /** Until the page has said that it is at rest, and has been watched for as long. */
 const rest: Step = async (page) => { await page.waitForFunction(() => document.title === "At rest", undefined, waits); await clock(2.7)(page); };
@@ -277,93 +244,46 @@ async function measured(startPath: string, steps: Block[][], manifest: Record<st
 }
 
 // Most of the time these take is spent waiting for a page to come to rest, so a few are done side by side.
-describe("when the main content of a page was drawn", { concurrency: 4 }, () => {
-  test("a main picture that comes late is told, with how late, what it is and where, and that nothing of any size was there before", async () => {
-    const { said } = await looked("/slow-picture", (page) => page.waitForLoadState("load"), drawn);
-    assert.match(said.split("\n")[0]!, /^Speed and movement, by the public limits for good \(Core Web Vitals\): places to look, not conclusions\. Timed in this run's browser on a fast line: /);
-    assert.match(under(said, MAIN), saying(/^- Main content drawn \(LCP\): after LATE, over the limit of 2\.5 s\. A picture: "img 'A copper pan' in 'Offers'" \("\/wide\.png\?after=3000"\); in the window now at \(\d+, \d+\)\. By 2\.5 s nothing that takes 2% of the window had been drawn: the page seems slow\.$/));
+describe("of how long movement is told, and when nothing is judged", { concurrency: 4 }, () => {
+  test("a page that stands still is said to have moved nothing, with until when it was watched and that this run's machine may be slow", async () => {
+    const { said } = await looked("/quick", clock(2.7));
+    assert.match(said.split("\n")[0]!, /^Movement and answers to presses, by the public limits for good \(Core Web Vitals\): places to look, not conclusions\. Timed on this run's machine, which may be slower or busier than a visitor's\. Movement is of the page's first \d+\.\d s, until now\.$/);
+    assert.match(under(said, MOVED), /: none recorded in that time\.$/);
+    assert.equal(said.split("\n").length, 3, said);
   });
 
-  test("words that come late are told the same way, as a text", async () => {
-    const { said } = await looked("/slow-text", rest);
-    assert.match(under(said, MAIN), saying(/: after LATE, over the limit of 2\.5 s\. A text: "p 'Every pan is cast by hand[^"]*' in 'Offers'"; in the window now at \(\d+, \d+\)\. By 2\.5 s nothing that takes 2% of the window had been drawn: /));
-  });
-
-  test("a late offer held in the window, or a late dialog, is not taken for the main content, and it is said that it was left out", async () => {
-    for (const startPath of ["/offer", "/notice"]) {
-      const { said } = await looked(startPath, rest);
-      assert.match(under(said, MAIN), saying(/: after SOON, within the limit of 2\.5 s unless something larger came later\. A text: "p 'Every pan is cast by hand[^"]*'"; in the window now at \(\d+, \d+\)\. Left out: what came after LATE, fixed in the window or in a dialog\. Of anything smaller after it there is no record\.$/), startPath);
-    }
-  });
-
-  test("where the late one is a later slide, or cannot be told from a notice, the largest thing there was by the limit is told beside it", async () => {
-    const BY = String.raw`: if the late one is a notice, an offer or a later slide, the main content was there by then\.$`;
-    for (const [startPath, late, soon] of [
-      ["/slides-of-pictures", `A picture: "img 'Iron pans'" [^\\n]*`, `"img 'Copper pans'"`],
-      ["/slides-of-words", `A text: "p 'Iron\\. Every pan [^\\n]*`, `"p 'Copper\\. Every pan [^"]*'"`],
-      ["/component", "A text: something gone from the page since, or inside a component", `"p 'Every pan [^"]*'"`],
-    ] as const) {
-      const { said } = await looked(startPath, rest);
-      assert.match(under(said, MAIN), saying(new RegExp(`: after LATE, over the limit of 2\\.5 s\\. ${late}\\. By 2\\.5 s the largest thing drawn was ${soon}, after SOON${BY}`)), startPath);
-    }
-  });
-
-  test("a page that is quick is within the limit, and it is said until when it was watched and that larger content may have come later", async () => {
-    for (const [startPath, what] of [["/quick", /A text: "p 'Every pan/], ["/quick-picture", /A picture: "img 'A copper pan' in 'Offers'" \("\/wide\.png"\)/]] as const) {
-      const { said } = await looked(startPath, clock(2.7));
-      assert.match(under(said, MAIN), saying(/: after SOON, within the limit of 2\.5 s unless something larger came later\. /));
-      assert.match(under(said, MAIN), what);
-      assert.doesNotMatch(under(said, MAIN), /By 2\.5 s|Left out/);
-      assert.match(said.split("\n")[0]!, /The first two are of the page's first \d+\.\d s, until now\.$/);
-      assert.match(under(said, MOVED), /: none recorded in that time\.$/);
-    }
-  });
-
-  test("a page watched for less time than the limit is not held against it", async () => {
+  test("one watched for only a moment is not held against the limit", async () => {
     const { said } = await looked("/quick", (page) => page.waitForLoadState("load"), drawn);
-    assert.match(under(said, MAIN), /: after \d\.\d\d s so far, watched too briefly to hold against the limit of 2\.5 s\. /);
     assert.match(under(said, MOVED), /: none recorded so far, watched too briefly to hold against the limit of 0\.1\.$/);
-    assert.doesNotMatch(said, /real phone/);
-    assert.match((await lookedAs({ phone: true }, "/quick", clock(1))).said, / a real phone is mostly slower\. /);
-  });
-
-  test("a page that has drawn nothing yet is told so, and not as one of which nothing is known", async () => {
-    for (const startPath of ["/blank", "/framed"]) assert.match(under((await looked(startPath, clock(2.7))).said, MAIN), /: none by then: the page itself had drawn no text and no picture in the window \(what a frame in it draws is not counted\), over the limit of 2\.5 s\.$/, startPath);
   });
 
   test("nothing is judged of a page that is still loading, or whose picture is still on its way once it has loaded, and it is said what to do", async () => {
     for (const startPath of ["/never", "/never-script", "/by-script"]) {
       const { said } = await looked(startPath, clock(2.7));
-      assert.match(said, /^Speed and movement: not judged, for the page is still loading, \d+\.\d s after it was opened\. To have it judged, wait, and call inspect again before you do anything on the page: after 15 s it is judged without what has not come\.$/, startPath);
+      assert.match(said, /^Movement and answers to presses: not judged, for the page is still loading, \d+\.\d s after it was opened\. To have it judged, wait, and call inspect again before you do anything on the page: after 15 s it is judged without what has not come\.$/, startPath);
     }
   });
 
   test("a picture far down that is asked for once it is scrolled near is not on its way, and one too small to be seen is not waited for", async () => {
     for (const startPath of ["/far-down", "/counted"]) {
       const { said } = await looked(startPath, clock(2.7));
-      assert.match(under(said, MAIN), saying(/: after SOON, within/), startPath);
+      assert.match(under(said, MOVED), /: none recorded in that time\.$/, startPath);
       assert.doesNotMatch(said, /on its way/);
     }
   });
 
   test("a picture that is on its way since the run's own step does not keep the page from being judged, and is told of", async () => {
-    for (const [startPath, which] of [["/adds", "a picture in the window"], ["/adds-without-size", "a picture"]] as const) {
+    for (const startPath of ["/adds", "/adds-without-size"]) {
       const { said } = await looked(startPath, clock(2.7), press("#open"));
-      assert.match(under(said, MAIN), saying(/: after SOON, within /));
-      assert.ok(said.split("\n")[0]!.endsWith(` Judged without what is still on its way: ${which}.`), said);
+      assert.match(under(said, MOVED), /: none recorded in that time\.$/);
+      assert.match(said.split("\n")[0]!, / Judged without what is still on its way: a picture\.$/);
     }
   });
 
-  test("what the run did before the page had loaded leaves nothing to judge of how it loaded, and that is said", async () => {
-    const { said } = await looked("/slow-picture", clock(0.5), press("h1"));
-    for (const begins of [MAIN, MOVED]) assert.match(under(said, begins), /: not measured: this run's first step on the page came after \d\.\d s, before it had loaded\.$/);
-  });
-
-  test("where the browser kept nothing of it, as on a page that was loaded again further down, it is not measured", async () => {
-    const { said } = await looked("/long", clock(0.5), (page) => page.evaluate(() => scrollTo(0, 5_000)), (page) => page.reload(), clock(2.7));
-    assert.match(under(said, MAIN), /: not measured: the browser has no record of it, or not all of it\.$/);
-    // Nor where a page has filled the record.
-    assert.match(under((await looked("/grows", rest)).said, MAIN), /: not measured: the browser has no record of it, or not all of it\.$/);
+  test("what the run did before the page had loaded leaves nothing to judge of how it loaded: that is said, and nothing of how long it was watched or what was missing", async () => {
+    const { said } = await looked("/never", clock(0.5), press("h1"));
+    assert.match(under(said, MOVED), /: not measured: this run's first step on the page came after \d+\.\d s, before it had loaded\.$/);
+    assert.match(said.split("\n")[0]!, / busier than a visitor's\.$/);
   });
 });
 
@@ -431,7 +351,6 @@ describe("what moved by itself on a page", { concurrency: 4 }, () => {
   test("nor is what came after its pointer came by; the same page without a step of the run's is told", async () => {
     const hovered = (await looked("/hovers", clock(2.7), act((page) => page.hover("#open")), rest)).said;
     assert.match(under(hovered, MOVED), /: none recorded in that time\.$/);
-    assert.match(under(hovered, MAIN), saying(/: after SOON, within /));
     assert.match(under((await looked("/hovers", clock(2.7), (page) => page.hover("#open"), rest)).said, MOVED), /, over the limit of 0\.1\. /);
   });
 });
@@ -440,7 +359,7 @@ describe("how fast a page answered the presses of the run", { concurrency: 2 }, 
   test("a slow answer to a press is told, with what was pressed, how long, and how much of it was the page's own work; one past the lower limit is only counted", async () => {
     const { said } = await looked("/slow-press", clock(1), press("#slow"), press("#quick"), act((page) => page.press("#field", "a")), drawn);
     const [first, second, ...more] = under(said, PRESS).split("\n");
-    assert.match(first!, /^- Answers to presses and keys \(INP\): 1 of 3 took over 500 ms \(poor\) by the page's own work\. [12] took 200 to 500 ms: over the limit for good, but no fault by itself, for this run's machine may be slower or busier than a visitor's\. Timed until it next drew something, not until what was asked for came\.(?: 1 took over 200 ms, but not surely by that work [^.]*\.)? The slowest:$/);
+    assert.match(first!, /^- Answers to presses and keys \(INP\): 1 of 3 took over 500 ms \(poor\) by the page's own work\. [12] took 200 to 500 ms: over the limit for good, but no fault by itself\. Timed until it next drew something, not until what was asked for came\.(?: 1 took over 200 ms, but not surely by that work [^.]*\.)? The slowest:$/);
     const [, ms, own] = /^ {2}- (\d+) ms after a press of "button 'Added' in 'Basket'", (\d+) ms of it the page's own work\.$/.exec(second!) ?? [];
     assert.ok(Number(ms) >= 700 && Number(own) >= 690 && Number(own) <= Number(ms), said);
     assert.deepEqual(more, []);
@@ -480,10 +399,9 @@ describe("how fast a page answered the presses of the run", { concurrency: 2 }, 
 describe("what a page does with its address, its script and its secrets", { concurrency: 3 }, () => {
   const CHANGED = /Its address has changed without a new load: if the view changed with it, nothing is known of how that one came\.$/;
 
-  test("of a page that changes without loading, what was measured is said to be of the page as it was opened, and nothing of the view after", async () => {
+  test("of a page that changes without loading it is said that nothing is known of how the view after came", async () => {
     const { said } = await looked("/app", clock(2.7), press("#go"), rest);
     assert.match(said.split("\n")[0]!, CHANGED);
-    assert.match(under(said, MAIN), saying(/: after SOON, within [^\n]* A text: "(?:button 'Go'|h1 'Pans')"/));
   });
 
   test("a page that drops what it was called with says no more than that; a link within the page is no other address", async () => {
@@ -493,45 +411,29 @@ describe("what a page does with its address, its script and its secrets", { conc
 
   test("a page that rewrites what measures it changes nothing of what is told, and cannot stop it", async () => {
     const { said } = await looked("/forges", (page) => page.waitForLoadState("load"), drawn);
-    assert.match(under(said, MAIN), saying(/: after LATE, over the limit of 2\.5 s\. A picture: "img 'A copper pan' in 'Offers'"/));
     assert.match(under(said, MOVED), /: 0\.\d{3}, over the limit of 0\.1\. /);
     // A form whose fields stand in the way of its own name is told without it.
     assert.match(under(said, MOVED), /\n {2}- something whose name cannot be read, 200px down /);
   });
 
-  test("what a password field holds is taken out of names and addresses before they are cut", async () => {
+  test("what a password field holds is taken out of names before they are cut", async () => {
     const { all, said } = await measured("/holds", [[wait(3)], [use("left_click", on(800, 20))], [wait(1)]]);
-    assert.match(under(said, MAIN), /"img 'b{50}\(not shown' in 'b{40}\(not shown'"/);
     assert.match(under(said, MOVED), /'b{40}\(not shown'/);
     assert.match(under(said, PRESS), /after a press of "button 'b{50}\(not shown'/);
     nothingKept(all);
-    // With no press to tell of there is room for the address as well.
-    const again = await measured("/holds", [[wait(3)]]);
-    assert.match(under(again.said, MAIN), /\(not shown'" \("\/wide\.png\?h=[[(]not shown[\])]"\); in the window/);
-    nothingKept(again.all);
   });
 
-  test("nor is half of it told where the other half stands in the place that an address names", async () => {
-    const { all, said } = await measured("/places", [[wait(3)]]);
-    assert.match(under(said, MAIN), /A picture: "img 'A copper pan'" \("\/wide\.png[^"]*"\)/);
-    for (const half of ["part-one", "two-three"]) assert.equal(all.includes(half), false, half);
-  });
-
-  test("what a password field holds is in nothing that was too long to be read whole, nor in the name of what was there first", async () => {
+  test("nor is it in a name that was too long to be read whole", async () => {
     const { all, said } = await measured("/cuts", [[wait(3)]]);
-    assert.match(under(said, MAIN), /A picture: "img[^\n]* \(its address is too long to be told\); in the window/);
+    assert.match(under(said, MOVED), /\n {2}- "section [^\n]*, 200px down /);
     nothingKept(all);
-    const slid = await measured("/holds-slides", [[wait(5)]]);
-    assert.match(under(slid.said, MAIN), /By 2\.5 s the largest thing drawn was "img 'b{50}\(not shown'", after /);
-    nothingKept(slid.all);
   });
 });
 
-describe("speed and movement in a whole run", { concurrency: 3 }, () => {
+describe("movement and presses in a whole run", { concurrency: 3 }, () => {
   test("what the run looks at, pictures and reads moves nothing, and does not end the watching", async () => {
     const { said } = await measured("/quick", [[use("screenshot"), use("zoom", { region: [0, 0, 300, 200] }), use("read_page"), use("find", { query: "Offers" }), use("get_page_text")], [wait(3)], [use("screenshot")]]);
     assert.match(said.split("\n")[0]!, / first \d+\.\d s, until now\.$/);
-    assert.match(under(said, MAIN), /, within the limit of 2\.5 s /);
     assert.match(under(said, MOVED), /: none recorded in that time\.$/);
     assert.match(under(said, PRESS), /: not measured: /);
   });
@@ -539,7 +441,6 @@ describe("speed and movement in a whole run", { concurrency: 3 }, () => {
   test("the run's first step of any kind ends it: a pointer that comes by, a scroll; and what the page's own script did before is told", async () => {
     const hovered = (await measured("/hovers", [[wait(3)], [use("hover", on(100, 60))], [wait(2)]])).said;
     assert.match(hovered.split("\n")[0]!, / first \d+\.\d s, until this run's first step on it\.$/);
-    assert.match(under(hovered, MAIN), saying(/: after SOON, within /));
     assert.match(under(hovered, MOVED), /: none recorded in that time\.$/);
     const scrolled = (await measured("/pushed", [[wait(3)], [use("scroll", { ...on(300, 300), scroll_direction: "down", scroll_amount: 1 })]])).said;
     assert.match(scrolled.split("\n")[0]!, /, until this run's first step on it\.$/);
@@ -549,8 +450,8 @@ describe("speed and movement in a whole run", { concurrency: 3 }, () => {
   test("a press by the run's own hand is timed, and the page it opened is another page", async () => {
     const slow = (await measured("/slow-press", [[wait(1)], [use("left_click", on(100, 90))], [wait(1)]])).said;
     assert.match(under(slow, PRESS), /: 1 of 1 took over 500 ms [^\n]*\n {2}- \d{3,4} ms after a press of "button 'Added' in 'Basket'"/);
-    const opened = (await measured("/opened-by", [[wait(1)], [use("left_click", on(60, 60))], [wait(5)]])).said;
-    assert.match(under(opened, MAIN), saying(/: after LATE, over the limit of 2\.5 s\. /));
+    const opened = (await measured("/opened-by", [[wait(1)], [use("left_click", on(60, 60))], [wait(3)]])).said;
+    assert.match(under(opened, MOVED), /, over the limit of 0\.1\. /);
     assert.match(under(opened, PRESS), /: not measured: /);
   });
 
@@ -560,7 +461,7 @@ describe("speed and movement in a whole run", { concurrency: 3 }, () => {
     const { all, said } = await measured("/asks", [[wait(3)], [use("left_click", on(100, 60))], [wait(1)]], { thirdPartyAssets: false });
     assert.match(all, /Requests THIS RUN refused/);
     for (const which of ["one", "two", "three"]) assert.match(all, new RegExp(`/${which}\\.png`));
-    assert.match(said.split("\n")[0]!, /This run refused 2 of the page's requests, which may have changed both\.$/);
+    assert.match(said.split("\n")[0]!, /This run refused 2 of the page's requests, which may have changed it\.$/);
     // What the site itself left without an answer is no refusal of the run's. A live connection that the run closed is one.
     assert.match(all, /\/dropped\.png": no answer/);
     assert.match((await measured("/live", [[wait(1)]])).said.split("\n")[0]!, / This run refused 1 of the page's requests, /);
@@ -570,96 +471,90 @@ describe("speed and movement in a whole run", { concurrency: 3 }, () => {
   });
 });
 
-describe("what is said of speed and movement, by the numbers", () => {
-  const how = { scrub: (words: string) => `"${words}"`, named: (address: string) => `"${address}"`, at: () => "in the window now at (640, 400)", refused: () => 0, phone: false };
+describe("what is said of movement and presses, by the numbers", () => {
+  const how = { scrub: (words: string) => `"${words}"`, at: () => "in the window now at (640, 400)", refused: () => 0, phone: false };
   const place = { top: 0, left: 0, width: 200, height: 100 };
-  const quiet: Speed = { now: 9_000, opened: 1_000_000, address: "https://site.test/", loaded: 800, elsewhere: false, main: { at: 900, picture: false, what: "p", place }, moved: { score: 0, full: false, list: [] }, pressed: { count: 0, slow: 0, some: 0, unsure: 0, full: false, list: [] } };
   const none = { count: 4, slow: 0, some: 0, unsure: 0, full: false, list: [] };
+  const quiet: Speed = { now: 9_000, opened: 1_000_000, address: "https://site.test/", loaded: 800, coming: false, elsewhere: false, moved: { score: 0, full: false, list: [] }, pressed: { ...none, count: 0 } };
+  const first = (more: Partial<Speed>, by: Partial<typeof how> = {}) => speedWords({ ...quiet, ...more }, { ...how, ...by }).split("\n")[0]!;
+  const moved = (more: Partial<Speed>) => under(speedWords({ ...quiet, ...more }, how), MOVED);
 
-  test("what cannot be read is said to be not measured, and nothing else", () => {
-    for (const none of [undefined, { now: "soon" }]) assert.equal(speedWords(none, how), "Speed and movement: not measured, for the page could not be read just now.");
-    const said = speedWords({ now: 9_000, opened: 1, address: "https://site.test/", loaded: 800, elsewhere: false }, how);
-    for (const begins of [MAIN, MOVED, PRESS]) assert.match(under(said, begins), /: not measured: the browser has no record of it, or not all of it\.$/);
+  test("what cannot be read is said to be not measured, and nothing is said of what it was measured by", () => {
+    for (const none of [undefined, { now: "soon" }]) assert.equal(speedWords(none, how), "Movement and answers to presses: not measured, for the page could not be read just now.");
+    const said = speedWords({ ...quiet, moved: undefined, pressed: undefined, loaded: 0, now: 20_000 }, { ...how, refused: () => 3 });
+    for (const begins of [MOVED, PRESS]) assert.match(under(said, begins), /: not measured: the browser has no record of it, or not all of it\.$/);
+    assert.match(said.split("\n")[0]!, / busier than a visitor's\.$/);
   });
 
   test("a number at the limit is within it, and one past it is over", () => {
-    const main = (at: number) => under(speedWords({ ...quiet, main: { ...quiet.main!, at } }, how), MAIN);
-    assert.match(main(2_504), /after 2\.50 s, within/);
-    assert.match(main(2_506), /after 2\.51 s, over/);
-    const moved = (score: number, full = false) => under(speedWords({ ...quiet, moved: { score, full, list: [] } }, how), MOVED);
-    assert.match(moved(0.1004), /: 0\.100, within the limit of 0\.1 for that time\.$/);
-    assert.match(moved(0.1006), /: 0\.101, over the limit of 0\.1\.$/);
-    assert.match(moved(0.0004), /: less than 0\.001, within the limit/);
-    assert.match(moved(0.05, true), /: at least 0\.050 \(the record is full\), so not held against the limit of 0\.1\.$/);
+    const by = (score: number, full = false, more: Partial<Speed> = {}) => moved({ moved: { score, full, list: [] }, ...more });
+    assert.match(by(0.1004), /: 0\.100, within the limit of 0\.1 for that time\.$/);
+    assert.match(by(0.1006), /: 0\.101, over the limit of 0\.1\.$/);
+    assert.match(by(0.0004), /: less than 0\.001, within the limit/);
+    assert.match(by(0.05, true), /: at least 0\.050 \(the record is full\), so not held against the limit of 0\.1\.$/);
+    // Watched for only a moment it may be over the limit, and is not said to be within.
+    assert.match(by(0.05, false, { now: 2_400 }), /: 0\.050 so far, watched too briefly to hold against the limit of 0\.1\.$/);
+    assert.match(by(0.2, false, { now: 2_400 }), /: 0\.200, over the limit of 0\.1\.$/);
   });
 
   test("a page that never ends loading is judged after 15 seconds, and what is still on its way is told", () => {
-    const first = (more: Partial<Speed>) => speedWords({ ...quiet, ...more }, how).split("\n")[0]!;
-    for (const more of [{ loaded: 0 }, { coming: "page" }] as const) assert.match(first({ ...more, now: 14_900 }), /^Speed and movement: not judged, for the page is still loading, 14\.9 s after /);
+    for (const more of [{ loaded: 0 }, { coming: true }]) assert.match(first({ ...more, now: 14_900 }), /^Movement and answers to presses: not judged, for the page is still loading, 14\.9 s after /);
     assert.match(first({ now: 15_100, loaded: 0 }), / Judged without what is still on its way: a frame, a script or another file\.$/);
-    assert.match(first({ now: 15_100, loaded: 0, coming: "window" }), / Judged without what is still on its way: a picture in the window\.$/);
-    assert.match(first({ now: 15_100, coming: "page" }), / Judged without what is still on its way: a picture\.$/);
-    assert.match(under(speedWords({ ...quiet, now: 15_100, loaded: 0 }, how), MAIN), /: after 0\.90 s, within the limit /);
+    assert.match(first({ now: 15_100, coming: true }), / Judged without what is still on its way: a picture\.$/);
+    assert.match(moved({ now: 15_100, loaded: 0 }), /: none recorded in that time\.$/);
   });
 
   test("a first step before the page had loaded leaves nothing to judge, unless it had had its 15 seconds", () => {
-    const main = (more: Partial<Speed>) => under(speedWords({ ...quiet, now: 30_000, ...more }, how), MAIN);
-    for (const more of [{ first: 700 }, { first: 14_000, loaded: 0 }, { first: 14_000, loaded: 16_000 }]) assert.match(main(more), /: not measured: this run's first step on the page came after \d+\.\d s, before it had loaded\.$/);
-    for (const more of [{ first: 900 }, { first: 15_500, loaded: 0 }, { first: 15_500, loaded: 16_000 }]) assert.match(main(more), /: after 0\.90 s/);
-    assert.match(speedWords({ ...quiet, now: 30_000, first: 15_500, loaded: 16_000 }, how).split("\n")[0]!, / It had not finished loading by then\.$/);
-  });
-
-  test("where all there is on record stands fixed or in a dialog it is said so, also where it was there before the main content", () => {
-    const main = (more: Partial<Speed>) => under(speedWords({ ...quiet, ...more }, how), MAIN);
-    assert.match(main({ main: undefined, aside: 120, drawn: true }), /: not measured: all that the browser has on record stands fixed in the window or in a dialog\.$/);
-    const late = { ...quiet.main!, at: 4_000 };
-    // With it there by the limit it is not known what else was, and nothing is said of a slow page.
-    assert.match(main({ main: late, aside: 120 }), /\. Left out: what came after 0\.12 s, fixed in the window or in a dialog\. Of anything smaller after it there is no record\.$/);
-    assert.match(main({ main: late, by: { at: 90, what: "p" }, aside: 120 }), /, after 0\.09 s: if the late one is [^.]* by then\.$/);
-    assert.match(main({ main: undefined, drawn: false, now: 1_500 }), /: none by then: [^.]* so far, watched too briefly to hold against the limit of 2\.5 s\.$/);
-    assert.match(main({ main: undefined, drawn: true }), /: not measured: the browser has no record of it/);
+    for (const more of [{ first: 700 }, { first: 14_000, loaded: 0 }, { first: 14_000, loaded: 16_000 }]) {
+      assert.match(moved({ now: 30_000, ...more }), /: not measured: this run's first step on the page came after \d+\.\d s, before it had loaded\.$/);
+      assert.match(first({ now: 30_000, ...more }), / busier than a visitor's\.$/);
+    }
+    for (const more of [{ first: 900 }, { first: 15_500, loaded: 0 }, { first: 15_500, loaded: 16_000 }]) assert.match(moved({ now: 30_000, ...more }), /: none recorded /);
+    assert.match(first({ now: 30_000, first: 15_500, loaded: 16_000 }), / It had not finished loading by then\.$/);
   });
 
   test("where the window's edge cuts what moved on both sides, how far it went is not known", () => {
-    const moved = (from: [number, number, number, number], to: [number, number, number, number]) => under(speedWords({ ...quiet, moved: { score: 0.2, full: false, list: [{ at: 600, from, to, moves: 1, what: "p" }] } }, how), MOVED).split("\n")[1];
-    assert.equal(moved([0, 0, 1_280, 720], [0, 0, 1_280, 720]), `  - "p", within the window (how far is not known) after 0.6 s.`);
-    assert.equal(moved([10, 0, 1_280, 710], [60, 0, 1_280, 660]), `  - "p", 50px down after 0.6 s.`);
+    const went = (from: [number, number, number, number], to: [number, number, number, number]) => moved({ moved: { score: 0.2, full: false, list: [{ at: 600, from, to, moves: 1, what: "p" }] } }).split("\n")[1];
+    assert.equal(went([0, 0, 1_280, 720], [0, 0, 1_280, 720]), `  - "p", within the window (how far is not known) after 0.6 s.`);
+    assert.equal(went([10, 0, 1_280, 710], [60, 0, 1_280, 660]), `  - "p", 50px down after 0.6 s.`);
   });
 
   test("of presses it is told how many were poor, how many past the lower limit, and of a full record that later ones are not judged", () => {
     const pressed = (more: Partial<typeof none>) => under(speedWords({ ...quiet, pressed: { ...none, ...more } }, how), PRESS);
     const UNTIL = "Timed until it next drew something, not until what was asked for came.";
-    assert.ok(pressed({}).endsWith(`: none of 4 took longer than the limit of 200 ms. ${UNTIL}`));
-    assert.ok(pressed({ some: 2 }).endsWith(`: none of 4 took over 500 ms (poor) by the page's own work. 2 took 200 to 500 ms: over the limit for good, but no fault by itself, for this run's machine may be slower or busier than a visitor's. ${UNTIL}`));
-    assert.ok(pressed({ count: 90, full: true }).endsWith(`: none of those recorded took longer than the limit of 200 ms. ${UNTIL} The browser's record is full: later ones are not judged.`));
+    assert.equal(pressed({}).split("(INP)")[1], `: none of 4 took longer than the limit of 200 ms. ${UNTIL}`);
+    assert.equal(pressed({ some: 2 }).split("(INP)")[1], `: none of 4 took over 500 ms (poor) by the page's own work. 2 took 200 to 500 ms: over the limit for good, but no fault by itself. ${UNTIL}`);
+    assert.equal(pressed({ count: 90, full: true }).split("(INP)")[1], `: none of those recorded took longer than the limit of 200 ms. ${UNTIL} The browser's record is full: later ones are not judged.`);
   });
 
-  test("of a phone it is said that a real one is slower, for this run's window is a phone's in its size alone", () => {
-    assert.match(speedWords(quiet, { ...how, phone: true }).split("\n")[0]!, / a visitor's times differ, and a real phone is mostly slower\. /);
-    assert.match(speedWords(quiet, how).split("\n")[0]!, / a visitor's times differ\. /);
+  test("the first line says of all of it, once, that this run's machine may be slower, and of a phone that a real one mostly is", () => {
+    const slow = { ...none, slow: 1, some: 1, list: [{ ms: 648, own: 640, key: false, what: "p" }] };
+    for (const more of [{}, { pressed: slow }]) assert.equal(speedWords({ ...quiet, ...more }, how).split("may be slower or busier than a visitor's").length, 2);
+    assert.match(first({}), / Timed on this run's machine, which may be slower or busier than a visitor's\. /);
+    assert.match(first({}, { phone: true }), / which may be slower or busier than a visitor's \(a real phone is mostly slower\)\. /);
   });
 
   test("it never takes more than its room, with every word as long as can be, and no line is cut in two", () => {
     const what = "x".repeat(200);
-    const address = "y".repeat(200);
     const most: Speed = {
-      ...quiet, first: 8_000, elsewhere: true, coming: "window", main: { at: 3_000, picture: true, what, address, place }, by: { at: 1_000, what }, aside: 2_000,
+      ...quiet, first: 8_000, elsewhere: true, coming: true,
       moved: { score: 12.345, full: true, list: Array.from({ length: 3 }, () => ({ at: 1_234, what, place, from: [0, 0, 9, 9], to: [12_345, 0, 9, 9], moves: 150 })) },
       pressed: { count: 1_234, slow: 123, some: 123, unsure: 123, full: true, list: Array.from({ length: 3 }, () => ({ ms: 12_345, own: 12_345, key: false, what })) },
     };
-    const [full, far] = [{ ...how, phone: true, refused: () => 1_234 }, "12345678px down the page (to the side of the window)"];
-    for (const more of [{}, { by: undefined }, { by: undefined, aside: undefined }, { aside: 3_500 }, { first: 18_000, now: 20_000, loaded: 19_000, coming: undefined }] as Partial<Speed>[]) {
-      const said = speedWords({ ...most, ...more }, { ...full, at: () => far });
-      assert.ok(said.length <= MOST_OF_SPEED, `${said.length}:\n${said}`);
-      for (const line of said.split("\n")) assert.match(line, /[.:]$/, "no line is cut in two");
-      assert.match(under(said, MAIN), /: after 3\.00 s, over the limit of 2\.5 s/);
-      assert.match(under(said, MOVED), /: at least 12\.345 [^\n]*, over the limit of 0\.1/);
-      assert.match(under(said, PRESS), /: 123 of 1234 took over 500 ms/);
-    }
-    // With names as long as they come, what moved most and what answered worst are told before where the main content is.
+    const said = speedWords(most, { ...how, phone: true, refused: () => 1_234, at: () => "12345678px down the page (to the side of the window)" });
+    assert.ok(said.length <= MOST_OF_SPEED, `${said.length}:\n${said}`);
+    for (const line of said.split("\n")) assert.match(line, /[.:]$/, "no line is cut in two");
+    assert.match(under(said, MOVED), /: at least 12\.345 [^\n]*, over the limit of 0\.1/);
+    assert.match(under(said, PRESS), /: 123 of 1234 took over 500 ms[^\n]* Others are not judged\. The slowest:\n {2}- 12345 ms after a press of "x{200}"/);
+    // Where things are goes before what they are.
+    const tight = speedWords({ ...quiet, moved: most.moved, pressed: { ...most.pressed!, unsure: 0, full: false } }, { ...how, at: () => "12345678px down the page (to the side of the window)" });
+    assert.match(under(tight, MOVED), /\n {2}- "x{200}", [^\n;]*\.$/);
+    assert.match(under(tight, PRESS), /\n {2}- 12345 ms after a press of "x{200}"/);
+    // With names as long as they come, what moved most and what answered worst are both told, and where it is.
     const long = "x".repeat(130);
-    const usual = speedWords({ ...quiet, main: { ...most.main!, what: long }, moved: { score: 0.3, full: false, list: most.moved!.list.map((one) => ({ ...one, what: long })) }, pressed: { count: 3, slow: 3, some: 0, unsure: 0, full: false, list: most.pressed!.list.map((one) => ({ ...one, what: long })) } }, how);
-    assert.ok(usual.length <= MOST_OF_SPEED);
-    for (const begins of [MOVED, PRESS]) assert.equal(under(usual, begins).split("\n").length, 2, usual);
+    const usual = speedWords({ ...quiet, moved: { score: 0.3, full: false, list: most.moved!.list.map((one) => ({ ...one, what: long })) }, pressed: { count: 3, slow: 3, some: 0, unsure: 0, full: false, list: most.pressed!.list.map((one) => ({ ...one, what: long })) } }, how);
+    assert.ok(usual.length <= MOST_OF_SPEED, usual);
+    for (const begins of [MOVED, PRESS]) assert.ok(under(usual, begins).split("\n").length >= 2, usual);
+    assert.match(under(usual, MOVED), /; in the window now at /);
   });
 });
