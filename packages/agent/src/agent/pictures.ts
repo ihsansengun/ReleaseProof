@@ -1,0 +1,278 @@
+// What code measures of the pictures a page did load: whether one is drawn out of its own shape, has far more bytes
+// than its size on the screen needs, or has no description for someone who cannot see it. A picture of the window shows
+// nothing of the last two, and the first is easily missed. Pictures that did not load are told by `probes.ts`.
+//
+// It gives places to look, by rough rules, and is silent where a site most likely means what it does: a picture cut to
+// its frame, decoration, an icon, a stand-in for a picture to come. What it could not judge it counts and names, so
+// that nothing is taken as well for not being listed.
+import { z } from "zod";
+import type { Place } from "./probes.ts";
+
+/** What reads the page first hands on (`measure` in `probes.ts`), so that each thing is named and placed alike. */
+export type Hands = {
+  nameOf: (element: Element) => string;
+  whereOf: (element: Element) => string;
+  placeOf: (box: DOMRect) => Place;
+  shownAt: (element: Element) => boolean;
+};
+
+/** What a picture's file is, by what the website says of it: drawn from lines (SVG), where neither its size nor its bytes say what those of a photo do; moving (GIF), where its bytes do not; of a kind that may move or not (WebP, AVIF); or any other. */
+export type Kind = "lines" | "moving" | "may move" | "still";
+/** A picture the browser was brought, by the address the page asked for, without its fragment: the bytes it took to send, and its kind. */
+export type Brought = [address: string, bytes: number, kind: Kind];
+
+/** Why a picture was not judged by one of the three. */
+const LEFT = {
+  meant: "out of shape where that is often meant (decoration, or a stand-in for a picture to come)",
+  away: "not loaded",
+  lines: "drawn from lines (SVG)",
+  unclear: "whose size the browser does not give, or too roughly",
+  moving: "that may move (GIF)",
+  inline: "written into the page itself or made by its script",
+  unknown: "whose bytes this run does not know",
+  small: "small enough to be icons (48px or less each way)",
+  other: "used as a button, or drawn in the page itself",
+} as const;
+const REASONS = Object.keys(LEFT) as (keyof typeof LEFT)[];
+
+const Num = z.number().finite();
+const Size = z.tuple([Num, Num]);
+const Left = z.partialRecord(z.enum(REASONS), Num);
+/** `what`: what the page is said to say of it, two of its texts at most, uncut (`told` in `probes.ts`). `address`: of the web, whole, or `TOO_LONG`; none where it is written into the page. */
+const Picture = z.object({ what: z.string().max(5_000), address: z.string().max(2_000), place: z.object({ top: Num, left: Num, width: Num, height: Num }) });
+/** `file`: the size of its file, where the browser gives that. */
+const Drawn = Picture.extend({ drawn: Size, file: Size.optional() });
+/**
+ * What may be measured, and no more: read again outside the page before any of it is used. Of each of the three: how
+ * many were judged by it, how many of these are off, the first of those, and how many were not judged, by reason.
+ */
+const PicturesRead = z.object({
+  count: Num,
+  /** Whether every picture was looked at. */
+  whole: z.boolean(),
+  /** `high`: how high it would be in its own shape, at the width it is drawn at. */
+  shape: z.object({ judged: Num, off: Num, list: z.array(Drawn.extend({ high: Num })).max(5), left: Left }),
+  weight: z.object({ judged: Num, off: Num, list: z.array(Drawn.extend({ bytes: Num, mayMove: z.boolean() })).max(5), left: Left }),
+  /** `byFile`: it is described, and by a file's name alone. */
+  description: z.object({ judged: Num, off: Num, list: z.array(Picture.extend({ byFile: z.boolean() })).max(5), left: Left }),
+});
+export type Pictures = z.infer<typeof PicturesRead>;
+
+/** Told in the place of an address that is too long. No address reads so. */
+const TOO_LONG = "too long";
+
+/**
+ * Measures the pictures of the page as it is now. Runs in the page, in the run's own world of script (`measuredApart`
+ * in `probes.ts`), so it uses nothing from outside itself, and changes nothing there. How many it looks at is bounded,
+ * and so is the time it takes.
+ */
+export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, brought: readonly Brought[], phone: boolean): Pictures => {
+  const until = performance.now() + 400;
+  /** The most that are looked at, and the most of each kind that are handed on. */
+  const [MOST, LISTED] = [2_000, 5];
+  /** An icon is no larger than this, each way. */
+  const ICON = 48;
+  /** Fewer bytes than these are never too many. More are where they are over so many for each dot, which is more than a photo takes that is saved with care. */
+  const [HEAVY, BYTES_A_DOT] = [200_000, 0.3];
+  // Dense screens need more dots than this run's window has: two each way are allowed for, three on a phone, or its own where it has more.
+  const dots = Math.max(phone ? 3 : 2, devicePixelRatio) ** 2;
+
+  const known = new Map(brought.map(([address, bytes, kind]) => [address, { bytes, kind }]));
+  const shape: Pictures["shape"] = { judged: 0, off: 0, list: [], left: {} };
+  const weight: Pictures["weight"] = { judged: 0, off: 0, list: [], left: {} };
+  const description: Pictures["description"] = { judged: 0, off: 0, list: [], left: {} };
+  const leave = (why: keyof Pictures["shape"]["left"], ...of: { left: Pictures["shape"]["left"] }[]): void => {
+    for (const { left } of of) left[why] = (left[why] ?? 0) + 1;
+  };
+
+  /** The address a picture was asked for by, whole, with its fragment. */
+  const addressOf = (element: Element): string => (element instanceof HTMLImageElement && element.currentSrc) || String((element as Partial<HTMLInputElement>).src || "");
+  /** What is told of one. Its address is never cut: a secret in it that is cut in two is not known again where secrets are taken out. One that is too long is not told. */
+  const pictureOf = (element: Element) => {
+    const address = addressOf(element);
+    return { what: `${nameOf(element)}${whereOf(element)}`, address: !/^https?:/i.test(address) ? "" : address.length <= 2_000 ? address : "too long", place: placeOf(element.getBoundingClientRect()) };
+  };
+
+  /** Whether words are a file's name and nothing more: they end as one does, or the file's own name begins with them and they read as one that a camera or a program gave. */
+  const isFileName = (words: string, address: string): boolean => {
+    if (/^\S+\.(?:jpe?g|png|gif|webp|avif|svg|bmp|tiff?|heic)$/i.test(words)) return true;
+    let file = "";
+    try {
+      file = decodeURIComponent(new URL(address).pathname.split("/").pop()!);
+    } catch {
+      return false;
+    }
+    return file.startsWith(words) && (words.includes("_") || /^(?:img|dscn?|pxl|image|photo|picture|screenshot)[- ]?\d+$/i.test(words));
+  };
+  /** What is wrong with how a picture is described to someone who cannot see it (WCAG 1.1.1), if anything is: it has a name, from wherever a browser takes one, or says that it is decoration. */
+  const undescribed = (element: Element, address: string): "none" | "by file" | undefined => {
+    const says = (name: string) => (element.getAttribute(name) ?? "").trim();
+    if (says("aria-labelledby").split(/\s+/, 20).some((id) => id !== "" && /\S/.test(`${document.getElementById(id)?.textContent ?? ""}${document.getElementById(id)?.getAttribute("aria-label") ?? ""}`))) return undefined;
+    const button = element instanceof HTMLInputElement;
+    const picture = element instanceof HTMLImageElement;
+    const name = says("aria-label") || (picture || button ? says("alt") : "") || says("title");
+    if (name !== "") return isFileName(name, address) ? "by file" : undefined;
+    // A button does something, so it is no decoration, whatever it says.
+    if (button) return Array.from(element.labels ?? []).some((label) => /\S/.test(label.textContent ?? "")) ? undefined : "none";
+    if ((picture && element.hasAttribute("alt")) || /^(?:none|presentation)$/i.test(says("role"))) return undefined;
+    return element instanceof SVGElement && /\S/.test(element.querySelector(":scope > title")?.textContent ?? "") ? undefined : "none";
+  };
+
+  /** How much larger or smaller the page draws a picture than its own size says: by its zoom, and by the scale of it and of all it stands in. How it is turned is no part of that, nor is the room around it. */
+  const scaledBy = (image: Element): number => {
+    let by = (image as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
+    for (let at: Element | null = image; at; at = at.parentElement) {
+      const { transform, scale } = getComputedStyle(at);
+      const { a, b, c, d } = new DOMMatrix(transform === "none" ? "" : transform);
+      const [x = 1, y = x] = scale === "none" ? [] : scale.split(" ").map(Number);
+      by *= Math.sqrt(Math.abs((a * d - b * c) * x * y));
+    }
+    return by;
+  };
+
+  /** Each file that may be too heavy, where it is drawn at its largest. `drawn`: the room it takes on the screen. `room`: how many dots of the page all of the picture takes at that size, also what is cut off. */
+  const weighty = new Map<string, { image: HTMLImageElement; drawn: [number, number]; file: { file?: [number, number] }; room: number }>();
+  const all = document.querySelectorAll('img, input[type="image" i], [role="img" i]');
+  let count = 0;
+  let whole = all.length <= MOST;
+  for (const element of Array.from(all).slice(0, MOST)) {
+    if (performance.now() >= until) {
+      whole = false;
+      break;
+    }
+    const box = element.getBoundingClientRect();
+    // Smaller than anything a visitor would look at: a counting picture, a spacer.
+    if (box.width < 8 || box.height < 8 || !shownAt(element)) continue;
+    count += 1;
+    const image = element instanceof HTMLImageElement ? element : undefined;
+    // Without its fragment, which is asked of no website.
+    const address = addressOf(element).split("#", 1)[0]!;
+    const small = box.width <= ICON && box.height <= ICON;
+
+    if (small && !(element instanceof HTMLInputElement)) leave("small", description);
+    else {
+      description.judged += 1;
+      const wrong = undescribed(element, address);
+      if (wrong) {
+        description.off += 1;
+        if (description.list.length < LISTED) description.list.push({ ...pictureOf(element), byFile: wrong === "by file" });
+      }
+    }
+
+    if (!image) {
+      leave("other", shape, weight);
+      continue;
+    }
+    const { naturalWidth: wide, naturalHeight: high } = image;
+    if (!image.complete || wide === 0 || high === 0) {
+      leave("away", shape, weight);
+      continue;
+    }
+    const inline = !/^https?:/i.test(address);
+    const file = inline ? undefined : known.get(address);
+    const kind = /^data:image\/svg/i.test(address) || (!inline && /\.svg$/i.test(address.split("?", 1)[0]!)) ? "lines" : /^data:image\/gif/i.test(address) || (!inline && /\.gif$/i.test(address.split("?", 1)[0]!)) ? "moving" : file?.kind;
+    if (kind === "lines") {
+      leave("lines", shape, weight);
+      continue;
+    }
+    const style = getComputedStyle(image);
+    /** The room the picture is drawn in: without borders and padding, and as it is before the page turns it or scales it. */
+    const inner = (side: "width" | "height", ends: readonly string[]): number =>
+      parseFloat(style[side]) - (style.boxSizing === "border-box" ? ends.reduce((sum, end) => sum + parseFloat(style.getPropertyValue(`padding-${end}`)) + parseFloat(style.getPropertyValue(`border-${end}-width`)), 0) : 0);
+    const drawn: [number, number] = [inner("width", ["left", "right"]), inner("height", ["top", "bottom"])];
+    if (!(drawn[0] > 0 && drawn[1] > 0)) {
+      leave("unclear", shape, weight);
+      continue;
+    }
+    // Of a picture that the page offers in several sizes the browser gives the size it is meant to be drawn at, in whole dots, and not the file's.
+    const offered = image.srcset !== "" || (image.parentElement instanceof HTMLPictureElement && image.parentElement.querySelector("source[srcset]") !== null);
+    const size: { file?: [number, number] } = offered ? {} : { file: [wide, high] };
+
+    // Clearly another shape: more than a tenth off, and more than a few pixels, on the side that is off.
+    const off = (is: number, meant: number) => Math.abs(is - meant) > 4 && Math.abs(is - meant) > 0.1 * Math.max(is, meant);
+    const own = (drawn[0] * high) / wide;
+    if (small) leave("small", shape);
+    else if (offered && Math.min(wide, high) < 16) leave("unclear", shape);
+    else if (style.objectFit !== "fill" || !off(drawn[1], own) || !off(drawn[0], (drawn[1] * wide) / high)) shape.judged += 1;
+    // A line or a wash that is stretched over its place, and a small or blurred stand-in until the picture comes.
+    else if (image.getAttribute("alt")?.trim() === "" || /^(?:none|presentation)$/i.test(image.getAttribute("role") ?? "") || Math.min(wide, high) < 16 || (drawn[0] >= 4 * wide && drawn[1] >= 4 * high) || style.filter.includes("blur")) leave("meant", shape);
+    else {
+      shape.judged += 1;
+      shape.off += 1;
+      if (shape.list.length < LISTED) {
+        const by = scaledBy(image);
+        shape.list.push({ ...pictureOf(image), drawn: [drawn[0] * by, drawn[1] * by], ...size, high: own * by });
+      }
+    }
+
+    if (kind === "moving") leave("moving", weight);
+    else if (inline) leave("inline", weight);
+    else if (!file) leave("unknown", weight);
+    else {
+      weight.judged += 1;
+      if (file.bytes <= HEAVY) continue;
+      const scale = style.objectFit === "cover" ? Math.max(drawn[0] / wide, drawn[1] / high) : style.objectFit === "none" ? 1 : undefined;
+      // Where the page draws it larger yet, it needs the dots of that; where smaller, it may be made to grow.
+      const by = scaledBy(image);
+      const room = (scale === undefined ? drawn[0] * drawn[1] : wide * high * scale ** 2) * Math.max(1, by) ** 2;
+      if (room > (weighty.get(address)?.room ?? 0)) weighty.set(address, { image, drawn: [drawn[0] * by, drawn[1] * by], file: size, room });
+    }
+  }
+
+  const heavy = Array.from(weighty, ([address, one]) => ({ address, ...one, ...known.get(address)! })).filter((one) => one.bytes > one.room * dots * BYTES_A_DOT).sort((one, other) => other.bytes - one.bytes);
+  weight.off = heavy.length;
+  weight.list = heavy.slice(0, LISTED).map(({ image, drawn, file, bytes, kind }) => ({ ...pictureOf(image), drawn, ...file, bytes, mayMove: kind === "may move" }));
+  return { count, whole, shape, weight, description };
+};
+
+/** Room for all of it, in characters: beside the room of what is told of the page already, and never out of that. */
+export const MOST_OF_PICTURES = 3_000;
+
+/**
+ * What was measured, in words for the agent. `scrub` and `named` set words and addresses of the page's in quotes, with
+ * every secret taken out, and `at` says where on the page something is.
+ */
+export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: (words: string) => string; named: (address: string) => string; at: (place: Place) => string }): string {
+  const read = PicturesRead.safeParse(measured);
+  if (!read.success) return "Pictures measured for shape, weight and description: none, for they could not be measured just now.";
+  const { count, whole, shape, weight, description } = read.data;
+  const head = `Pictures measured for shape, weight and description: ${count === 0 ? (whole ? "none on this page" : "none of those it got to") : count}${whole ? "" : ", and not all of this page's: measuring stopped at its limit of time or number"}. (Places to look at too. Not looked at: any not shown now, any less than 8px wide or high, pictures set as a background, any inside a frame or a component of its own, any marked as hidden from screen readers, and drawings (svg) that do not say they are a picture.)`;
+  if (count === 0) return head;
+
+  const size = ([wide, high]: readonly [number, number]) => `${Math.round(wide)}×${Math.round(high)}px`;
+  const of = ({ what, address }: z.infer<typeof Picture>) => `${scrub(what)}${address === TOO_LONG ? " (its address is too long to be told)" : address === "" ? "" : ` (${named(address)})`}`;
+  const parts = [
+    {
+      ...shape,
+      heading: "Pictures drawn out of their own shape (squeezed or stretched by more than a tenth, by this run's own rough rule)",
+      list: shape.list.map((one) => `${of(one)} is drawn at ${size(one.drawn)}${one.file ? `, and its file is ${size(one.file)}` : ""}: at that width it would be ${Math.round(one.high)}px high; ${at(one.place)}.`),
+    },
+    {
+      ...weight,
+      heading: "Pictures with far more bytes than their size on the screen needs, also on a dense screen (by this run's own rough rule)",
+      list: weight.list.map((one) => `${of(one)}: ${Math.round(one.bytes / 1_000).toLocaleString("en-GB")} kB, drawn at ${size(one.drawn)}${one.file ? `, from a file of ${size(one.file)}` : ""}${one.mayMove ? " (of a kind that may move, which takes more: look whether it does)" : ""}; ${at(one.place)}.`),
+    },
+    {
+      ...description,
+      heading: "Pictures with no description for someone who cannot see them (WCAG 1.1.1; an empty alt says that a picture is decoration, and is not listed)",
+      list: description.list.map((one) => `${of(one)}: ${one.byFile ? "described by a file's name alone" : "no alt text and no other name"}; ${at(one.place)}.`),
+    },
+  ];
+  // None is said to be well that was not judged, so each goes with how many were, and with why the others were not.
+  const said = () => [head, ...parts.map(({ heading, judged, off, list, left }) => {
+    const others = REASONS.flatMap((why) => (left[why] ? [`${left[why]} ${LEFT[why]}`] : []));
+    return [
+      `${heading}:`,
+      ...list.map((line) => `- ${line}`),
+      ...(off === 0 ? [judged === 0 ? "- none was judged." : `- none found (${judged} judged).`] : off > list.length ? [`- ${list.length > 0 ? "and " : ""}${off - list.length} more.`] : []),
+      ...(others.length > 0 ? [`- not judged: ${others.join(", ")}.`] : []),
+    ].join("\n");
+  })].join("\n\n");
+  // The longest list gives way first, from its end.
+  while (said().length > MOST_OF_PICTURES) {
+    const longest = parts.reduce((one, other) => (other.list.length > one.list.length ? other : one));
+    if (longest.list.length === 0) break;
+    longest.list.pop();
+  }
+  return said();
+}

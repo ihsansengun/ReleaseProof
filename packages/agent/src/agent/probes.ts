@@ -1,5 +1,6 @@
 // What code measures of a page for the agent: pictures that did not load, text drawn over other text, a page wider
-// than its window, text that reads like a failure, and the requests and console errors behind them. The agent looks
+// than its window, text that reads like a failure, and the requests and console errors behind them. The shape, the
+// weight and the description of the pictures that did load are measured in the same go (`pictures.ts`). The agent looks
 // with its own eyes too; these are the things a look can miss, or cannot tell the cause of.
 //
 // Everything here is read from what the page renders and from the requests the browser made. Nothing in the page is
@@ -10,6 +11,7 @@ import { firstOf, MARKS, refusalKey, type RefusalWeight, unwrapped } from "../ex
 import type { Session } from "../execute/tools.ts";
 import { z } from "zod";
 import { pageWords, quoted, shownAddress, type TakenOut } from "./browser.ts";
+import { type Brought, type Kind, measurePictures, type Pictures, picturesWords } from "./pictures.ts";
 
 /** A request the browser made that brought nothing back. `method` and `whole`: how it was sent and its whole address, for telling whether this run refused it. Never shown. `on`: the window's address as it was asked for; none for the window's own page, which is no other page's. */
 export type FailedRequest = { address: string; method: string; whole: string; kind: string; status?: number; count: number; on: string[] };
@@ -88,18 +90,22 @@ export type Watch = {
   picturesUnanswered: Set<string>;
   /** Every request the website itself answered with an error, as its method and whole address. Never shown. */
   answeredBadly: Set<string>;
+  /** The pictures the browser was brought, by the whole address the page asked for: the bytes each took to send, and what kind of file it is. Never shown. */
+  pictures: Map<string, { bytes: number; kind: Kind }>;
   stop: () => void;
 };
 
 const MOST_KEPT = 80;
 /** How much of a line of the console is kept. Far more than is told of it (`inspect`): it is cut to that once secrets are taken out. */
 const MOST_OF_A_LINE = 2_000;
+/** As much is read of a text in the page (`measure`). The end of one that was cut there is not told: a value cut in two is not known again, whatever is taken out before it. */
+const [MOST_OF_A_TEXT, UNSURE_END] = [2_000, 1_000];
 const MOST_KEYS = 5_000;
 
 /** Starts noting failed requests and console errors of a session. Stopped when the test ends. */
 export function watch(session: Session): Watch {
   const origin = new URL(session.baseUrl).origin;
-  const kept: Watch = { failed: [], failedKeys: new Set(), console: [], removedFeatureErrors: 0, brokenPictures: new Set(), picturesUnanswered: new Set(), answeredBadly: new Set(), stop: () => undefined };
+  const kept: Watch = { failed: [], failedKeys: new Set(), console: [], removedFeatureErrors: 0, brokenPictures: new Set(), picturesUnanswered: new Set(), answeredBadly: new Set(), pictures: new Map(), stop: () => undefined };
   const shown = (address: string): string => {
     try {
       const url = new URL(shownAddress(address));
@@ -154,6 +160,20 @@ export function watch(session: Session): Watch {
     }
     note({ address: shown(request.url()), method: request.method(), whole: request.url(), kind: request.resourceType() }, pageOf(request));
   };
+  const onFinished = (request: Request): void => {
+    if (request.resourceType() !== "image" || kept.pictures.size >= MOST_KEYS) return;
+    // A page knows a picture by the address it asked for, also where the website sent the browser on to another.
+    const address = whole(firstOf(request).url());
+    void Promise.all([request.response(), request.sizes()]).then(
+      ([response, { responseBodySize: bytes }]) => {
+        const [, type] = /^image\/(svg|gif|webp|avif)/i.exec(response?.headers()["content-type"] ?? "") ?? [];
+        const kinds: Record<string, Kind> = { svg: "lines", gif: "moving", webp: "may move", avif: "may move" };
+        // One the browser had already counts no bytes when it is used again: what it took the first time stays.
+        if (response?.ok() && bytes > 0) kept.pictures.set(address, { bytes, kind: kinds[type?.toLowerCase() ?? ""] ?? "still" });
+      },
+      () => undefined,
+    );
+  };
   const said = (words: string, removed = false): void => {
     const line = session.vault.scrub(words.replace(MARKS, " ").replace(/\s+/g, " ").trim()).replace(/https?:\/\/[^\s)'"]+/g, (address) => shown(address)).slice(0, MOST_OF_A_LINE);
     if (line === "") return;
@@ -184,19 +204,21 @@ export function watch(session: Session): Watch {
   session.context.on("request", onRequest);
   session.context.on("response", onResponse);
   session.context.on("requestfailed", onFailed);
+  session.context.on("requestfinished", onFinished);
   session.page.on("console", onConsole);
   session.page.on("pageerror", onError);
   kept.stop = () => {
     session.context.off("request", onRequest);
     session.context.off("response", onResponse);
     session.context.off("requestfailed", onFailed);
+    session.context.off("requestfinished", onFinished);
     session.page.off("console", onConsole);
     session.page.off("pageerror", onError);
   };
   return kept;
 }
 
-type Place = { top: number; left: number; width: number; height: number };
+export type Place = { top: number; left: number; width: number; height: number };
 type Measured = {
   page: { width: number; height: number; windowWidth: number; windowHeight: number; top: number; /** Whether the page has a viewport tag. */ saysWidth: boolean };
   pictures: { name: string; address: string; place: Place; why: "did not load" | "has not loaded yet" }[];
@@ -207,13 +229,16 @@ type Measured = {
   wide?: { by: number; widest: { what: string; place: Place }[] };
   errors: { words: string; place: Place }[];
   empty: { what: string; place: Place }[];
+  /** What `pictures.ts` adds. Read again by itself (`picturesWords`), so that nothing in it takes the rest away. */
+  pictured?: unknown;
 };
 
 /**
- * Reads the rendered page. Run in the page, with nothing passed in but the addresses of pictures the browser saw
- * fail, and changes nothing there.
+ * Reads the rendered page. Run in the page, with nothing passed in but what the browser saw of the page's pictures
+ * (the addresses of those that failed, and what those it was brought are) and the code that measures these, and changes
+ * nothing there.
  */
-const measure = (broken: string[]): Measured => {
+const measure = (broken: string[], brought: Brought[], phone: boolean, loaded: typeof measurePictures): Measured => {
   const failed = new Set(broken);
   const squash = (words: string | null | undefined, most: number) => (words ?? "").replace(/[\s\u0001-\u0003]+/g, " ").trim().slice(0, most);
   // Words of the page's for the answer: with the length they are told in beside them, and not cut to it here, where it
@@ -240,15 +265,30 @@ const measure = (broken: string[]): Measured => {
     }
     return false;
   };
+  /** The words in an element, without those of a script or a style in it, which nobody sees. Then as many as are read of a text (`told`), and none where they lie in more pieces than any name has. */
+  const wordsOf = (element: Element): string => {
+    // Asked past the element: a form has its fields by their names, and one may be named as this is.
+    if (!Element.prototype.querySelector.call(element, "script, style, noscript")) return element.textContent ?? "";
+    const walk = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => (/^(?:script|style|noscript)$/i.test(node.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+    let words = "";
+    for (let node = walk.nextNode(), pieces = 0; node && words.length < 2_100; node = walk.nextNode()) {
+      if (++pieces > 5_000) return "";
+      const more = node instanceof Text ? node.data.replace(/[\s\u0001-\u0003]+/g, " ") : "";
+      words += words.endsWith(" ") ? more.trimStart() : more;
+    }
+    return words;
+  };
   const nameOf = (element: Element): string => {
     const label = element.getAttribute("aria-label") ?? element.getAttribute("alt") ?? element.getAttribute("title");
     if (label) return `${tagOf(element)} "${told(label, 60)}"`;
-    return squash(element.textContent, 60) ? `${tagOf(element)} "${told(element.textContent, 60)}"` : tagOf(element);
+    const words = wordsOf(element);
+    return squash(words, 60) ? `${tagOf(element)} "${told(words, 60)}"` : tagOf(element);
   };
   const whereOf = (element: Element): string => {
     const section = element.closest("section, article, header, footer, nav, aside, main, [role=dialog], dialog");
     const heading = section?.querySelector("h1, h2, h3, h4");
-    return heading ? ` in "${told(heading.textContent, 50)}"` : "";
+    const words = heading ? wordsOf(heading) : "";
+    return /\S/.test(words) ? ` in "${told(words, 50)}"` : "";
   };
 
   const all = Array.from(document.querySelectorAll("body *")).slice(0, 6_000);
@@ -347,7 +387,7 @@ const measure = (broken: string[]): Measured => {
   let wide: Measured["wide"];
   const by = Math.round(document.documentElement.scrollWidth - windowWidth);
   if (by > 1) {
-    const widest: { what: string; place: Place; right: number }[] = [];
+    const widest: { element: Element; place: Place; right: number }[] = [];
     for (const element of all) {
       const box = element.getBoundingClientRect();
       if (box.right + window.scrollX <= windowWidth + 1 || box.width === 0 || !shownAt(element)) continue;
@@ -359,10 +399,10 @@ const measure = (broken: string[]): Measured => {
           break;
         }
       }
-      if (!clipped) widest.push({ what: `${nameOf(element)}${whereOf(element)}`, place: placeOf(box), right: box.right + window.scrollX });
+      if (!clipped) widest.push({ element, place: placeOf(box), right: box.right + window.scrollX });
     }
     widest.sort((one, other) => other.right - one.right);
-    wide = { by, widest: widest.slice(0, 3).map(({ what, place }) => ({ what, place })) };
+    wide = { by, widest: widest.slice(0, 3).map(({ element, place }) => ({ what: `${nameOf(element)}${whereOf(element)}`, place })) };
   }
 
   // Words a page shows when something behind it failed, or when a template was never filled in.
@@ -397,6 +437,13 @@ const measure = (broken: string[]): Measured => {
     } else if (heading !== "" && own.length <= heading.length + 2 && !media && region.tagName !== "UL" && region.tagName !== "OL") empty.push({ what: `the section "${told(title, 60)}" has a heading and nothing else`, place: placeOf(box) });
   }
 
+  let pictured: Pictures | undefined;
+  try {
+    pictured = loaded({ nameOf, whereOf, placeOf, shownAt }, brought, phone);
+  } catch {
+    // Said as not measured: what is above stands without it.
+  }
+
   return {
     page: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight, windowWidth, windowHeight: window.innerHeight, top: Math.round(window.scrollY), saysWidth: document.querySelector('meta[name="viewport" i]') !== null },
     pictures,
@@ -407,6 +454,7 @@ const measure = (broken: string[]): Measured => {
     ...(wide ? { wide } : {}),
     errors,
     empty,
+    ...(pictured ? { pictured } : {}),
   };
 };
 
@@ -436,6 +484,7 @@ const MeasuredRead = z.object({
   wide: z.object({ by: z.number().finite(), widest: z.array(z.object({ what: Told, place: PlaceRead })).max(50) }).optional(),
   errors: z.array(z.object({ words: Told, place: PlaceRead })).max(500),
   empty: z.array(z.object({ what: Told, place: PlaceRead })).max(500),
+  pictured: z.unknown().optional(),
 });
 
 /**
@@ -475,7 +524,8 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   let measured: Measured;
   try {
     // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
-    measured = await measuredApart(session, `(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}); })()`);
+    const brought: Brought[] = Array.from(watched.pictures, ([address, { bytes, kind }]) => [address, bytes, kind]);
+    measured = await measuredApart(session, `(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}, ${JSON.stringify(brought)}, ${session.phone === true}, ${measurePictures.toString()}); })()`);
   } catch (error) {
     if (process.env.RELEASEPROOF_DEBUG === "on") console.error(error);
     return "The page could not be measured just now (it may be loading). Try again after it settles.";
@@ -488,8 +538,8 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   const scrub = (words: string) => quoted(takenOut(settled(words)));
   /** The same for an address, which was not measured inside the page: marks in it are the page's own, and go as every character does that is not seen. */
   const named = (address: string) => quoted(takenOut(address));
-  /** The texts of the page in what was measured, each cut to the length it is told in (`told`) once secrets are taken out of it. */
-  const settled = (words: string) => unwrapped(words, (one, most) => takenOut(one).slice(0, most));
+  /** The texts of the page in what was measured, each cut to the length it is told in (`told`) once secrets are taken out of it, and without the end of one that was cut before. */
+  const settled = (words: string) => unwrapped(words, (one, most) => (one.length < MOST_OF_A_TEXT ? takenOut(one) : takenOut(one).slice(0, -UNSURE_END)).slice(0, most));
   /**
    * Lines under the pages the window was on as each came, since the page measured here may be another: each page is
    * named once, over all that is of it, so its name takes no room from the lines. A line of no other page (the window's
@@ -575,8 +625,10 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
 
   const report = out.join("\n");
   const doing = ran.join("\n");
+  const ofPictures = picturesWords(measured.pictured, { scrub, named: (address) => named(shown(takenOut(address)).replace(/(?:\[|%5B)not(?:\+|%20)shown(?:\]|%5D)/gi, "[not shown]")), at: (place) => at(place, page) });
   // What the run did is bounded above by how many lines of it are listed. The rest has the room that leaves, and some
   // however much the run did. It is cut at the end of a line, so that no words of the page's are left without their end.
   const room = Math.max(3_000, 9_000 - doing.length);
-  return `${report.length > room ? `${report.slice(0, report.lastIndexOf("\n", room))}\n[Cut.]` : report}\n${doing}`;
+  // What is told of the shape, weight and description of pictures has room of its own (`MOST_OF_PICTURES`), so that it takes none from what is above it.
+  return `${report.length > room ? `${report.slice(0, report.lastIndexOf("\n", room))}\n[Cut.]` : report}\n\n${ofPictures}\n${doing}`;
 }
