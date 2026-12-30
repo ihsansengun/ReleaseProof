@@ -58,8 +58,8 @@ const PicturesRead = z.object({
   weight: z.object({ judged: Num, off: Num, list: z.array(Drawn.extend({ bytes: Num, mayMove: z.boolean() })).max(5), left: Left }),
   /** `byFile`: it is described, and by a file's name alone. */
   description: z.object({ judged: Num, off: Num, list: z.array(Picture.extend({ byFile: z.boolean() })).max(5), left: Left }),
-  /** Of the files that came: how many the browser has a record of asking for, how many of these took long, the slowest first with how long in seconds, and how many it has none of. Then how many in the window have still not come, and the first of those. */
-  took: z.object({ timed: Num, slow: Num, list: z.array(Picture.extend({ seconds: Num })).max(3), unknown: Num, waiting: Num, waited: z.array(Picture).max(3) }),
+  /** Of the files that came: how many took long, the slowest first with how long in seconds, and how many the browser has no record of asking for. */
+  took: z.object({ slow: Num, list: z.array(Picture.extend({ seconds: Num })).max(3), unknown: Num }),
 });
 export type Pictures = z.infer<typeof PicturesRead>;
 
@@ -149,8 +149,8 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     const address = name.split("#", 1)[0]!;
     if (!asked.has(address)) asked.set(address, Math.round((responseEnd - startTime) / 100) / 10);
   }
-  /** Each file that came, and each that is still to come in the window, where it is drawn first. */
-  const [came, waiting] = [new Map<string, HTMLImageElement>(), new Map<string, HTMLImageElement>()];
+  /** Each file that came, where it is drawn first. */
+  const came = new Map<string, HTMLImageElement>();
   const all = document.querySelectorAll('img, input[type="image" i], [role="img" i]');
   let count = 0;
   let whole = all.length <= MOST;
@@ -184,7 +184,6 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     }
     const { naturalWidth: wide, naturalHeight: high } = image;
     const inline = !/^https?:/i.test(address);
-    if (!inline && !image.complete && box.top < innerHeight && box.bottom > 0 && box.left < innerWidth && box.right > 0 && !waiting.has(address)) waiting.set(address, image);
     if (!image.complete || wide === 0 || high === 0) {
       leave("away", shape, weight);
       continue;
@@ -246,10 +245,7 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
   const timed = Array.from(came, ([address, image]) => ({ image, seconds: asked.get(address) }));
   const slow = timed.flatMap(({ image, seconds }) => (seconds !== undefined && seconds > LONG ? [{ image, seconds }] : [])).sort((one, other) => other.seconds - one.seconds);
   const unknown = timed.filter(({ seconds }) => seconds === undefined).length;
-  const took: Pictures["took"] = {
-    timed: timed.length - unknown, slow: slow.length, list: slow.slice(0, NAMED).map(({ image, seconds }) => ({ ...pictureOf(image), seconds })), unknown,
-    waiting: waiting.size, waited: Array.from(waiting.values()).slice(0, NAMED).map(pictureOf),
-  };
+  const took: Pictures["took"] = { slow: slow.length, list: slow.slice(0, NAMED).map(({ image, seconds }) => ({ ...pictureOf(image), seconds })), unknown };
   return { count, whole, shape, weight, description, took };
 };
 
@@ -287,13 +283,12 @@ export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: 
     },
   ];
   const slow = { list: took.list.map((one) => `${of(one)}: ${one.seconds.toFixed(1)} s; ${at(one.place)}.`) };
-  const waited = { list: took.waited.map((one) => `${of(one)}; ${at(one.place)}.`) };
-  const listed = (leads: string, { list }: { list: string[] }) => [`${leads}${list.length > 0 ? ":" : "."}`, ...list.map((line) => `- ${line}`)].join("\n");
-  /** How long they took to come, where there is anything to tell. */
+  /** How long they took to come, where there is anything to tell. A record that is full lacks the slowest, for each is written down as it ends: so what is not known is told too. */
   const ofTime = () => [
-    ...(took.slow > 0 ? [listed(`${took.slow} picture${took.slow === 1 ? "" : "s"} took over 2.5 s to come once ${took.slow === 1 ? "it was" : "they were"} asked for${took.slow > 1 ? ", the slowest first" : ""}`, slow)] : []),
-    ...(took.waiting > 0 ? [listed(`${took.waiting} picture${took.waiting === 1 ? "" : "s"} in the window ${took.waiting === 1 ? "has" : "have"} still not come`, waited)] : []),
-    ...(took.timed + took.waiting === 0 && took.unknown > 0 ? ["How long the pictures took to come is not known: the browser has no record of their requests."] : []),
+    ...(took.slow > 0
+      ? [[`${took.slow} picture${took.slow === 1 ? "" : "s"} took over 2.5 s to come, from when the page asked for ${took.slow === 1 ? "it" : "them"} (on this run's machine and line; waiting behind other files counts)${took.slow > 1 ? ", the slowest first" : ""}${slow.list.length > 0 ? ":" : "."}`, ...slow.list.map((line) => `- ${line}`)].join("\n")]
+      : []),
+    ...(took.unknown > 0 ? [`How long ${took.unknown} picture${took.unknown === 1 ? "" : "s"} took to come is not known: the browser has no record of ${took.unknown === 1 ? "its request" : "their requests"}.`] : []),
   ];
   // None is said to be well that was not judged, so each goes with how many were, and with why the others were not.
   const said = () => [head, ...parts.map(({ heading, judged, off, list, left }) => {
@@ -307,7 +302,7 @@ export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: 
   }), ...ofTime()].join("\n\n");
   // The longest list gives way first, from its end, and of two as long the one that says how long they took.
   while (said().length > MOST_OF_PICTURES) {
-    const longest = [waited, slow, ...parts].reduce((one, other) => (other.list.length > one.list.length ? other : one));
+    const longest = [slow, ...parts].reduce((one, other) => (other.list.length > one.list.length ? other : one));
     if (longest.list.length === 0) break;
     longest.list.pop();
   }

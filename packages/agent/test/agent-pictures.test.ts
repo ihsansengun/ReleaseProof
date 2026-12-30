@@ -158,8 +158,8 @@ const PAGES: Record<string, string> = {
   "/takes": html(`<img src="/wide.png" alt="Quick" width="200" height="100"><img src="/wide.png?after=1500" alt="Not long" width="200" height="100"><img src="/wide.png?after=2800" alt="Slow" width="200" height="100"><img src="/wide.png?after=3400" alt="Slower" width="200" height="100"><img src="/wide.png?after=3400" alt="Slower again" width="200" height="100">
     <img src="/lines.svg?after=4000" alt="Lines" width="100" height="100"><img src="/not-there.png?after=3000" alt="Not there" style="display:block;width:200px;height:100px"><p></p>
     <script>setTimeout(() => { document.querySelector("p").innerHTML = '<img src="/wide.png?late" alt="Asked for late" width="200" height="100"><img src="/wide.png?late&after=4600#part" alt="Slowest" width="200" height="100">'; }, 3000)</script>`),
-  "/waits": html(`<img src="/slow.png" alt="Still on its way" style="width:200px;height:200px"><img src="/slow.png" alt="The same again" style="width:200px;height:200px">
-    ${["left:3000px", "left:-400px", "top:-400px"].map((where) => `<img src="/slow.png?aside" alt="To the side" style="position:absolute;${where};width:200px;height:200px">`).join("")}<div style="height:9000px"></div><img src="/slow.png?far" alt="Far down" style="width:200px;height:200px">`),
+  // More requests than the browser keeps a record of, and the slow one is the last to end.
+  "/over-full": html(`<img src="/wide.png?after=4000" alt="Slow" width="200" height="100">${Array.from({ length: 260 }, (_, at) => `<img src="/wide.png?${at}" alt="Quick" width="20" height="10">`).join("")}`),
   "/written": html(`<img src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><rect width='90' height='90'/></svg>" alt="A square" width="90" height="90">`),
   "/forgets": html(`<img src="/wide.png?after=2800" alt="A pan" width="200" height="100"><script>addEventListener("load", () => setTimeout(() => performance.clearResourceTimings(), 300))</script>`),
   "/forgets-some": html(`<img src="/wide.png?after=2800" alt="A pan" width="200" height="100"><script>addEventListener("load", () => setTimeout(() => { performance.clearResourceTimings(); document.body.append(Object.assign(new Image(200, 100), { src: "/wide.png?other", alt: "Another" })); }, 300))</script>`),
@@ -514,34 +514,33 @@ describe("what inspect measures of the pictures a page did load", () => {
 });
 
 describe("how long the pictures of a page took to come", { concurrency: 3 }, () => {
-  const [TOOK, WAITS] = [/^\d+ pictures? took over/, /^\d+ pictures? in the window /];
+  const [TOOK, UNKNOWN] = [/^\d+ pictures? took over/, /^How long \d+/];
   const part = (said: string, begins: RegExp) => said.split("\n\n").find((one) => begins.test(one))?.split("\n");
-  const nothing = (said: string) => { for (const one of [TOOK, WAITS, /^How long/]) assert.equal(part(said, one), undefined, said); };
+  const nothing = (said: string) => { for (const one of [TOOK, UNKNOWN]) assert.equal(part(said, one), undefined, said); };
 
   test("those that took long once they were asked for are counted by their files, and the slowest are named, with how long; none that failed, came at once or was only asked for late", async () => {
     const { said } = await measured("/takes", [wait(5)], [wait(4)]);
     const [heading, ...rest] = part(said, TOOK) ?? [];
-    assert.equal(heading, "4 pictures took over 2.5 s to come once they were asked for, the slowest first:", said);
+    assert.equal(heading, "4 pictures took over 2.5 s to come, from when the page asked for them (on this run's machine and line; waiting behind other files counts), the slowest first:", said);
     assert.equal(rest.length, 3, said);
     assert.match(rest[0]!, /^- "img 'Slowest'" \("\/wide\.png\?late&after=4600[^"]*"\): [4-6]\.\d s; in the window now at \(\d+, \d+\)\.$/);
     assert.match(rest[1]!, /^- "img 'Lines'" [^\n]*: 4\.\d s; /);
     assert.match(rest[2]!, /^- "img 'Slower'" [^\n]*: 3\.\d s; /);
   });
 
-  test("those in the window that have still not come are named, and none that is elsewhere on the page", async () => {
-    const { said } = await measured("/waits");
-    const [heading, ...rest] = part(said, WAITS) ?? [];
-    assert.equal(heading, "1 picture in the window has still not come:", said);
-    assert.deepEqual(rest.map((line) => line.replace(/\(\d+, \d+\)/, "there")), [`- "img 'Still on its way'" ("/slow.png"); in the window now at there.`]);
-    assert.equal(part(said, TOOK), undefined);
-  });
-
-  test("nothing is said where none took long, nor of those the browser has no record of, unless it has none at all", async () => {
+  test("nothing is said where none took long, and those the browser has no record of are counted", async () => {
     for (const startPath of ["/off", "/written"]) nothing((await measured(startPath)).said);
-    nothing((await measured("/forgets-some", [wait(5)])).said);
     // The page asks for it a second time, for itself, and that takes long: it had come at once.
     nothing((await measured("/again", [wait(4)])).said);
-    assert.deepEqual(part((await measured("/forgets", [wait(4)])).said, /^How long/), ["How long the pictures took to come is not known: the browser has no record of their requests."]);
+    for (const [startPath, seconds] of [["/forgets", 4], ["/forgets-some", 5]] as const) {
+      const { said } = await measured(startPath, [wait(seconds)]);
+      assert.deepEqual([part(said, UNKNOWN), part(said, TOOK)], [["How long 1 picture took to come is not known: the browser has no record of its request."], undefined], said);
+    }
+  });
+
+  test("a slow one that the browser's full record has no room for is not passed over in silence", async () => {
+    const { said } = await measured("/over-full", [wait(6)]);
+    assert.match(part(said, UNKNOWN)?.join("\n") ?? "", /^How long (?:1[1-9]|[2-9]\d) pictures took to come is not known: the browser has no record of their requests\.$/, said);
   });
 
   test("what a password field holds is taken out of their names and addresses too", async () => {
@@ -588,13 +587,11 @@ describe("what is said of the pictures that were measured, by the numbers", () =
   test("what took long is told only where there is any, one as one and more as more, and is counted where none can be named", () => {
     const picture = { what: "img", address: "https://site.test/a.png", place };
     const none = { judged: 1, off: 0, list: [], left: {} };
-    const of = (took: Partial<Pictures["took"]>) => picturesWords({ count: 1, whole: true, shape: none, weight: none, description: none, took: { timed: 0, slow: 0, list: [], unknown: 0, waiting: 0, waited: [], ...took } }, how).split("\n\n").slice(4);
+    const of = (took: Partial<Pictures["took"]>) => picturesWords({ count: 1, whole: true, shape: none, weight: none, description: none, took: { slow: 0, list: [], unknown: 0, ...took } }, how).split("\n\n").slice(4);
     assert.deepEqual(of({}), []);
-    assert.deepEqual(of({ timed: 4, unknown: 2 }), []);
-    assert.deepEqual(of({ timed: 4, slow: 1, list: [{ ...picture, seconds: 2.6 }], unknown: 2 }), [`1 picture took over 2.5 s to come once it was asked for:\n- "img" ("https://site.test/a.png"): 2.6 s; in the window.`]);
-    assert.deepEqual(of({ timed: 9, slow: 7, waiting: 2, waited: [picture] }), ["7 pictures took over 2.5 s to come once they were asked for, the slowest first.", `2 pictures in the window have still not come:\n- "img" ("https://site.test/a.png"); in the window.`]);
-    // One that is still to come is known of, whatever there is no record of.
-    assert.equal(of({ unknown: 3, waiting: 1, waited: [picture] }).length, 1);
+    assert.deepEqual(of({ unknown: 2 }), ["How long 2 pictures took to come is not known: the browser has no record of their requests."]);
+    assert.deepEqual(of({ slow: 1, list: [{ ...picture, seconds: 2.6 }], unknown: 1 }), [`1 picture took over 2.5 s to come, from when the page asked for it (on this run's machine and line; waiting behind other files counts):\n- "img" ("https://site.test/a.png"): 2.6 s; in the window.`, "How long 1 picture took to come is not known: the browser has no record of its request."]);
+    assert.deepEqual(of({ slow: 7 }), ["7 pictures took over 2.5 s to come, from when the page asked for them (on this run's machine and line; waiting behind other files counts), the slowest first."]);
   });
 
   test("where there is no room for all of it the longest lists are made shorter, no line is cut in two, and each kind still says how many there are", () => {
@@ -605,7 +602,7 @@ describe("what is said of the pictures that were measured, by the numbers", () =
       shape: { judged: 50, off: 15, list: five({ ...picture, high: 100 }), left: {} },
       weight: { judged: 50, off: 12, list: five({ ...picture, bytes: 5_000_000, mayMove: false }), left: { unknown: 2 } },
       description: { judged: 50, off: 16, list: five({ what: picture.what, address: picture.address, place, byFile: false }), left: {} },
-      took: { timed: 50, slow: 17, list: five({ what: picture.what, address: picture.address, place, seconds: 12.3 }).slice(0, 3), unknown: 0, waiting: 6, waited: five({ what: picture.what, address: picture.address, place }).slice(0, 3) },
+      took: { slow: 17, list: five({ what: picture.what, address: picture.address, place, seconds: 12.3 }).slice(0, 3), unknown: 6 },
     };
     const said = picturesWords(much, how);
     assert.ok(said.length <= MOST_OF_PICTURES, `${said.length}`);
@@ -614,8 +611,8 @@ describe("what is said of the pictures that were measured, by the numbers", () =
       assert.ok(named > 0 && lines(said, begins).includes(`- and ${all - named} more.`), said);
     }
     assert.match(said, /5,000 kB/);
-    assert.match(said, /\n17 pictures took over 2\.5 s to come [^\n]*:\n- "x/);
-    assert.match(said, /\n6 pictures in the window have still not come[:.]/);
+    assert.match(said, /\n17 pictures took over 2\.5 s to come, [^\n]*:\n- "x/);
+    assert.match(said, /\nHow long 6 pictures took to come is not known/);
     for (const line of said.split("\n").filter(Boolean)) assert.match(line, /[.:)]$/, "no line is cut in two");
   });
 });
