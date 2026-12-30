@@ -14,7 +14,7 @@ import type { Step } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
 import { Cases, joinedRules, type Rule } from "./cases.ts";
-import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, FOUND_THERE, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
+import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, endedWords, FOUND_THERE, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { deviceWords, type Device } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
 
@@ -387,14 +387,15 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   const stopped = whyStopped(parts, names);
   const reachCutShort = outcomes.flatMap((outcome, part) => (outcome.reachCutShort === undefined ? [] : [`${sentence(outcome.reachCutShort)} (This was the part ${names[part]}.)`])).join(" ");
   const casesCutShort = outcomes.flatMap((outcome, part) => (outcome.casesCutShort === undefined ? [] : [`${sentence(outcome.casesCutShort)} (This was the part ${names[part]}.)`])).join(" ");
-  // What each part tried, with its findings and its steps by the numbers they have in the whole. A part that never took a turn tried none of its rules.
-  const tried = parts.map(({ lane, outcome }, part) =>
-    (outcome.rules ?? new Cases(lane.brief).ended("the test ended first")).map((rule): Rule => ({
+  // What each part tried, with its findings and its steps by the numbers they have in the whole, and the devices it had each item on. A part that never took a turn wrote nothing down.
+  const tried = parts.map(({ lane, outcome }, part) => ({
+    on: (checkId: string) => lane.brief.devices.map(({ id }) => id).filter((id) => lane.brief.checks.some((check) => check.id === checkId && askedAfter(check, lane.brief.cookies, id).length > 0)),
+    rules: (outcome.rules ?? new Cases(lane.brief).ended("test ended")).map((rule): Rule => ({
       ...rule,
       ...(rule.why === undefined ? {} : { why: retold(part, rule.why) }),
       cases: rule.cases.map((one) => ({ ...one, ...(one.saw === undefined ? {} : { saw: retold(part, one.saw) }), ...(one.findings ? { findings: one.findings.map((id) => renumbered[part]!.get(id) ?? id) } : {}), ...(one.step === undefined ? {} : { step: stepIn(part, one.step) }) })),
     })),
-  );
+  }));
   const summary = closingWords(parts, names, retold);
   const counted = {
     siteRefused: sum((one) => one.siteRefused),
@@ -622,7 +623,7 @@ export function nearing(left: { usd: number; tokens: number; minutes: number; de
 /** What the agent is told then: of the whole test where it has one browser, and of its own part where several share it. Nothing in it may read as leave to answer for what was not looked at. */
 function lastCall(near: Limit, whole = false): string {
   const why = { turns: "few turns are left", cost: "what the whole test may cost is nearly used up", tokens: "what the whole test may take of tokens is nearly used up", time: "the time of the whole test is nearly up" }[near];
-  return `This ${whole ? "test" : "part of the test"} has to end now: ${why}. Look at nothing more. In your next reply give every item${whole ? "" : " of yours"} its answer with update_checklist: for one you have looked at, what you saw; for one you have not, could_not_tell, with a note that you did not get to it. What you expect of an item is no answer. Record with report_finding any problem you have seen and not recorded yet, and with update_cases the results you have and have not written down. Then call finish in that same reply.`;
+  return `This ${whole ? "test" : "part of the test"} has to end now: ${why}. Look at nothing more. In your next reply give every item${whole ? "" : " of yours"} its answer with update_checklist: for one you have looked at, what you saw; for one you have not, could_not_tell, with a note that you did not get to it. What you expect of an item is no answer. Record with report_finding any problem you have seen and not recorded yet. Then call finish in that same reply.`;
 }
 
 /** One call, as `aheadOf` goes by it. */
@@ -752,7 +753,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
   const { checks, findings: found, steps: taken, declined, refused, summary, stopped, reachCutShort, casesCutShort, rules, untried } = merged;
   const clean = scrubbed({ checks, findings: found, steps: taken, declined, refused, ...(summary === undefined ? {} : { summary }), ...(stopped === undefined ? {} : { stopped }), ...(reachCutShort === undefined ? {} : { reachCutShort }), ...(casesCutShort === undefined ? {} : { casesCutShort }), ...(rules === undefined ? {} : { rules }), ...(untried === undefined ? {} : { untried }) }, (words) => held.scrub(plain(words)));
   const outcome: AgentOutcome = { ...merged, ...clean, ...(safeguards ? { safeguards: recordOf(safeguards.record) } : {}) };
-  if (begunInLog.scenario) live?.emit({ kind: "scenario", state: "ended", scenario: "agent", attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: (outcome.stopped ?? outcome.summary ?? "").slice(0, 300) });
+  if (begunInLog.scenario) live?.emit({ kind: "scenario", state: "ended", scenario: "agent", attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: endedWords(outcome) });
   if (begunInLog.stage) live?.emit({ kind: "stage", stage: "execute", state: "ended", seconds: (Date.now() - began) / 1000 });
   // Where every part failed the run fails, as it does with one browser (bad credentials for the model, for one).
   if (parts.every((one) => one.failed)) throw parts[0]!.error;

@@ -11,9 +11,9 @@ import { WRITE_LIMITS, type RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, MOST_CHECKS, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
-import { isTried, notTriedWords, shortened, triedWords, type Case, type Rule } from "./cases.ts";
+import { isTried, NO_WHY, notTriedWords, shortened, triedWords, type Case, type Rule } from "./cases.ts";
 import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken } from "./changed.ts";
-import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { COOKIE_WORDS, cookiesUntriedWords, cutShortWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 import { ACCOUNT_LET_THROUGH, ruledOutWords } from "./ruled-out.ts";
@@ -226,7 +226,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0 || (outcome.stoppedOfThePage ?? 0) > 0 || (outcome.siteRefused ?? 0) > 0 || (outcome.dialogs ?? 0) > 0 || (outcome.removedFeatureErrors ?? 0) > 0;
   const reason = stopped
     ? `Couldn't finish: ${ended}${notDone}`
-    : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.${notDone}`;
+    : `${cutShortWords(outcome) ?? "The agent finished."} What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.${notDone}`;
   const result: ScenarioResult = {
     scenarioId: SCENARIO_ID,
     title: outcome.brief.summary.slice(0, 200) || "Website test",
@@ -386,17 +386,20 @@ function againLines(finding: Pick<Finding, "id" | "again">, named = "Second look
   return [`- ${named}: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
 
-const FROM: Record<Case["from"], string> = { instructions: "from the instructions", site: "from what the site says", "working order": "from plain working order" };
+/** A device of the test by its id, in words, whether or not anything was looked at on it. */
+const namedIn = (devices: AgentSection["devices"]) => (id: string): string => devices.filter((device) => device.id === id).map(deviceWords).join("") || id;
+const FROM: Record<Case["from"], string> = { instructions: "from the instructions", site: "from what the site says", "normal use": "from how it is normally used" };
 /** What was tried of one rule, in the agent's words, a line for each case. */
-function ruleLines({ id, text, from, cases, why }: Rule, { devices }: AgentSection): string[] {
+function ruleLines({ id, text, from, cases, why, noWhy, notOn = [] }: Rule, { devices }: AgentSection): string[] {
   const end = (words: string): string => (/[.!?]$/.test(words) ? words : `${words}.`);
   return [
     `- **${id}** ${end(line(text, 300))}${from === "site" ? " (A rule the site states, added by the agent.)" : ""}`,
-    ...cases.map(({ id, tried, expected, from, result, saw = "", findings = [], device }) => {
+    ...cases.map(({ id, tried, expected, from, result, saw, noWhy, findings = [], device }) => {
       const on = device === undefined ? "" : seenOn([device], devices);
-      return `  - ${id}, ${result === "problem" ? `a problem (${findings.length > 0 ? `finding ${findings.join(", ")}` : "no finding was recorded for it"})` : result}${on ? `, on ${on}` : ""}: ${end(line(tried, 300))} Expected, ${FROM[from]}: ${end(line(expected, 300))} ${result === "not tried" ? "Why not" : "Seen"}: ${end(line(saw, 600))}`;
+      return `  - ${id}, ${result === "problem" ? `a problem (${findings.length > 0 ? `finding ${findings.join(", ")}` : "no finding was recorded for it"})` : noWhy ? NO_WHY[noWhy] : result}${on ? `, on ${on}` : ""}: ${end(line(tried, 300))} Expected, ${FROM[from]}: ${end(line(expected, 300))}${saw === undefined ? "" : ` ${result === "not tried" ? "Why not" : "Seen"}: ${end(line(saw, 600))}`}`;
     }),
-    ...(why === undefined ? [] : [`  - ${isTried({ cases }) ? "No other case" : "Not tried"}: ${end(line(why, 600))}`]),
+    ...(why !== undefined ? [`  - ${isTried({ cases }) ? "No other case" : "Not tried"}: ${end(line(why, 600))}`] : noWhy ? ["  - No try is written down."] : []),
+    ...notOn.map(({ device, why, noWhy = "nothing written" }) => `  - Not recorded as tried on ${namedIn(devices)(device)}: ${end(line(why ?? NO_WHY[noWhy], 600))}`),
   ];
 }
 
@@ -505,7 +508,7 @@ export function renderAgentReport(report: AgentRunReport): string {
     const read = check.askedOnly ? ` (Read from the instructions as asked for ${placeWords(check, agent.brief.cookies, agent.devices)} alone${gaps}.)` : "";
     const rules = (agent.rules ?? []).filter((rule) => rule.checkId === check.id);
     // An item the agent did not get to says that already.
-    const tried = check.status === "not checked" && !rules.some(isTried) ? "" : triedWords(rules, (words) => line(words, 200));
+    const tried = check.status === "not checked" && !rules.some(isTried) ? "" : triedWords(rules, (words) => line(words, 200), namedIn(agent.devices));
     lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw}${tried === "" ? "" : ` ${tried}`} |`);
   }
   lines.push("");
@@ -567,7 +570,7 @@ export function renderAgentReport(report: AgentRunReport): string {
 
   lines.push("## How the test ran", "");
   const usd = report.usage?.estimatedUsd;
-  lines.push(`- ${report.stopped ? "Stopped before the agent finished" : "The agent finished"} after ${many(agent.turns, "turn")} and ${many(result.steps.length, "action")}, in ${clock(result.durationMs)}.`);
+  lines.push(`- ${report.stopped ? "Stopped before the agent finished" : cutShortWords(agent) ? "Ended before the agent was done," : "The agent finished"} after ${many(agent.turns, "turn")} and ${many(result.steps.length, "action")}, in ${clock(result.durationMs)}.`);
   lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
   const fresh = Math.max(0, agent.sessions - 1);
   lines.push(

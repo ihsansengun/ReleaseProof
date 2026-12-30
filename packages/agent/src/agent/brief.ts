@@ -140,7 +140,7 @@ const instructionsFor = (several: boolean, bans?: BansAsked): string => `You pre
 
 Rules:
 - One check for each separate thing the writer asked to be verified or looked for. Keep their words; do not merge two asks into one or split one ask into several. Do not add checks they did not ask for, however sensible.
-- rules: the separate things a check says or asks for, in the writer's words, each able to be right while another is wrong. "The name, the date and the total on the summary are right" holds three. A check that says one thing has one rule. Where it points to rules written elsewhere ("as the help page says"), write that as one rule: the tester reads them there. Never add a rule the writer did not ask for.
+- rules: the separate things a check says or asks for, in the writer's words, each able to be right while another is wrong. "The name, the date and the total on the summary are right" holds three. A check that says one thing has one rule. Where it refers to rules written elsewhere ("as the help page says"), write that as one rule: the tester reads them there. Never add a rule the writer did not ask for.
 - kind "verify": they want a stated thing confirmed ("verify that the logo is visible"). kind "report": they want a class of problem looked for and reported ("report any broken images").
 - Limits are only what the writer wrote: staying on one page, not submitting forms, anything else they ruled out. If they did not say it, it is not a limit.
 - stayOnStartPage is true only if they said to stay on the page (the homepage, this page) or not to navigate elsewhere.

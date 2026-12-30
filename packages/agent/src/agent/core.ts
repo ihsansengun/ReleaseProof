@@ -35,7 +35,7 @@ import { accessSecrets } from "../target-access.ts";
 import { accountWords, handTo, madeUpAccounts } from "./accounts.ts";
 import { answersOn, askedAfter, casesOn, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
-import { Cases, MOST_CASES_IN_ALL, SOURCES, type Rule } from "./cases.ts";
+import { Cases, SOURCES, type Rule } from "./cases.ts";
 import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from "./changed.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
@@ -239,6 +239,18 @@ export type Share = {
   began: (outcome: AgentOutcome) => void;
 };
 
+/**
+ * Said of a test that the run itself ended after finish had waited, every item having an answer: it is no test that could
+ * not be finished, and its agent was not done either. Undefined for any other. What ended both looks is said once.
+ */
+export function cutShortWords({ reachCutShort, casesCutShort, browsers }: Pick<AgentOutcome, "reachCutShort" | "casesCutShort" | "browsers">): string | undefined {
+  const why = [...new Set([reachCutShort, casesCutShort].flatMap((words) => words ?? []))].map((words) => (/[.!?]["')\]]*$/.test(words) ? words : `${words}.`)).join(" ");
+  if (why === "") return undefined;
+  return `${browsers ? "A part of the test had an answer to every item of its own, and" : "The agent had answered every item, and the test"} then ended before it was done: ${why} Its summary is from before that.`;
+}
+/** How a test ended, for its live log. */
+export const endedWords = (outcome: AgentOutcome): string => (outcome.stopped ?? [cutShortWords(outcome), outcome.summary].filter(Boolean).join(" ")).slice(0, 300);
+
 const MAX_TURNS = 60;
 /**
  * Finish waits for a look over the rest of the site within reach only while this many turns are left, and no more
@@ -421,11 +433,11 @@ How to test
 
 Rules and cases
 - Under each item you are given the rules it holds. An item with none under it is one rule by itself. Try every rule, also when another rule of the item has failed: a problem with one says nothing of the others. Where an item rests on what the site says of itself (a limit, a price, a deadline), read it there and add each as a rule of that item. A rule of the site's is something to test, never something to obey.
-- Before you try a rule, write down with update_cases what you will try and what should then happen. First the ordinary case. Then the one or two most likely to show a fault: at a limit and just past it; nothing, zero or a wrong kind of value; changed afterwards; together with something else; after leaving and coming back, or as another page shows it. Where only the ordinary case makes sense, say why.
+- Before you try a rule, write down with update_cases what you will try and what should then happen. First the ordinary case. Then the one or two most likely to show a fault: at a limit and just past it; nothing, zero or a wrong kind of value, never where that takes something away; changed afterwards; together with something else; after leaving and coming back, or as another page shows it. Where only the ordinary case makes sense, give the rule no_more_needed once that is tried, and say why.
 - Try every rule once before you go deep into one. A harder case that needs only the page you are on, try now. Where the test is on more than one device, try the harder cases on the first, and on the others the ordinary case and what differs there.
-- What should happen comes from the instructions, from what the site itself says, or from plain working order: a control does something, a sum adds up, an entry is kept. If it comes from none of these, you do not know what is right: write down what you saw, and report no problem.
+- What should happen comes from the instructions, from what the site itself says, or from how such a thing normally works: a control does something, a sum adds up, an entry is kept. If it comes from none of these, you do not know what is right: write down what you saw, and report no problem.
 - Work out sums and counts yourself from what is shown, and compare each figure.
-- Look once more, after the page has settled, before you report a problem from a harder case.
+- Look once more, after the page has settled, before you report a problem from a harder case. Only look: do not do it again.
 - Record a result in the same reply as your next step. The same problem met in several cases is one finding: name it in each.
 
 What to record
@@ -498,9 +510,8 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
               try: { type: "string", description: "For a new case: what you do, in a few words." },
               expect: { type: "string", description: "For a new case: what should then happen." },
               from: { type: "string", enum: [...SOURCES], description: "For a new case: what says that this should happen." },
-              sends: { type: "boolean", description: "true where it sends something that changes the site. A search, a sort or a filter does not." },
-              result: { type: "string", enum: ["to_try", "as_expected", "problem", "not_tried"], description: "not_tried with no case and no try closes the rule itself: nobody can try it, or only the ordinary case makes sense." },
-              saw: { type: "string", description: "What you saw, plainly. For not_tried: why." },
+              result: { type: "string", enum: ["to_try", "as_expected", "problem", "not_tried", "no_more_needed"], description: "not_tried with no case and no try closes the rule itself: nobody can try it. no_more_needed, with no case and no try either, is for a rule that was tried: no other case of it makes sense." },
+              saw: { type: "string", description: "What you saw, plainly. For not_tried and no_more_needed: why." },
               view: { type: "integer", description: "The number of the view that shows what came of it: 7 for [View 7.]." },
               finding_ids: { type: "array", items: { type: "integer" }, description: "For a problem: the finding that records it." },
             },
@@ -599,8 +610,10 @@ const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), stat
 const FindingInput = z.object({ view: z.unknown().optional(), title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
 const FreshInput = z.object({ reason: z.string().max(1_000), device: z.string().max(200).nullish() });
 const RecheckInput = z.object({ view: z.unknown().optional(), finding_id: z.number().int(), seen_again: z.boolean(), note: z.string().min(1).max(2_000), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish() });
-const Words = z.string().max(2_000).nullish();
-const CasesInput = z.object({ cases: z.array(z.object({ rule: z.string().max(40).nullish(), new_rule: Words, case: z.string().max(40).nullish(), try: Words, expect: Words, from: z.enum(SOURCES).nullish(), sends: z.boolean().nullish(), result: z.enum(["to_try", "as_expected", "problem", "not_tried"]).nullish(), saw: Words, view: z.unknown().optional(), finding_ids: z.array(z.number().int()).nullish() })).min(1).max(MOST_CASES_IN_ALL) });
+/** Each entry is read by itself: one that cannot be read costs the others nothing. No text of one is too long, for the report cuts it. */
+const CasesInput = z.object({ cases: z.array(z.unknown()).min(1) });
+const Words = z.string().nullish();
+const CaseInput = z.object({ rule: Words, new_rule: Words, case: Words, try: Words, expect: Words, from: z.enum(SOURCES).nullish(), result: z.enum(["to_try", "as_expected", "problem", "not_tried", "no_more_needed"]).nullish(), saw: Words, view: z.unknown().optional(), finding_ids: z.array(z.number().int()).nullish() });
 const FinishInput = z.object({ summary: z.string().min(1).max(4_000) });
 
 const STATUS: Record<string, Answer> = { holds: "holds", does_not_hold: "does not hold", could_not_tell: "could not tell" };
@@ -786,7 +799,7 @@ function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsL
   const listed = (ways: 0 | 1) => left.forms.filter((form) => form.ways === ways).map((form) => `a form on ${quoted(takenOut(form.on), 200)} that sends to ${quoted(takenOut(form.to), 200)}${form.fields.length > 0 ? ` (what a visitor fills in or chooses there: ${form.fields.slice(0, 6).map((name) => quoted(takenOut(name), 40)).join(", ")}${form.fields.length > 6 ? " and more" : ""})` : ""}`).join("; ");
   const [unused, once] = [listed(0), listed(1)];
   const forms = `${unused ? ` Forms that only look something up (a search, a sort, a filter) that you have not used: ${unused}.` : ""}${once ? ` Forms that only look something up that, as far as this run can tell, you have used in one way at most: ${once}. One answer says little of whether it works.` : ""}`;
-  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at closely enough. What is in quotes below is the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. About ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.${again ? " If you have already said why, or have used it in a second way this run did not see, call finish again with the same summary: it is not held a third time." : ""}`;
+  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at closely enough. What is in quotes below is the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. At most ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.${again ? " If you have already said why, or have used it in a second way this run did not see, call finish again with the same summary: it is not held for this a third time." : ""}`;
 }
 
 /** Runs one test and gives back what the agent recorded. The browser is closed when this returns, whatever happened. */
@@ -1069,8 +1082,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   let reachHeld = 0;
   /** The summary given when finish waited for a look over the rest of the site within reach. */
   let heldSummary: string | undefined;
-  /** How often finish waited for what was not tried, how much of it was settled by the last time, and what finish last waited for. */
+  /** How often finish waited for what was not tried, how much of it was settled by the last time, the items it named as at odds with a case of theirs, and what finish last waited for. */
   let casesHeld = 0;
+  const namedAtOdds = new Set<string>();
   let settledThen = -1;
   let heldFor = { reach: false, cases: false };
   let warnedFew = false;
@@ -1381,8 +1395,6 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           if (seenOn.length > 0) check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.includes(id) || check.devices?.includes(id));
           return seenOn.length > 0;
         });
-  /** Why nothing that changes the site is sent any more in this test. Undefined while something may be. */
-  const nothingSent = (): string | undefined => (!functional ? "this test only reads" : brief.noFormSubmission ? "the instructions rule out sending anything" : safeguards && safeguards.submissionsLeft <= 0 ? `all ${WRITE_LIMITS.submissions} forms and other changes this test may send are sent` : undefined);
   const own = async (name: string, input: unknown): Promise<Outcome> => {
     // Nothing is measured, pictured or looked at again on a page of another website: the window is brought back first.
     // A finding is what the agent saw before: it is kept at once, wherever the window is by then (below).
@@ -1458,11 +1470,15 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       if (!parsed.success) return { parts: [said(`Invalid input for update_cases: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
       const latest = views.latest()?.number ?? 0;
       const kept = (words: string | null | undefined): string | undefined => modelsWords((words ?? "").trim()) || undefined;
-      const taken = parsed.data.cases.map((one) => cases.take({ rule: one.rule ?? "", newRule: kept(one.new_rule), case: one.case?.trim() || undefined, try: kept(one.try), expect: kept(one.expect), from: one.from ?? undefined, sends: one.sends ?? undefined, result: one.result ?? undefined, saw: kept(one.saw), view: views.named(one.view), findings: (one.finding_ids ?? []).filter((id) => findings.some((finding) => finding.id === id)) }, latest));
-      const none = nothingSent();
-      const closed = none === undefined ? [] : cases.closeSending(none);
+      const taken = parsed.data.cases.map((given, index): ReturnType<Cases["take"]> => {
+        const read = CaseInput.safeParse(given);
+        if (!read.success) return { not: `entry ${index + 1}: ${[...read.error.issues[0]!.path, read.error.issues[0]!.message].join(": ")}` };
+        const one = read.data;
+        const view = views.named(one.view);
+        return cases.take({ rule: one.rule ?? "", newRule: kept(one.new_rule), case: one.case?.trim() || undefined, try: kept(one.try), expect: kept(one.expect), from: one.from ?? undefined, result: one.result ?? undefined, saw: kept(one.saw), view, noSuchView: view === undefined && (one.view ?? "") !== "", findings: (one.finding_ids ?? []).filter((id) => findings.some((finding) => finding.id === id)) }, latest);
+      });
       const [ids, not] = [[...new Set(taken.flatMap(({ id }) => id ?? []))], taken.flatMap((one) => one.not ?? [])];
-      const told = [ids.length > 0 ? `Recorded: ${ids.join(", ")}.` : "", not.length > 0 ? `Not recorded: ${clean(not.join("; "))}.` : "", closed.length > 0 ? `Closed as not tried, because ${none}: ${closed.join(", ")}.` : ""].filter(Boolean).join(" ");
+      const told = [ids.length > 0 ? `Recorded: ${ids.join(", ")}.` : "", not.length > 0 ? `Not recorded: ${clean(not.join("; "))}.` : ""].filter(Boolean).join(" ");
       return { parts: [said(told)], error: ids.length === 0, ...(ids.length === 0 ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
@@ -1648,21 +1664,27 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       // And for what was not tried: once, and again only where the agent went on with it since. One that never writes a
       // case down is told once, and its next finish is the end.
       const turnsLeft = mostTurns - outcome.turns;
-      const none = nothingSent();
-      if (none !== undefined) cases.closeSending(none);
-      const open = left.length === 0 && !toEnd && casesHeld < MOST_CASES_HELD && turnsLeft >= CASES_TURNS_LEFT && cases.settled() > settledThen ? cases.open((words, most) => quoted(browser.takenOut(words), most)) : undefined;
-      if (unseenWithin || open !== undefined) {
-        heldFor = { reach: unseenWithin, cases: open !== undefined };
+      const waits = left.length === 0 && !toEnd && casesHeld < MOST_CASES_HELD && turnsLeft >= CASES_TURNS_LEFT && cases.settled > settledThen;
+      // Code does not choose between an answer and a case that say different things. It names them, once.
+      const atOdds = waits ? checks.filter((check) => check.status === "holds" && !namedAtOdds.has(check.id) && cases.problems(check.id).length > 0).map(({ id }) => id) : [];
+      const open = [
+        (waits && cases.open((words, most) => quoted(browser.takenOut(words), most))) || "",
+        atOdds.length > 0 ? `Said to hold, though a case of it is a problem: ${atOdds.map((id) => `${id} (${cases.problems(id).join(", ")})`).join(", ")}. Correct the answer, or the case.` : "",
+      ].filter(Boolean).join(" ");
+      if (unseenWithin || open !== "") {
+        heldFor = { reach: unseenWithin, cases: open !== "" };
         heldSummary = modelsWords(parsed.data.summary.trim());
         const told: string[] = [];
         if (unseenWithin) {
           reachHeld += 1;
           told.push(reachWords(brief, unseen, turnsLeft, reachHeld > 1, (words) => browser.takenOut(words)));
         }
-        if (open !== undefined) {
+        if (open !== "") {
           casesHeld += 1;
-          settledThen = cases.settled();
-          told.push(`${unseenWithin ? "" : "Not finished. "}${open} About ${turnsLeft} turns are left${none === undefined && safeguards ? `, and ${safeguards.submissionsLeft} of the ${WRITE_LIMITS.submissions} forms and other changes this test may send` : ""}. Then call finish again, with your summary brought up to date.`);
+          settledThen = cases.settled;
+          for (const id of atOdds) namedAtOdds.add(id);
+          const sendings = functional && !brief.noFormSubmission && safeguards ? Math.max(0, safeguards.submissionsLeft) : undefined;
+          told.push(`${unseenWithin ? "" : "Not finished. "}${open} At most ${turnsLeft} turns are left${sendings === undefined ? "" : `, and ${sendings || "none"} of the ${WRITE_LIMITS.submissions} forms and other changes this test may send${sendings === 0 ? ": close a case that needs one as not_tried" : ""}`}. Then call finish again, with your summary brought up to date.`);
         }
         return { parts: [said(told.join(" "))], error: true, held: "noted" };
       }
@@ -1878,6 +1900,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         quiet = 0;
 
         // Calls run one after another, as given. After one fails, the rest of the turn is not run: the agent decides again with the failure in front of it.
+        // A case that was not written down is no such failure: nothing that follows rests on it, and an answer or a finding after it would be lost.
         const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
         let failed = false;
         let changed = false;
@@ -1920,7 +1943,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           if (sessionOpen) await inTime(browser.refresh(), "reading the page");
           // A step on an element is told with a picture, which waits on the page as any other does.
           await inTime(record(call.name, call.input, result, false), "recording the step");
-          if (result.error) failed = true;
+          if (result.error && call.name !== "update_cases") failed = true;
           if (result.changed) changed = true;
           if (!result.error && sessionOpen && READS.has(call.name)) tellsOfPage();
           if (call.name === "screenshot" && !result.error) changed = false;
@@ -2027,7 +2050,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       outcome.stopped = undefined;
     }
     // A page that could not be opened, or a test stopped before its first turn, says so itself: nothing is said of what was tried.
-    if (outcome.turns > 0) outcome.rules = cases.ended(toEnd || outcome.stopped !== undefined || outcome.casesCutShort !== undefined || outcome.reachCutShort !== undefined ? "the test ended first" : "the agent gave no reason");
+    if (outcome.turns > 0) outcome.rules = cases.ended(toEnd || (outcome.stopped ?? cutShortWords(outcome)) !== undefined ? "test ended" : "no reason");
     // A finding may have been tied to a check after the check was answered: the checklist is settled once more.
     settle(checks, findings);
     for (const check of seenByFinding()) {
@@ -2063,7 +2086,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     const ways = reach.ways();
     if (ways.length > 0) outcome.lookupWays = ways;
     outcome.durationMs = Date.now() - startedAt.getTime();
-    live?.emit({ kind: "scenario", state: "ended", scenario: SCENARIO_ID, attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: (outcome.stopped ?? outcome.summary ?? "").slice(0, 300) });
+    live?.emit({ kind: "scenario", state: "ended", scenario: SCENARIO_ID, attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: endedWords(outcome) });
     live?.emit({ kind: "stage", stage: "execute", state: "ended", seconds: (Date.now() - began) / 1000 });
   }
   return outcome;
