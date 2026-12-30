@@ -21,6 +21,7 @@ import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
 import { ACTS, OWN_WORLD, PressGate, type Stopped } from "./press.ts";
+import { acting } from "./speed.ts";
 
 export { Held, plain };
 
@@ -1867,6 +1868,7 @@ export class AgentBrowser {
         if (away) made = { parts: [text(`Not done. ${away}`)], error: true, failure: "refused", declined: DECLINED.away, changed: true, at: this.place() };
         else {
           if (this.heldIn === this.loads && !UNHEARD.has(member)) throw new Failed(RELOAD_FIRST, "refused", DECLINED.held);
+          if (!LOOKS.has(member) && member !== "wait") acting(this.page);
           const done = await this.member(member, input as never);
           // A step that only looks is of the page it began on; any other is of the page it left the window on, or the one it names.
           made = { ...done, at: done.at ?? (LOOKS.has(member) ? from : this.place()) };

@@ -12,6 +12,7 @@ import type { Session } from "../execute/tools.ts";
 import { z } from "zod";
 import { pageWords, quoted, shownAddress, type TakenOut } from "./browser.ts";
 import { type Brought, type Kind, measurePictures, type Pictures, picturesWords } from "./pictures.ts";
+import { actedOn, measureSpeed, type Speed, speedWords } from "./speed.ts";
 
 /** A request the browser made that brought nothing back. `method` and `whole`: how it was sent and its whole address, for telling whether this run refused it. Never shown. `on`: the window's address as it was asked for; none for the window's own page, which is no other page's. */
 export type FailedRequest = { address: string; method: string; whole: string; kind: string; status?: number; count: number; on: string[] };
@@ -92,6 +93,8 @@ export type Watch = {
   answeredBadly: Set<string>;
   /** The pictures the browser was brought, by the whole address the page asked for: the bytes each took to send, and what kind of file it is. Never shown. */
   pictures: Map<string, { bytes: number; kind: Kind }>;
+  /** The requests that got no answer at all, each time, with when that was. `method` and `address`: how it was sent and its whole address, for telling whether this run refused it. Never shown. */
+  unanswered: { at: number; method: string; address: string }[];
   stop: () => void;
 };
 
@@ -105,7 +108,7 @@ const MOST_KEYS = 5_000;
 /** Starts noting failed requests and console errors of a session. Stopped when the test ends. */
 export function watch(session: Session): Watch {
   const origin = new URL(session.baseUrl).origin;
-  const kept: Watch = { failed: [], failedKeys: new Set(), console: [], removedFeatureErrors: 0, brokenPictures: new Set(), picturesUnanswered: new Set(), answeredBadly: new Set(), pictures: new Map(), stop: () => undefined };
+  const kept: Watch = { failed: [], failedKeys: new Set(), console: [], removedFeatureErrors: 0, brokenPictures: new Set(), picturesUnanswered: new Set(), answeredBadly: new Set(), pictures: new Map(), unanswered: [], stop: () => undefined };
   const shown = (address: string): string => {
     try {
       const url = new URL(shownAddress(address));
@@ -154,6 +157,7 @@ export function watch(session: Session): Watch {
     const why = request.failure()?.errorText ?? "";
     // A request the page itself gave up (a navigation away, a video the browser stopped reading) is not a failure.
     if (/ERR_ABORTED/.test(why)) return;
+    if (kept.unanswered.length < MOST_KEYS) kept.unanswered.push({ at: Date.now(), method: request.method(), address: request.url() });
     if (request.resourceType() === "image") {
       kept.brokenPictures.add(request.url());
       if (kept.picturesUnanswered.size < MOST_KEYS) kept.picturesUnanswered.add(whole(request.url()));
@@ -231,14 +235,16 @@ type Measured = {
   empty: { what: string; place: Place }[];
   /** What `pictures.ts` adds. Read again by itself (`picturesWords`), so that nothing in it takes the rest away. */
   pictured?: unknown;
+  /** What `speed.ts` adds, the same way (`speedWords`). */
+  timed?: unknown;
 };
 
 /**
  * Reads the rendered page. Run in the page, with nothing passed in but what the browser saw of the page's pictures
- * (the addresses of those that failed, and what those it was brought are) and the code that measures these, and changes
- * nothing there.
+ * (the addresses of those that failed, and what those it was brought are), when the run acted on it, and the code that
+ * measures the pictures and the speed. Changes nothing there.
  */
-const measure = (broken: string[], brought: Brought[], phone: boolean, loaded: typeof measurePictures): Measured => {
+const measure = (broken: string[], brought: Brought[], phone: boolean, acts: readonly number[], loaded: typeof measurePictures, speedOf: typeof measureSpeed): Measured => {
   const failed = new Set(broken);
   const squash = (words: string | null | undefined, most: number) => (words ?? "").replace(/[\s\u0001-\u0003]+/g, " ").trim().slice(0, most);
   // Words of the page's for the answer: with the length they are told in beside them, and not cut to it here, where it
@@ -290,6 +296,14 @@ const measure = (broken: string[], brought: Brought[], phone: boolean, loaded: t
     const words = heading ? wordsOf(heading) : "";
     return /\S/.test(words) ? ` in "${told(words, 50)}"` : "";
   };
+
+  // First of all, before the time that reading the rest takes.
+  let timed: Speed | undefined;
+  try {
+    timed = speedOf({ nameOf, whereOf, placeOf, shownAt }, acts);
+  } catch {
+    // Said as not measured: the rest stands without it.
+  }
 
   const all = Array.from(document.querySelectorAll("body *")).slice(0, 6_000);
 
@@ -455,6 +469,7 @@ const measure = (broken: string[], brought: Brought[], phone: boolean, loaded: t
     errors,
     empty,
     ...(pictured ? { pictured } : {}),
+    ...(timed ? { timed } : {}),
   };
 };
 
@@ -485,6 +500,7 @@ const MeasuredRead = z.object({
   errors: z.array(z.object({ words: Told, place: PlaceRead })).max(500),
   empty: z.array(z.object({ what: Told, place: PlaceRead })).max(500),
   pictured: z.unknown().optional(),
+  timed: z.unknown().optional(),
 });
 
 /**
@@ -525,7 +541,7 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   try {
     // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
     const brought: Brought[] = Array.from(watched.pictures, ([address, { bytes, kind }]) => [address, bytes, kind]);
-    measured = await measuredApart(session, `(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}, ${JSON.stringify(brought)}, ${session.phone === true}, ${measurePictures.toString()}); })()`);
+    measured = await measuredApart(session, `(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}, ${JSON.stringify(brought)}, ${session.phone === true}, ${JSON.stringify(actedOn(session.page))}, ${measurePictures.toString()}, ${measureSpeed.toString()}); })()`);
   } catch (error) {
     if (process.env.RELEASEPROOF_DEBUG === "on") console.error(error);
     return "The page could not be measured just now (it may be loading). Try again after it settles.";
@@ -625,10 +641,15 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
 
   const report = out.join("\n");
   const doing = ran.join("\n");
-  const ofPictures = picturesWords(measured.pictured, { scrub, named: (address) => named(shown(takenOut(address)).replace(/(?:\[|%5B)not(?:\+|%20)shown(?:\]|%5D)/gi, "[not shown]")), at: (place) => at(place, page) });
+  const how = { scrub, named: (address: string) => named(shown(takenOut(address)).replace(/(?:\[|%5B)not(?:\+|%20)shown(?:\]|%5D)/gi, "[not shown]")), at: (place: Place) => at(place, page) };
+  const ofPictures = picturesWords(measured.pictured, how);
+  // Of a live connection this run closed only the page is known, and not when.
+  const refusedBy = (from: number, until: number, address: string) =>
+    watched.unanswered.filter((request) => request.at >= from && request.at <= until && refusedByRun(session, request.method, request.address) !== undefined).length + sockets.filter((socket) => whole(socket.on) === address).length;
+  const ofSpeed = speedWords(measured.timed, { ...how, refused: refusedBy });
   // What the run did is bounded above by how many lines of it are listed. The rest has the room that leaves, and some
   // however much the run did. It is cut at the end of a line, so that no words of the page's are left without their end.
   const room = Math.max(3_000, 9_000 - doing.length);
-  // What is told of the shape, weight and description of pictures has room of its own (`MOST_OF_PICTURES`), so that it takes none from what is above it.
-  return `${report.length > room ? `${report.slice(0, report.lastIndexOf("\n", room))}\n[Cut.]` : report}\n\n${ofPictures}\n${doing}`;
+  // What is told of speed and movement, and of the shape, weight and description of pictures, has room of its own (`MOST_OF_SPEED`, `MOST_OF_PICTURES`), so that it takes none from what is above it.
+  return `${report.length > room ? `${report.slice(0, report.lastIndexOf("\n", room))}\n[Cut.]` : report}\n\n${ofSpeed}\n\n${ofPictures}\n${doing}`;
 }
