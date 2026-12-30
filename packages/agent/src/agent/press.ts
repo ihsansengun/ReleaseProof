@@ -144,7 +144,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     // Which of two colours a row has, or which state it is in, makes it no other thing.
     const kindOf = (one) => (one.getAttribute("class") || "").split(/\\s+/).filter((word) => word && !/(^|[-_])(odd|even|alt|alternate|active|selected|current|checked|done|completed|focus(ed)?|hover(ed)?)$/i.test(word)).join(" ");
     const kind = kindOf(row);
-    const beside = kind ? row.getRootNode().querySelectorAll(row.localName) : row.matches("li, tr") && row.parentElement ? row.parentElement.children : [];
+    const beside = kind ? Node.prototype.getRootNode.call(row).querySelectorAll(row.localName) : row.matches("li, tr") && row.parentElement ? row.parentElement.children : [];
     const like = Array.from(beside).filter((one) => one !== row && one.localName === row.localName && kindOf(one) === kind && one.hasAttribute("id") === row.hasAttribute("id"));
     return new Map(like.map((one) => [one, says]));
   };
@@ -261,7 +261,7 @@ const gate = (channel: string, bell: string): string => `(() => {
       stop(event, on, "leads", was);
     };
     watching = new MutationObserver(again);
-    for (let root = on.getRootNode(); root; root = root instanceof ShadowRoot ? root.host.getRootNode() : null) watching.observe(root, { subtree: true, childList: true, attributes: true });
+    for (let root = Node.prototype.getRootNode.call(on); root; root = root instanceof ShadowRoot ? root.host.getRootNode() : null) watching.observe(root, { subtree: true, childList: true, attributes: true });
   };
   // Where the browser says itself that a press takes it somewhere, that is held to as well.
   navigation.addEventListener("navigate", (event) => {
@@ -346,7 +346,7 @@ const gate = (channel: string, bell: string): string => `(() => {
       if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, behind: [], kindred: null, begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
       listen();
       if (keys) return {};
-      for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
+      for (let root = Node.prototype.getRootNode.call(on); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
       step.allowed.push({ ...look(on, false), ...(facts ? summed(facts) : {}) });
       return {};
     },

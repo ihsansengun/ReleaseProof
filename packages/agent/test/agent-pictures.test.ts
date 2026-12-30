@@ -33,9 +33,9 @@ type Line = (turn: Turn) => Block[] | Promise<Block[]>;
 class Scripted implements Driver {
   readonly label = "scripted";
   readonly live = true;
-  constructor(private readonly script: Line[]) {}
+  constructor(private readonly script: Line[], private readonly kind: "desktop" | "phone" = "desktop") {}
   async task<T>(job: TaskJob<T>): Promise<T> {
-    const brief: BriefDraft = { summary: "Look at the page", checks: [{ text: "Report any problem.", kind: "report" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [] };
+    const brief: BriefDraft = { summary: "Look at the page", checks: [{ text: "Report any problem.", kind: "report" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: this.kind === "phone" ? [{ kind: "phone", width: null, height: null, model: null }] : [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [] };
     return job.schema.parse(brief);
   }
   async session(): Promise<undefined> { throw new Error("no"); }
@@ -77,7 +77,23 @@ const far = (file: string, by: "?" | "/" = "?"): string => {
 const html = (body: string) => `<!doctype html><html><head><title>Made up</title><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px/1.4 Arial,sans-serif;color:#111}</style></head><body><h1 style="margin:0;height:60px">Kettles and pans</h1>${body}</body></html>`;
 
 // Every picture here is 400 by 200 but for those named otherwise (see the server below).
+/** A page whose forms hold all there is on it, with fields of these names that nobody sees: what is asked of a form by such a name is answered with the field, or with all of them where there are more. */
+const formsWith = (names: readonly string[]) => {
+  const [unseen, at] = [names.map((name) => `<input type="hidden" name="${name}">`).join(""), (top: number, left = 10) => `position:absolute;left:${left}px;top:${top}px;margin:0`];
+  return html(`<form style="position:relative;height:400px;overflow:auto;padding-left:8px">${unseen}<h2 style="margin:0;height:30px">Offers</h2><ul style="height:0;margin:0"></ul>
+    <p style="${at(40)}">Sorry, that pan could not be found.</p><p style="${at(44)}">Words over those words.</p>
+    <img src="/wide.png" alt="A squeezed pan" style="${at(80)};width:200px;height:200px"><button type="button" style="${at(300)};width:200px;height:40px" onclick="this.textContent = 'Pressed'">Press</button><div style="height:1500px"></div></form>
+    <div style="width:120px;border:1px solid;white-space:nowrap"><form style="display:inline">${unseen}A line that runs far out of its box</form><form style="margin:0">${unseen}Another that runs far out of its box</form></div>
+    <form role="region" style="margin:0;padding-bottom:60px" onclick="this.style.background = '#def'" onsubmit="event.preventDefault()">${unseen}<h3 style="margin:0;height:30px;width:1500px">Wide</h3></form>
+    <form onsubmit="event.preventDefault()">${unseen.replaceAll('type="hidden"', 'aria-label="Any" style="position:absolute;width:1px;height:1px;border:0;padding:0"')}<button style="display:block;width:200px;height:40px">Send</button><div role="dialog" aria-label="Cookies" style="width:300px"><p style="margin:0;height:24px">We use cookies on this site.</p><button type="button" style="width:120px;height:30px">Accept all</button></div></form>`);
+};
+
+const NAMES = ["parentElement", "assignedSlot", "getRootNode", "nodeType"];
 const PAGES: Record<string, string> = {
+  // The same page, with fields of ordinary names and with fields named as the browser names what an element stands in.
+  "/forms/usual": formsWith(["town", "street", "house", "floor"]),
+  "/forms/named": formsWith(NAMES),
+  "/forms/twice": formsWith([...NAMES, ...NAMES]),
   "/off": html(`<section><h2>Offers</h2>
     <img src="/wide.png?a" alt="A squeezed pan" style="width:200px;height:200px"><img src="/wide.png?t" alt="A pan a fifth too high" style="width:200px;height:125px">
     <img src="/heavy.png" alt="A heavy pan" width="200" height="100">
@@ -481,6 +497,32 @@ describe("what inspect measures of the pictures a page did load", () => {
       await browser.close();
       await new Promise<void>((resolve) => { other.closeAllConnections(); other.close(() => resolve()); });
     }
+  });
+});
+
+describe("a form that has fields named as the browser names what an element stands in", () => {
+  /** What the run is told, step by step: by `inspect`, and by clicks on words in a form, on its button, on a form itself, on a button that sends one and in a dialog that stays, and a scroll; on a phone by a finger drawn over it. Without how long things took. */
+  const told = async (page: "usual" | "named" | "twice", kind: "desktop" | "phone"): Promise<string[]> => {
+    const said: string[] = [];
+    const at = (x: number, y: number) => ({ type: "coordinate", x, y });
+    const steps = [use("inspect"), ...(kind === "phone" ? [use("left_click_drag", { from: at(300, 525), target: at(100, 525) })] : [...[[60, 110], [110, 380], [300, 560], [110, 625], [60, 676]].map(([x, y]) => use("left_click", { target: at(x!, y!) })), use("scroll", { target: at(4, 300), scroll_direction: "down", scroll_amount: 1 })])];
+    const outcome = await runAgent({
+      instructions: "Report any problem.", manifest: Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: `/forms/${page}` }),
+      budget: new Budget(DEFAULT_LIMITS, DEFAULT_PRICES), outDir: await mkdtemp(path.join(tmpdir(), "agent-pictures-")),
+      driver: new Scripted([
+        () => [steps[0]!],
+        ...steps.map((_, one) => (turn: Turn) => { said.push(wordsOf(turn)); return steps[one + 1] ? [steps[one + 1]!] : [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })]; }),
+      ], kind),
+    });
+    assert.equal(outcome.stopped, undefined);
+    return said.map((words) => words.replaceAll(`/forms/${page}`, "/forms").replace(/\b\d+\.\d+ s\b/g, "so long"));
+  };
+
+  // Asked of the form alone there would be no end to what it stands in: the limit is this test's own.
+  for (const kind of ["desktop", "phone"] as const) test(`is measured and pressed as any other, on a ${kind}`, { timeout: 120_000 }, async () => {
+    const usual = await told("usual", kind);
+    assert.match(usual[0]!, /Text drawn over other text:\n- "[^]*runs out of its box:\n- "'A line[^\n]*\n- "'Another[^]*wider than the window:\n- yes[^]*could not be found[^]*a list under 'Offers' has nothing in it[^]*A squeezed pan'" [^\n]* is drawn at 200×200px/);
+    for (const page of ["named", "twice"] as const) assert.deepEqual(await told(page, kind), usual, page);
   });
 });
 

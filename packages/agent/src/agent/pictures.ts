@@ -121,7 +121,8 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
   /** How much larger or smaller the page draws a picture than its own size says: by its zoom, and by the scale of it and of all it stands in. How it is turned is no part of that, nor is the room around it. */
   const scaledBy = (image: HTMLElement): number => {
     let by = (image as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
-    for (let at: Element | null = image; at; at = at.parentElement) {
+    // Asked of the browser itself: a form has its fields by their names, and one may be named as that is.
+    for (let at: Element | null = image; at; at = Reflect.get(Node.prototype, "parentElement", at)) {
       const { transform, scale } = getComputedStyle(at);
       const { a, b, c, d } = new DOMMatrix(transform === "none" ? "" : transform);
       const [x = 1, y = x] = scale === "none" ? [] : scale.split(" ").map(Number);
