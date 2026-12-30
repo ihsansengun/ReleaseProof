@@ -216,15 +216,19 @@ describe("what a test tries of each item", () => {
   });
 
   test("an answer that one rule settles is told with the other rules that nobody has tried", async () => {
-    const { after } = await play([TWO, { text: "The heading is there." }], [
+    const { after } = await play([{ ...TWO, rules: [...TWO.rules, "It says whom to ask."] }, { text: "The heading is there." }, { text: "There is a form." }], [
       (turn) => [use("report_finding", { title: "Wrong limit", what_was_seen: "It says 6.", kind: "other", view: view(turn), check_id: "c1" }), cases(toTry("c1.1", "Read the limit.", { result: "problem", saw: "It says 6.", view: view(turn), finding_ids: [1] })), answer("c1", "does_not_hold", { finding_ids: [1] })],
       () => [answer("c2")],
-      (turn) => [cases(toTry("c1.2", "Read the time.", { result: "as_expected", saw: "20 minutes.", view: view(turn) })), answer("c2")],
+      (turn) => [cases(toTry("c1.2", "Read the time.", { result: "as_expected", saw: "20 minutes.", view: view(turn) })), answer("c3")],
+      () => [cases({ rule: "c1.3", result: "not_tried", saw: "Nobody is named." }), answer("c3")],
     ]);
-    assert.match(after(1), /Recorded\. Still without an answer: c2\. c1 has an answer\. Its rule c1\.2 has not been tried: a problem with one says nothing of the others\./);
-    assert.match(after(2), /Recorded\. c1 has an answer\. Its rule c1\.2 has not been tried/);
-    assert.doesNotMatch(after(2), /Every item has an answer/);
-    assert.match(after(3), /Recorded\. Every item has an answer\./);
+    assert.match(after(1), /Recorded\. Still without an answer: c2, c3\. c1 has an answer\. Its rules c1\.2 and c1\.3 have not been tried: a problem with one says nothing of the others\./);
+    // Not again with every answer that is given meanwhile, and once more when the last one is.
+    assert.match(after(2), /Recorded\. Still without an answer: c3\./);
+    assert.doesNotMatch(after(2), /c1 has an answer/);
+    assert.match(after(3), /Recorded\. c1 has an answer\. Its rule c1\.3 has not been tried/);
+    assert.doesNotMatch(after(3), /Every item has an answer/);
+    assert.match(after(4), /Recorded\. Every item has an answer\./);
   });
 
   test("a test that is only to confirm things waits too, a form sent with POST included, and a result counts only with a view from after its case was written down", async () => {

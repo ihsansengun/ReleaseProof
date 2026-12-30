@@ -528,9 +528,8 @@ export function renderAgentReport(report: AgentRunReport): string {
     }
   }
 
-  if (agent.rules) {
-    const written = agent.rules.filter(({ cases, why }) => cases.length > 0 || why !== undefined);
-    lines.push("## What was tried", "", "What the agent wrote down of each rule: what it did, what should have happened, and what it saw. These are its own words, and code did not check them.", "", ...written.flatMap((rule) => ruleLines(rule, agent)), "");
+  if (agent.rules?.length) {
+    lines.push("## What was tried", "", "What the agent wrote down of each rule: what it did, what should have happened, and what it saw. These are its own words, and code did not check them.", "", ...agent.rules.flatMap((rule) => ruleLines(rule, agent)), "");
   }
 
   if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed, ruledOut.map(({ what }) => what)));

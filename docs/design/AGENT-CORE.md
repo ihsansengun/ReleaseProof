@@ -712,8 +712,8 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   (`casesCutShort`).
 
 Nothing in the list changes an answer or a verdict, and nothing in it reads as a pass. The report says beside each item
-how many of its rules were tried and which were not, with the reason; it lists every case under "What was tried"; and the result
-of the run says how many rules were not tried, as far as the agent recorded. A shared test has one list: a rule
+how many of its rules were tried and which were not, with the reason. It lists every case under "What was tried". The
+result of the run says how many rules were not tried, as far as the agent recorded. A shared test has one list: a rule
 counts as not tried only where no part tried it.
 
 What may be sent does not change: the same limits hold, and a case that needs a form with other values is one more
@@ -724,8 +724,9 @@ sending against them.
 More cases take more turns, and an agent that keeps its answers for the end would leave none at a limit. Each part of
 a shared test is told in good time to write down its answers and end. A test with one browser is told the same, by the
 same rules: with three turns left, or when what is left of the tokens, the money or the time is about what three more
-turns and the last answers take. It is told once, and finish then waits for nothing more to be tried or looked at. The report names
-the limit that was near (`askedToEnd`). A test that goes on all the same is ended by its limit, as before.
+turns and the last answers take. It is told once, and finish then waits for nothing more to be tried or looked at.
+The report names the limit that was near (`askedToEnd`). A test that goes on all the same is ended by its limit, as
+before.
 
 ## A page that stops responding
 

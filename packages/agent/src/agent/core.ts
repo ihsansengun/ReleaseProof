@@ -1441,13 +1441,14 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const placed = [...half, ...seenByFinding()].map((check) => check.id);
       const unnamed = unsaid.filter((id) => !placed.includes(id));
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
-      // An answer is given to an item, and one rule of it settles that. The others are named, or nobody tries them.
-      const untried = toEnd
-        ? []
-        : checks.flatMap((check) => {
-            const rules = check.status === "not checked" ? [] : cases.untouched(check.id).map(({ id }) => id);
-            return rules.length === 0 ? [] : [`${check.id} has an answer. Its ${rules.length === 1 ? "rule" : "rules"} ${rules.length === 1 ? rules[0] : `${rules.slice(0, -1).join(", ")} and ${rules.at(-1)}`} ${rules.length === 1 ? "has" : "have"} not been tried: a problem with one says nothing of the others.`];
-          });
+      // An answer is given to an item, and one rule of it settles that. The others are named, or nobody tries them: those of
+      // the items answered now, and of every item once each has its answer.
+      const answered = toEnd ? [] : checks.filter((check) => check.status !== "not checked" && (left.length === 0 || parsed.data.items.some((item) => item.id === check.id)));
+      const untried = answered.flatMap((check) => {
+        const rules = cases.untouched(check.id).map(({ id }) => id);
+        if (rules.length === 0) return [];
+        return [`${check.id} has an answer. Its ${rules.length === 1 ? `rule ${rules[0]} has` : `rules ${rules.slice(0, -1).join(", ")} and ${rules.at(-1)} have`} not been tried: a problem with one says nothing of the others.`];
+      });
       const next = [...(left.length > 0 ? [`Still without an answer: ${left.join(", ")}.`] : untried.length === 0 ? ["Every item has an answer."] : []), ...untried].join(" ");
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
       return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back}${notCounted([...new Set([...elsewhere.filter((check) => check.note.endsWith(SEEN_ELSEWHERE)), ...half])])} ${next}${unnamed.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unnamed.join(", ")}: the report cannot say what ${unnamed.length === 1 ? "it was" : "they were"} seen on. Give ${unnamed.length === 1 ? "it" : "them"} again with the views ${unnamed.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
