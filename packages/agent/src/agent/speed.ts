@@ -22,7 +22,7 @@ const Named = z.object({ what: z.string().max(5_000).optional(), place: z.object
 /** What may be measured, and no more: read again outside the page before any of it is used. Moments are in milliseconds since the page was opened. A part that is not there was not measured. */
 const SpeedRead = z.object({
   now: Num,
-  /** When the page was opened, by this machine's clock, and at which address. */
+  /** When the page was opened, by this machine's clock, and at which address: for telling which requests were its own. Never shown. */
   opened: Num,
   address: z.string(),
   /** When this run first acted on it. */
@@ -33,7 +33,7 @@ const SpeedRead = z.object({
   coming: z.boolean(),
   /** Whether its address is another now than it was opened at. */
   elsewhere: z.boolean(),
-  /** `address`: of the web, whole or without its query, or `TOO_LONG`; none where it is written into the page. */
+  /** `address`: of the web, whole, or `TOO_LONG`; none where it is written into the page. */
   main: Named.extend({ at: Num, picture: z.boolean(), address: z.string().max(2_000).optional() }).optional(),
   /** `full`: the browser keeps no more, so there may have been more. `list`: what moved most, from where in the window to where (top, left, width, height), and in how many moves; that told is its largest. */
   moved: z.object({ score: Num, full: z.boolean(), list: z.array(Named.extend({ at: Num, from: Side, to: Side, moves: Num })).max(3) }).optional(),
@@ -42,7 +42,7 @@ const SpeedRead = z.object({
 });
 export type Speed = z.infer<typeof SpeedRead>;
 
-/** Told in the place of an address that is too long without its query. No address reads so. */
+/** Told in the place of an address that is too long. No address reads so. */
 const TOO_LONG = "too long";
 
 /**
@@ -75,11 +75,8 @@ export const measureSpeed = ({ nameOf, whereOf, placeOf }: Hands, acts: readonly
   const elementOf = (node: Node | null): Element | null => (node instanceof Element ? node : (node?.parentElement ?? null));
   // The fields of a form can stand in the way of what it is asked by: then it is told without a name.
   const named = (element: Element | null) => (element ? (tried(() => ({ what: `${nameOf(element)}${whereOf(element)}`, place: placeOf(element.getBoundingClientRect()) })) ?? { what: "" }) : {});
-  /** An address of the web to tell, never cut: a secret that is cut in two is not known again where secrets are taken out. */
-  const web = (address: string): string | undefined => {
-    if (!/^https?:/i.test(address)) return undefined;
-    return [address.split("#", 1)[0]!, address.split(/[?#]/, 1)[0]!].find((one) => one.length <= 2_000) ?? "too long";
-  };
+  /** An address of the web to tell, whole or not at all: a secret in it that is cut in two is not known again where secrets are taken out. */
+  const web = (address: string): string | undefined => (!/^https?:/i.test(address) ? undefined : address.length <= 2_000 ? address : "too long");
 
   const now = performance.now();
   const opened = Date.now() - now;
@@ -181,11 +178,12 @@ function wayOf(from: readonly number[], to: readonly number[]): string {
 /**
  * What was measured, in words for the agent. `scrub` and `named` set words and addresses of the page's in quotes, with
  * every secret taken out, and `at` says where on the page something is. `refused`: how many requests of the page at this
- * address this run refused between two moments of this machine's clock.
+ * address this run refused between two moments of this machine's clock. `phone`: this run's window is a phone's, in its
+ * size and not in how fast it is.
  */
 export function speedWords(
   measured: unknown,
-  { scrub, named, at, refused }: { scrub: (words: string) => string; named: (address: string) => string; at: (place: Place) => string; refused: (from: number, until: number, address: string) => number },
+  { scrub, named, at, refused, phone }: { scrub: (words: string) => string; named: (address: string) => string; at: (place: Place) => string; refused: (from: number, until: number, address: string) => number; phone: boolean },
 ): string {
   const read = SpeedRead.safeParse(measured);
   if (!read.success) return "Speed and movement: not measured, for the page could not be read just now.";
@@ -196,7 +194,7 @@ export function speedWords(
   const until = first ?? now;
   const refusals = refused(opened, opened + until, address);
   const head = [
-    "Speed and movement, by the public limits for good (Core Web Vitals): places to look, not conclusions. Timed in this run's browser on a fast line, with every request passing through this run: a visitor's times differ.",
+    `Speed and movement, by the public limits for good (Core Web Vitals): places to look, not conclusions. Timed in this run's browser on a fast line, with every request passing through this run: a visitor's times differ${phone ? ", and a real phone is mostly slower" : ""}.`,
     `The first two are of the page's first ${seconds(until)}, until ${first === undefined ? "now" : "this run first acted on it"}.`,
     ...(refusals > 0 ? [`This run refused ${refusals} of the page's requests, which may have changed them.`] : []),
     ...(elsewhere ? ["The address has changed since without a new load: of how that view came nothing is known."] : []),
@@ -236,7 +234,7 @@ export function speedWords(
   else if (pressed) {
     const { count, slow, unsure, full, list } = pressed;
     ofPresses = [
-      slow > 0 ? `${slow} of ${count} took longer than the limit of 200 ms by the page's own work, until it was next drawn.` : `none of ${count} is recorded as longer than the limit of 200 ms${unsure > 0 ? " by the page's own work" : ""}.`,
+      slow > 0 ? `${slow} of ${count} took longer than the limit of 200 ms by the page's own work, until it was next drawn.` : `none of ${full ? "those recorded took longer" : `${count} is recorded as longer`} than the limit of 200 ms${unsure > 0 ? " by the page's own work" : ""}.`,
       ...(unsure > 0 ? [`${unsure} took longer, but not surely by that (this run reads what it presses): not judged.`] : []),
       ...(full ? ["The browser's record is full: later ones are not judged."] : []),
     ].join(" ");

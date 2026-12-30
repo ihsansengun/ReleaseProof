@@ -128,7 +128,7 @@ const PAGES: Record<string, string> = {
     document.getElementById("field").onkeydown = () => { ${busy(400)} };
     document.getElementById("slow").onkeydown = () => { ${busy(300)} };</script>`),
   // Its script is done at once, and what it shows takes the browser long to draw.
-  "/slow-layout": html(`<button id="slow" style="width:200px;height:40px">Sort</button><main style="display:none"></main><script>const all = document.querySelector("main"); all.innerHTML = '<div style="display:inline-flex;border:1px solid;padding:1px"><i>word</i><b>two</b></div>'.repeat(110000); document.getElementById("slow").onclick = () => { all.style.display = "block"; };</script>`),
+  "/slow-layout": html(`<button id="slow" style="width:200px;height:40px">Sort</button><main style="display:none"></main><script>const all = document.querySelector("main"); all.innerHTML = '<div style="display:inline-flex;border:1px solid;padding:1px"><i>word</i><b>two</b></div>'.repeat(110000); document.getElementById("slow").onclick = () => requestAnimationFrame(() => { all.style.display = "block"; });</script>`),
   // At work for a tenth of a second in the frame that draws the answer: less than the limit, however it is counted.
   "/some-drawing": html(`<button id="slow" style="width:200px;height:40px">Sort</button><script>document.getElementById("slow").onclick = (event) => { event.target.textContent = "Sorted"; requestAnimationFrame(() => { ${busy(110)} }); };</script>`),
   // More long frames than the browser keeps a record of, and then a slow answer to a press.
@@ -363,8 +363,7 @@ describe("how fast a page answered the presses of the run", () => {
 
   test("drawing that takes long after a press counts as the page's own work", async () => {
     assert.match(under((await looked("/slow-drawing", pass(1), press("#slow"), pass(1.5))).said, PRESS), /: 1 of 1 took longer[^\n]*\n {2}- [5-9]\d\d ms after a press of "button 'Sorted'"/);
-    // By a key: after a press of the pointer the browser lays the page out before it begins to draw, where that cannot be told from what the run reads.
-    assert.match(under((await looked("/slow-layout", (page) => page.waitForLoadState("load"), pass(1), act((page) => page.press("#slow", "Enter")), pass(4))).said, PRESS), /: 1 of 1 took longer[^\n]*\n {2}- \d{3,5} ms after a key in "button 'Sort'"/);
+    assert.match(under((await looked("/slow-layout", (page) => page.waitForLoadState("load"), pass(1), press("#slow"), pass(4))).said, PRESS), /: 1 of 1 took longer[^\n]*\n {2}- \d{3,5} ms after a press of "button 'Sort'"/);
   });
 
   test("where none took long it says of how many, and where none was made it says that it knows nothing", async () => {
@@ -374,7 +373,7 @@ describe("how fast a page answered the presses of the run", () => {
 
   test("a slow answer after the browser's record is full is not judged, and that is said", { timeout: 120_000 }, async () => {
     const { said } = await looked("/restless", (page) => page.waitForFunction(() => document.title === "At rest", undefined, { timeout: 90_000 }), pass(1), press("#slow"), pass(1.5));
-    assert.match(under(said, PRESS), /: none of 1 is recorded [^\n]* 1 took longer, but not surely by that [^\n]*: not judged\. The browser's record is full: later ones are not judged\.$/);
+    assert.match(under(said, PRESS), /: none of those recorded took longer [^\n]* 1 took longer, but not surely by that [^\n]*: not judged\. The browser's record is full: later ones are not judged\.$/);
   });
 
   test("time that this run's own reading took is not told as the page's, and the page's own is counted once", async () => {
@@ -412,13 +411,20 @@ describe("what a page does with its address, its script and its secrets", () => 
     nothingKept(all);
     // With no press to tell of there is room for the address as well.
     const again = await measured("/holds", [[wait(3)]]);
-    assert.match(under(again.said, MAIN), /\(not shown'" \("\/wide\.png\?h=\[not shown\]"\); in the window/);
+    assert.match(under(again.said, MAIN), /\(not shown'" \("\/wide\.png\?h=\(not%20shown\)"\); in the window/);
     nothingKept(again.all);
+  });
+
+  test("nor is half of it told where the other half stands in the place that an address names", async () => {
+    PAGES["/places"] = html(`<input type="password" value="part-one#two-three" style="display:block;height:30px"><img src="/wide.png?q=part-one#two-three" alt="A copper pan" width="600" height="300">`);
+    const { all, said } = await measured("/places", [[wait(3)]]);
+    assert.match(under(said, MAIN), /A picture: "img 'A copper pan'" \("\/wide\.png[^"]*"\)/);
+    for (const half of ["part-one", "two-three"]) assert.equal(all.includes(half), false, half);
   });
 
   test("what a password field holds is in nothing that was too long to be read whole", async () => {
     const { all, said } = await measured("/cuts", [[wait(3)]]);
-    assert.match(under(said, MAIN), /A picture: "img[^\n]* \("\/wide\.png"\)/);
+    assert.match(under(said, MAIN), /A picture: "img[^\n]* \(its address is too long to be told\); in the window/);
     nothingKept(all);
   });
 });
@@ -468,7 +474,7 @@ describe("speed and movement in a whole run", () => {
 });
 
 describe("what is said of speed and movement, by the numbers", () => {
-  const how = { scrub: (words: string) => `"${words}"`, named: (address: string) => `"${address}"`, at: () => "in the window now at (640, 400)", refused: () => 0 };
+  const how = { scrub: (words: string) => `"${words}"`, named: (address: string) => `"${address}"`, at: () => "in the window now at (640, 400)", refused: () => 0, phone: false };
   const place = { top: 0, left: 0, width: 200, height: 100 };
   const quiet: Speed = { now: 9_000, opened: 1_000_000, address: "https://site.test/", loaded: 800, coming: false, elsewhere: false, main: { at: 900, picture: false, what: "p", place }, moved: { score: 0, full: false, list: [] }, pressed: { count: 0, slow: 0, unsure: 0, full: false, list: [] } };
 
@@ -490,7 +496,12 @@ describe("what is said of speed and movement, by the numbers", () => {
   });
 
   test("a full record of presses is said to be full, and nothing is said of those after it", () => {
-    assert.match(under(speedWords({ ...quiet, pressed: { count: 90, slow: 0, unsure: 0, full: true, list: [] } }, how), PRESS), /: none of 90 is recorded as longer than the limit of 200 ms\. The browser's record is full: later ones are not judged\.$/);
+    assert.match(under(speedWords({ ...quiet, pressed: { count: 90, slow: 0, unsure: 0, full: true, list: [] } }, how), PRESS), /: none of those recorded took longer than the limit of 200 ms\. The browser's record is full: later ones are not judged\.$/);
+  });
+
+  test("of a phone it is said that a real one is slower, for this run's window is a phone's in its size alone", () => {
+    assert.match(speedWords(quiet, { ...how, phone: true }).split("\n")[0]!, / a visitor's times differ, and a real phone is mostly slower\. /);
+    assert.match(speedWords(quiet, how).split("\n")[0]!, / a visitor's times differ\. /);
   });
 
   test("it never takes more than its room, with every word as long as can be, and no line is cut in two", () => {
@@ -501,7 +512,7 @@ describe("what is said of speed and movement, by the numbers", () => {
       moved: { score: 12.345, full: true, list: Array.from({ length: 3 }, () => ({ at: 1_234, what, place, from: [0, 0, 9, 9], to: [12_345, 0, 9, 9], moves: 150 })) },
       pressed: { count: 1_234, slow: 123, unsure: 123, full: true, list: Array.from({ length: 3 }, () => ({ ms: 12_345, own: 12_345, key: false, what })) },
     };
-    const said = speedWords(most, { ...how, refused: () => 1_234, at: () => "12345678px down the page (to the side of the window)" });
+    const said = speedWords(most, { ...how, phone: true, refused: () => 1_234, at: () => "12345678px down the page (to the side of the window)" });
     assert.ok(said.length <= MOST_OF_SPEED, `${said.length}:\n${said}`);
     for (const line of said.split("\n")) assert.match(line, /[.:]$/, "no line is cut in two");
     for (const begins of [MAIN, MOVED, PRESS]) under(said, begins);

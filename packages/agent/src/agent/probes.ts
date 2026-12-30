@@ -646,7 +646,7 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   // Of a live connection this run closed only the page is known, and not when.
   const refusedBy = (from: number, until: number, address: string) =>
     watched.unanswered.filter((request) => request.at >= from && request.at <= until && refusedByRun(session, request.method, request.address) !== undefined).length + sockets.filter((socket) => whole(socket.on) === address).length;
-  const ofSpeed = speedWords(measured.timed, { ...how, refused: refusedBy });
+  const ofSpeed = speedWords(measured.timed, { ...how, refused: refusedBy, phone: session.phone === true });
   // What the run did is bounded above by how many lines of it are listed. The rest has the room that leaves, and some
   // however much the run did. It is cut at the end of a line, so that no words of the page's are left without their end.
   const room = Math.max(3_000, 9_000 - doing.length);
