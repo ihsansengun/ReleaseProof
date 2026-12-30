@@ -712,9 +712,9 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   (`casesCutShort`).
 
 Nothing in the list changes an answer or a verdict, and nothing in it reads as a pass. The report says beside each item
-how many of its rules were tried and which were not, with the reason. It lists every case under "What was tried". The
-result of the run says how many rules were not tried, as far as the agent recorded. A shared test has one list: a rule
-counts as not tried only where no part tried it.
+how many of its rules are recorded as tried and which are not, with the reason. It lists every case under "What was
+tried". The result of the run says how many rules were not tried, as far as the agent recorded: it may have looked at
+one and not written that down. A shared test has one list: a rule counts as not tried only where no part tried it.
 
 What may be sent does not change: the same limits hold, and a case that needs a form with other values is one more
 sending against them.

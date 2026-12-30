@@ -196,12 +196,12 @@ export class Cases {
     return parts.length > 0 ? parts.join(" ") : undefined;
   }
 
-  /** The list once the test is over: what is still open was not tried, and `why` is what is said of it. */
+  /** The list once the test is over: a case that is still open was not tried, and `why` is what is said of it. Of a rule with nothing written down that alone is said, for the agent may have looked at it all the same. */
   ended(why: string): Rule[] {
     return this.rules.map((rule) => ({
       ...rule,
       cases: rule.cases.map((one) => (one.result === "to try" ? { ...one, result: "not tried" as const, saw: why } : one)),
-      ...(rule.why === undefined && rule.cases.length === 0 ? { why } : {}),
+      ...(rule.why === undefined && rule.cases.length === 0 ? { why: "nothing was written down of it before the test ended" } : {}),
     }));
   }
 }
@@ -223,7 +223,7 @@ export function triedWords(rules: readonly Rule[], shown: (words: string) => str
   const not = rules.filter((rule) => !isTried(rule));
   if (rules.length === 0 || (rules.length === 1 && not.length === 0)) return "";
   const because = (rule: Rule): string => (whyNot(rule) === undefined ? "" : ` (${shown(whyNot(rule)!)})`);
-  return `Rules tried: ${rules.length - not.length} of ${rules.length}${rules.length === 1 ? because(not[0]!) : ""}.${rules.length > 1 && not.length > 0 ? ` Not tried: ${not.map((rule) => `"${shown(rule.text)}"${because(rule)}`).join("; ")}.` : ""}`;
+  return `Rules recorded as tried: ${rules.length - not.length} of ${rules.length}${rules.length === 1 ? because(not[0]!) : ""}.${rules.length > 1 && not.length > 0 ? ` The others: ${not.map((rule) => `"${shown(rule.text)}"${because(rule)}`).join("; ")}.` : ""}`;
 }
 
 /** The same of the whole test, for its result. "" where every rule was tried. */

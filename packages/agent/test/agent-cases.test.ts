@@ -204,7 +204,7 @@ describe("what a test tries of each item", () => {
     assert.equal(outcome.checks[0]!.status, "holds");
     assert.equal(report.results[0]!.verdict, "unverified");
     assert.match(report.results[0]!.reason, / 1 of 2 rules was not tried, as far as the agent recorded\.$/);
-    assert.match(text, /\| c1 \| [^|]* \| Observed [^|]* \| Seen on the page\. Rules tried: 1 of 2\. Not tried: "The time a reservation is kept is right\." \(It would take 20 minutes\.\)\. \|/);
+    assert.match(text, /\| c1 \| [^|]* \| Observed [^|]* \| Seen on the page\. Rules recorded as tried: 1 of 2\. The others: "The time a reservation is kept is right\." \(It would take 20 minutes\.\)\. \|/);
     assert.deepEqual(report.agent.rules, [
       { id: "c1.1", checkId: "c1", text: TWO.rules[0], from: "instructions", cases: [{ id: "c1.1a", tried: "Looked at the page.", expected: "It is as the page says.", from: "instructions", result: "as expected", saw: "It is there.", step: 1, device: "d1" }], why: "Only the ordinary case makes sense." },
       { id: "c1.2", checkId: "c1", text: TWO.rules[1], from: "instructions", cases: [], why: "It would take 20 minutes." },
@@ -280,7 +280,7 @@ describe("what a test tries of each item", () => {
     assert.equal(never.outcome.turns, 2);
     assert.equal(never.outcome.summary, "Done.");
     assert.equal(never.outcome.stopped, undefined);
-    assert.equal(never.outcome.rules!.every(({ why }) => why === "the agent gave no reason"), true);
+    assert.equal(never.outcome.rules!.every(({ why }) => why === "nothing was written down of it before the test ended"), true);
   });
 
   test("finish waits for nothing with too few turns left for it, and for nothing once the test was told to end", async () => {
@@ -293,12 +293,12 @@ describe("what a test tries of each item", () => {
       ["cost", { limits: { maxUsd: 0.7 }, used: () => ({ output: Math.round(100_000 / DEFAULT_PRICES.output) }) }],
       ["time", { budget: (budget: Budget) => { budget.minutes = () => 24.2; } }],
     ] as const satisfies readonly (readonly [string, Settings])[]) {
-      const ending: Line = (turn) => (LAST_CALL.test(words(turn.messages.at(-1)!)) ? [answer("c1"), finish("At the end.")] : [use("screenshot")]);
+      const ending: Line = (turn) => (LAST_CALL.test(words(turn.messages.at(-1)!)) ? [answer("c1"), finish("At the end.")] : [turn.messages.length === 1 ? cases(toTry("c1.1", "Read the limit.")) : use("screenshot")]);
       const { outcome, told: all } = await play([TWO], Array.from({ length: 12 }, () => ending), settings);
       assert.equal(outcome.askedToEnd, limit);
       assert.equal(outcome.summary, "At the end.", limit);
       assert.equal(all().some((message) => HELD.test(message)), false, limit);
-      assert.deepEqual(outcome.rules!.map(({ why }) => why), ["the test ended first", "the test ended first"]);
+      assert.deepEqual(outcome.rules!.map(({ cases, why }) => [cases.map(({ result, saw }) => [result, saw]), why]), [[[["not tried", "the test ended first"]], undefined], [[], "nothing was written down of it before the test ended"]]);
     }
   });
 
@@ -494,8 +494,8 @@ describe("what a test tries of each item", () => {
     const plain = (words: string): string => words;
     assert.equal(triedWords([rule("c1.1", { cases: [done] })], plain), "", "one rule that was tried says nothing more");
     assert.equal(triedWords([], plain), "");
-    assert.equal(triedWords([rule("c1.1", { why: "No way in." })], plain), "Rules tried: 0 of 1 (No way in.).");
-    assert.equal(triedWords([rule("c1.1", { cases: [done] }), rule("c1.2", { cases: [{ ...done, result: "not tried", saw: "No way in." }] })], plain), 'Rules tried: 1 of 2. Not tried: "Rule c1.2." (No way in.).');
+    assert.equal(triedWords([rule("c1.1", { why: "No way in." })], plain), "Rules recorded as tried: 0 of 1 (No way in.).");
+    assert.equal(triedWords([rule("c1.1", { cases: [done] }), rule("c1.2", { cases: [{ ...done, result: "not tried", saw: "No way in." }] })], plain), 'Rules recorded as tried: 1 of 2. The others: "Rule c1.2." (No way in.).');
     assert.equal(notTriedWords([rule("c1.1", { cases: [done] })]), "");
     // Tried by one part is tried. What nobody tried keeps the reasons of both.
     const joined = joinedRules([{ id: "c1", text: "", kind: "verify" }, { id: "c2", text: "", kind: "verify" }], [
