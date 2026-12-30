@@ -168,7 +168,7 @@ export function watch(session: Session): Watch {
       ([response, { responseBodySize: bytes }]) => {
         const [, type] = /^image\/(svg|gif|webp|avif)/i.exec(response?.headers()["content-type"] ?? "") ?? [];
         const kinds: Record<string, Kind> = { svg: "lines", gif: "moving", webp: "may move", avif: "may move" };
-        // One the browser had already is sent again with nothing in it: what it took the first time stays.
+        // One the browser had already counts no bytes when it is used again: what it took the first time stays.
         if (response?.ok() && bytes > 0) kept.pictures.set(address, { bytes, kind: kinds[type?.toLowerCase() ?? ""] ?? "still" });
       },
       () => undefined,

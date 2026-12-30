@@ -26,7 +26,7 @@ const LEFT = {
   meant: "out of shape where that is often meant (decoration, or a stand-in for a picture to come)",
   away: "not loaded",
   lines: "drawn from lines (SVG)",
-  unclear: "whose own shape the browser gives too roughly",
+  unclear: "whose size the browser does not give, or too roughly",
   moving: "that may move (GIF)",
   inline: "written into the page itself or made by its script",
   unknown: "whose bytes this run does not know",

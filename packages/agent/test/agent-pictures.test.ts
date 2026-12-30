@@ -85,7 +85,7 @@ const PAGES: Record<string, string> = {
     <svg role="img" width="60" height="60"><circle cx="30" cy="30" r="20"/></svg></section>`),
   "/well": html(`<section><h2>Offers</h2>
     <img src="/wide.png?a" alt="A pan cut to its frame" style="width:200px;height:200px;object-fit:cover"><img src="/wide.png?o" alt="A pan with room left in its frame" style="width:200px;height:200px;object-fit:contain">
-    <img src="/wide.png?d" alt="A pan that is a pixel off" style="width:200px;height:101px">
+    <img src="/wide.png?d" alt="A pan that is a pixel off" style="width:200px;height:101px"><img src="/wide.png?r" alt="A small pan that is a few pixels off" style="width:60px;height:26px">
     <img src="/wide.png?p" alt="A pan with room around it" style="width:240px;height:140px;padding:20px;box-sizing:border-box"><img src="/wide.png?q" alt="A framed pan" style="width:240px;height:140px;border:20px solid #ccc;box-sizing:border-box">
     <img src="/heavy.png" alt="A heavy pan, small here" width="60" height="30"><img src="/heavy.png" alt="The same, large" width="1200" height="600">
     <img src="/wide.png?b" alt="" width="200" height="100"><img src="/wide.png?e" role="presentation" width="200" height="100"><img src="/wide.png?f" aria-label="A steel pan" width="200" height="100">
@@ -119,6 +119,8 @@ const PAGES: Record<string, string> = {
   // Script and style in what gives a picture, or something too wide, its name.
   "/scripts": html(`<section><h2>Offers<script>window.counted = "words of a script";</script></h2><svg role="img" width="60" height="60"><style>.st0 { fill: #246 }</style><circle class="st0" cx="30" cy="30" r="20"/></svg></section>
     <div style="width:3000px"><script>window.wide = "words of a script";</script><noscript>Words for no script</noscript><b>Wider</b> than the window</div>`),
+  // A heading of more pieces than any has, with a script among them: reading it has an end.
+  "/pieces": html(`<section><h2><script>window.pieces = 1;</script>${"<i></i>".repeat(5_100)}Offers</h2><img src="/wide.png?a" alt="A squeezed pan" style="width:200px;height:200px"></section>`),
   // Not there yet, or not asked for yet: neither is judged by what is known of it so far.
   "/coming": html(`<img src="/slow.png" alt="Still on its way" style="width:200px;height:200px"><div style="height:9000px"></div><img src="/wide.png?far" loading="lazy" alt="Far down" style="width:200px;height:200px">`),
   // ---- a page that would write the answer itself
@@ -228,9 +230,9 @@ describe("what inspect measures of the pictures a page did load", () => {
 
   test("pictures that are well are not told: cut to a frame on purpose, a pixel off, with room around them, drawn large elsewhere, decoration, or named in another way", async () => {
     const { said } = await measured("/well");
-    assert.deepEqual(lines(said, SHAPE), ["- none found (11 judged)."]);
-    assert.deepEqual(lines(said, WEIGHT), ["- none found (11 judged)."]);
-    assert.deepEqual(lines(said, DESCRIPTION), ["- none found (13 judged)."]);
+    assert.deepEqual(lines(said, SHAPE), ["- none found (12 judged)."]);
+    assert.deepEqual(lines(said, WEIGHT), ["- none found (12 judged)."]);
+    assert.deepEqual(lines(said, DESCRIPTION), ["- none found (14 judged)."]);
   });
 
   test("a picture cut on purpose is weighed by all of it at the size it is drawn at, not by the part that shows", async () => {
@@ -250,7 +252,7 @@ describe("what inspect measures of the pictures a page did load", () => {
     const shapes = lines(said, SHAPE);
     assert.match(shapes[0]!, /^- "img 'A squeezed pan'" \([^)]*\) is drawn at 200×200px: at that width it would be 100px high; /);
     assert.match(shapes[1]!, /^- "img 'A squeezed pot'" \([^)]*\) is drawn at 200×200px: at that width it would be 100px high; /);
-    assert.deepEqual(shapes.slice(2), ["- not judged: 1 whose own shape the browser gives too roughly."]);
+    assert.deepEqual(shapes.slice(2), ["- not judged: 1 whose size the browser does not give, or too roughly."]);
     const heavy = lines(said, WEIGHT);
     assert.match(heavy[0]!, /^- "img 'With a wrong width'" \([^)]*\): 70\d kB, drawn at 200×100px; /);
     assert.equal(heavy.length, 1, said);
@@ -314,6 +316,7 @@ describe("what inspect measures of the pictures a page did load", () => {
     assert.match(lines(said, DESCRIPTION)[0]!, /^- "svg in 'Offers'": no alt text/);
     assert.match(all, /Page wider than the window:\n- yes[^\n]*"div 'Wider than the window'"/);
     assert.doesNotMatch(all, /words of a script|no script|st0/i);
+    assert.match(lines((await measured("/pieces")).said, SHAPE)[0]!, /^- "img 'A squeezed pan'" \("\/wide\.png\?a/);
   });
 
   test("a page that rewrites what measures it changes nothing of what is told", async () => {
@@ -377,9 +380,9 @@ describe("what inspect measures of the pictures a page did load", () => {
         const session = { baseUrl: origin, page, context, vault: { scrub: (words: string) => words } } as unknown as Session;
         const seen = watch(session);
         const said = async (): Promise<string> => partOf(await inspect(session, seen, { pageAt: (address: string) => address, takenOut: (words: string) => words, readFields: async () => undefined } as unknown as Parameters<typeof inspect>[2]));
-        await page.goto(`${origin}/none`);
+        PAGES["/elsewhere"] = html(`<img src="${elsewhere}/pan.png" alt="A pan from elsewhere" style="width:500px;height:400px">`);
         for (const _ of ["asked for", "had already"]) {
-          await page.setContent(html(`<img src="${elsewhere}/pan.png" alt="A pan from elsewhere" style="width:500px;height:400px">`), { waitUntil: "networkidle" });
+          await page.goto(`${origin}/elsewhere`, { waitUntil: "networkidle" });
           const now = await said();
           assert.match(lines(now, SHAPE)[0]!, new RegExp(`\\("${elsewhere}/pan\\.png"\\) is drawn at 500×400px, and its file is 1200×600px`));
           if (deviceScaleFactor === 1) assert.match(lines(now, WEIGHT)[0]!, /: 30\d kB, drawn at 500×400px/);
