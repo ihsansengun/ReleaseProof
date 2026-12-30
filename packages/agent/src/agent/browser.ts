@@ -201,6 +201,9 @@ const TO_SOMEBODY = {
   heading: "By its heading this page is there for writing to somebody, and code cannot tell whether that is the company itself or a person. Nothing is sent from it, but to sign in or to fill the basket, for as long as the window is on it: look at it, and go on from there.",
 };
 
+/** Told of a page the agent opened by an address with a query: what such a page shows is no sign yet of how a control works. True of every one, so it names nothing of the address. */
+const BY_ADDRESS = 'You opened this page by its address, with something after the "?" in it, and not with a control of the page. A website may leave out of account what it does not know there, and show the page as if it were not there. So this page does not show yet whether a sort, a filter, a search or another control works: to judge one, use the one on the page.';
+
 /** What a page that may still hold what was drawn on it (`AgentBrowser.heldIn`) hears nothing of. Every other step is refused until it is loaded again. */
 const UNHEARD: ReadonlySet<Member> = new Set<Member>([...LOOKS, "wait", "scroll", "scroll_to", "navigate"]);
 const RELOAD_FIRST = "Not done: the page may still be holding what was drawn on it before, and might let go of it by this. Reload the page first.";
@@ -2628,7 +2631,10 @@ export class AgentBrowser {
       }
     };
     const opened = await Promise.race([going, loadedAndStopped()]);
-    return this.arrived(opened ? "Opened the page." : "The page was not opened.", opened);
+    const made = await this.arrived(opened ? "Opened the page." : "The page was not opened.", opened);
+    // The address of the page under test is the one the person gave.
+    if (opened && (to.search.length > 1 || /\?./.test(to.hash)) && to.href !== this.start.href) made.parts.push(text(BY_ADDRESS));
+    return made;
   }
 
   /**
