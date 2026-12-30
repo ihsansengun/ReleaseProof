@@ -642,16 +642,21 @@ const nearFor = (budget: Budget, turnsLeft: number, going: readonly Ahead[], beg
 /**
  * The same for a test with one browser (`Share.hasToEnd`): it is told to end by the rules that a part of a shared test is
  * told by. An agent that keeps its answers for the end would otherwise leave none at a limit. `ended` is given the limit.
+ * `anew`: its conversation began anew. How long the old one was, and what its turns took, says nothing of the new one.
  */
-export function endOfOne(budget: Budget, ended: (near: Limit) => void): Pick<Share, "hasToEnd"> {
+export function endOfOne(budget: Budget, ended: (near: Limit) => void): Pick<Share, "hasToEnd"> & { anew: () => void } {
   const began = Date.now();
   const calls: Called[] = [];
-  let told = false;
+  let [told, before] = [false, 0];
   return {
+    anew: () => {
+      before += calls.splice(0).length;
+      budget.forgetDearest();
+    },
     hasToEnd: (response, turnsLeft) => {
       if (told) return undefined;
       calls.push(calledOf(budget, response));
-      const near = nearFor(budget, turnsLeft, calls.length < 2 ? [] : [aheadOn(budget, calls, response.model)], began, calls.length);
+      const near = nearFor(budget, turnsLeft, calls.length < 2 ? [] : [aheadOn(budget, calls, response.model)], began, before + calls.length);
       if (near === undefined) return undefined;
       told = true;
       ended(near);

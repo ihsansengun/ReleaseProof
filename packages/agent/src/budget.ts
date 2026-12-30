@@ -354,6 +354,11 @@ export class Budget {
     return { usd: cap === undefined ? usd : Math.min(usd, cap - this.current().usd), tokens: this.limits.maxTokens - this.tokens(), minutes: this.limits.maxMinutes - this.minutes(), dearest: this.dearest };
   }
 
+  /** The only conversation of the run begins anew: what a call of the old one could have cost says nothing of the next. */
+  forgetDearest() {
+    this.dearest = 0;
+  }
+
   /** The limit that has been reached, in words, or undefined if none has. */
   exceeded(): string | undefined {
     const tokens = this.tokens();

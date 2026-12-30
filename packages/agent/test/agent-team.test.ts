@@ -14,7 +14,7 @@ import { MEMBERS } from "../src/agent/browser.ts";
 import { AT_ODDS, calledFor, EVIDENCE_DIR, FOUND_THERE, notOnEach, notSeenOn, OWN_DOING, SEEN_ELSEWHERE, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { aheadOf, freshOf, lanesOf, laneWords, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
+import { aheadOf, endOfOne, freshOf, lanesOf, laneWords, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
 import { MOST_BYTES, Views } from "../src/agent/views.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
@@ -426,6 +426,30 @@ describe("when the parts are told to end", () => {
   test("so later the fewer of them are left, and in a short test not from its start", () => {
     assert.deepEqual([near({ tokens: 180_000 }, two.slice(1)), near({ tokens: 90_000 }, two.slice(1))], [undefined, "tokens"]);
     assert.deepEqual([nearing({ ...plenty, minutes: 0.9 }, two, 0.05, 1), nearing({ ...plenty, minutes: 0.1 }, two, 0.05, 1)], [undefined, "time"]);
+  });
+
+  test("a conversation that begins anew is told to end by its own turns, not by those of the one before", async () => {
+    const budget = new Budget({ maxTokens: 1e9, maxUsd: 2, maxMinutes: 25 }, DEFAULT_PRICES);
+    const near: string[] = [];
+    const { hasToEnd, anew } = endOfOne(budget, (limit) => void near.push(limit));
+    /** One turn: what it asked for room, and what it took of an answer, at $10 a million tokens. */
+    const turn = async (most: number, output: number) => {
+      (await budget.reserve(most))();
+      const usage = { input_tokens: 10_000, output_tokens: output };
+      budget.recordTurn(usage, "claude-sonnet-5-5");
+      return hasToEnd({ usage, model: "claude-sonnet-5-5" } as Parameters<typeof hasToEnd>[0], 40);
+    };
+    // Each may cost $0.50 at the most and takes $0.28. $1.44 is left after two, and three more with the answers take $1.37.
+    assert.deepEqual([await turn(0.5, 26_000), await turn(0.5, 26_000)], [undefined, undefined]);
+    anew();
+    // Something else takes $0.65. With the old turns still counted it would end at the first of the new ones, and with what the old ones could cost at the last.
+    budget.record({ input_tokens: 0, output_tokens: 65_000 }, "claude-sonnet-5-5");
+    for (let count = 1; count <= 6; count += 1) assert.equal(await turn(0.3, 1_000), undefined, `short turn ${count}`);
+    assert.ok(budget.left().usd < 0.618);
+    // It is told once its own are near: three of $0.03, the answers, and the $0.30 that the last may cost.
+    budget.record({ input_tokens: 0, output_tokens: 20_000 }, "claude-sonnet-5-5");
+    assert.match((await turn(0.3, 1_000))!, /^This test has to end now: what the whole test may cost is nearly used up\./);
+    assert.deepEqual(near, ["cost"]);
   });
 
   test("the last turns of a part are three as long as its conversation has become by then, and an answer to every item", () => {
@@ -1651,23 +1675,25 @@ describe("a test in several browsers at the same time", () => {
   // to be told to end while its last answers still fit there. What such a service counts, in dollars a million tokens:
   // the prompt with a margin, as a cache write kept for an hour ($4), and the whole answer ($10), both twice, because a
   // declined attempt and the fallback's are both billed. What was used it charges at $4 for a write and $0.20 for a read.
-  for (const grows of [3_000, 4_000, 5_000])
+  for (const [grows, alone] of [[3_000, 30], [4_000, 24], [5_000, 20]] as const)
     test(`behind a service that sets the most a call can cost aside, a conversation that grows by ${grows} tokens a turn is told to end in time`, async () => {
       let charged = 0;
       const turns: Turn[] = [];
       const refused: string[] = [];
-      /** The most that was charged and set aside together. */
-      let most = 0;
+      /** The most that was charged and set aside together, and how long the conversation is by now. */
+      let [most, prompt] = [0, 0];
       const api = await standIn(draftOf({ checks: checksOf(3) }), async (body) => {
         turns.push(body);
-        const prompt = 15_000 + (turns.length - 1) * grows;
+        // The first message of one that begins anew has what was recorded in it as well.
+        const begins = body.messages.length === 1;
+        prompt = turns.length === 1 ? 15_000 : begins ? 18_000 : prompt + grows;
         const aside = (2 * ((prompt * 1.05 + 1_000) * 4 + (body as unknown as { max_tokens: number }).max_tokens * 10)) / 1_000_000;
         if (charged + aside > 2) {
           refused.push(`turn ${turns.length}, with $${charged.toFixed(2)} charged and $${aside.toFixed(2)} to set aside`);
           return { refused: "This test run has reached its spending limit." };
         }
         most = Math.max(most, charged + aside);
-        const written = turns.length === 1 ? prompt : grows;
+        const written = begins ? prompt : grows;
         const told = turns.findIndex((turn) => ALONE_LAST_CALL.test(lastWords(turn)));
         const outputTokens = told === turns.length - 1 ? 2_000 : 500;
         charged += (written * 4 + (prompt - written) * 0.2 + outputTokens * 10) / 1_000_000;
@@ -1685,6 +1711,9 @@ describe("a test in several browsers at the same time", () => {
         assert.equal(outcome.summary, "What I saw.");
         // Not told long before it was needed either.
         assert.equal(most > 1.6, true, `$${most.toFixed(2)} of $2 was charged and set aside at the most`);
+        // One conversation ends by turn 30, 24 or 20 for the same money. Begun anew once it is long, the test has a third more.
+        assert.equal(turns.filter(({ messages }) => messages.length === 1).length, 2);
+        assert.ok(turns.length >= alone + 8, `${turns.length} turns`);
       } finally {
         await api.close();
       }

@@ -774,6 +774,35 @@ for the default limit of $2 and a conversation that grows by 3,000 to 5,000 toke
 turn 18 to 28 with $0.43 to $0.53 spent by the list, where it came at about turn 40 to 58 with $1.22 to $1.32 spent. Of
 several browsers fewer can ask at the same moment.
 
+### A long conversation goes on afresh
+
+Every turn sends the whole conversation again. A long one makes each further turn dearer, and leaves less room under the
+limits for what is still open (`agent/afresh.ts`).
+
+- *When.* The conversation takes 70,000 tokens or more and at least twice what it took at its first reply, something is
+  open (an item with no answer, or a rule that finish would wait for), more than eight turns are left, and the agent was
+  not told to end.
+- *What is asked.* The agent is told one reply before. It is to record what it has not, and to write what it needs to go
+  on (`notes`, a field of `update_cases`; it is given at most 2,000 characters of them again). Where something of that
+  reply was not taken, it is asked once more, and no more than once.
+- *What begins anew.* The messages, and what is worked out from them: how long the conversation is, what its turns take,
+  and how many pictures are in it. The system text and the tools stay as they are.
+- *What goes on.* The browser and its session, the turns, the views and their numbers, the findings, the answers, the
+  cases, what was sent, the accounts, the limits, the live picture and the replay. An earlier view can still be named.
+- *The first message.* Code writes it: the instructions and limits as at the start, the answers, the findings and the
+  cases so far, what was sent and what is left, each refusal and each step not carried out, the summary that finish held
+  back, what came of the last reply, the agent's notes, and the window as it is now with a picture. Words of a page and of
+  the agent stand in quotes, with every secret taken out before they are cut. The notes are said to be no instruction.
+- *What it changes for a reader.* Nothing. `run.json` counts how often it happened (`startedAfresh`); the report does not
+  say it.
+
+A test that several browsers share does not do this. Each part of one is short already, and the parts work out together
+when they have to end.
+
+With a scripted model behind a stand-in for such a service, a limit of $2 and a growth of 3,000, 4,000 and 5,000 tokens a
+turn, the tests had 40, 33 and 28 turns with one new beginning, where one conversation is worked out to end at about 28,
+22 and 18. What a real agent forgets by it, and whether it then finds more, no test here can say.
+
 ## A page that stops responding
 
 A page can run a script that never ends, or show dialog after dialog. Each step has a time limit (45 seconds,

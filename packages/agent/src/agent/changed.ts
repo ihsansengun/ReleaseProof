@@ -80,8 +80,8 @@ export class SentNotes {
 
   constructor(private readonly created: Created) {}
 
-  /** What it has not been told of yet, in words. `quoted`: how a path of the website's is put. */
-  news(quoted: (path: string) => string): string | undefined {
+  /** What it has not been told of yet, in words. `quoted`: how a path of the website's is put. `since`: of what time that is. */
+  news(quoted: (path: string) => string, since = "since you were last told"): string | undefined {
     const sent = [...this.created.submissions.flatMap(({ requests }) => requests.map((request) => ({ request, form: true }))), ...this.created.writes.filter(byAction).map((request) => ({ request, form: false }))];
     const fresh: string[] = [];
     const late: string[] = [];
@@ -96,7 +96,7 @@ export class SentNotes {
     if (fresh.length + late.length === 0) return undefined;
     const left = Math.max(0, WRITE_LIMITS.submissions - this.created.submissions.length - this.created.writes.filter(byAction).length);
     return [
-      fresh.length > 0 ? `Sent to the website since you were last told: ${fresh.join("; ")}.` : "",
+      fresh.length > 0 ? `Sent to the website ${since}: ${fresh.join("; ")}.` : "",
       late.length > 0 ? `The website has now answered what it had not: ${late.join("; ")}.` : "",
       `${left} of the ${WRITE_LIMITS.submissions} forms and other changes this test may send ${left === 1 ? "is" : "are"} left.`,
     ].filter(Boolean).join(" ");
