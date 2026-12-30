@@ -223,14 +223,14 @@ test("a turn holds room for two attempts where the API may have another model an
   const api = await heldApi();
   t.after(api.close);
   const turn = { system: "s", tools: [], messages: [{ role: "user" as const, content: "x" }], promptTokens: 10_000, maxTokens: 10_000 };
-  // One attempt may cost $0.12875.
-  const asked = (more: Partial<ApiDriverOptions>) => driverFor(api.url, new Budget({ maxTokens: 1e6, maxUsd: 0.2, maxMinutes: 10 }, DEFAULT_PRICES), more).converse(turn).then(() => "answered", (error: Error) => error.message);
+  // One attempt may cost $0.12875, and $0.0064 with the small model. Each limit has room for one, and for no two.
+  const asked = (more: Partial<ApiDriverOptions>, maxUsd = 0.2) => driverFor(api.url, new Budget({ maxTokens: 1e6, maxUsd, maxMinutes: 10 }, DEFAULT_PRICES), more).converse(turn).then(() => "answered", (error: Error) => error.message);
   const refused = asked({});
   await aWhile();
   assert.equal(api.underWay(), 0, "two attempts do not fit");
   assert.match(await refused, /^Run budget exhausted: cost limit of \$0\.2 would be passed by the next model call \(about \$0\.00 spent, up to \$0\.26 more\)/);
-  for (const more of [{ fallbacks: false }, { agent: { model: "claude-haiku-5-5", effort: "medium" } }] satisfies Partial<ApiDriverOptions>[]) {
-    const answer = asked(more);
+  for (const [more, maxUsd] of [[{ fallbacks: false }, 0.2], [{ agent: { model: "claude-haiku-5-5", effort: "medium" } }, 0.01]] satisfies [Partial<ApiDriverOptions>, number][]) {
+    const answer = asked(more, maxUsd);
     await until(() => api.underWay() === 1, "the turn asked");
     api.letGo();
     assert.equal(await answer, "answered");
