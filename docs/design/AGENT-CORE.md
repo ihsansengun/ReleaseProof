@@ -650,6 +650,18 @@ safeguard ends the test, also while the model is asked, or the page ends it duri
 on, it ends as it always did: a test that finish had waited in can so end as one that could not finish, where it would
 have been finished without the wait. What was found by then is kept, but not the summary.
 
+## A page opened by its address
+
+A website may leave out of account what it does not know in an address, and show the page as if it were not there. A list
+opened with a guessed word for its order is the list in no order at all. An agent that opens such an address to save a
+step, and compares what it sees with the order it asked for, reports a control as broken that it never used.
+
+So the agent is told, each time it opens an address with a query (also one in the fragment) other than that of the page
+under test: this page does not show yet whether a control works, so use the one on the page to judge it. It is told in
+the result of that very step, and nothing of the address is repeated. That is all. Which words of an address the website
+knows is not something code can tell for every website, so code does not try, holds no finding back for it, and never
+decides that a problem is not one. Whether the agent keeps to it is the agent's.
+
 ## A page that stops responding
 
 A page can run a script that never ends, or show dialog after dialog. Each step has a time limit (45 seconds,
