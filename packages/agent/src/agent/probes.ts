@@ -625,7 +625,7 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
 
   const report = out.join("\n");
   const doing = ran.join("\n");
-  const ofPictures = picturesWords(measured.pictured, { scrub, named: (address) => named(shown(takenOut(address))), at: (place) => at(place, page) });
+  const ofPictures = picturesWords(measured.pictured, { scrub, named: (address) => named(shown(takenOut(address)).replace(/(?:\[|%5B)not(?:\+|%20)shown(?:\]|%5D)/gi, "[not shown]")), at: (place) => at(place, page) });
   // What the run did is bounded above by how many lines of it are listed. The rest has the room that leaves, and some
   // however much the run did. It is cut at the end of a line, so that no words of the page's are left without their end.
   const room = Math.max(3_000, 9_000 - doing.length);

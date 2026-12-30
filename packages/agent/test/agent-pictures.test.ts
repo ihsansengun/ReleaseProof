@@ -112,8 +112,11 @@ const PAGES: Record<string, string> = {
     <img srcset="/heavy.png?w 4000w" sizes="600px" alt="With a wrong width" style="width:200px;height:100px"><img srcset="/wide.png?v 400w" sizes="7px" alt="Of no clear size" style="width:200px;height:100px">`),
   // Nobody sees these, or nobody is told of them.
   "/hidden": html(["display:none", "visibility:hidden", "opacity:0"].map((how) => `<img src="/heavy.png?${how}" style="${how};width:200px;height:200px">`).join("") + `<div aria-hidden="true"><img src="/heavy.png?told" style="width:200px;height:200px"></div>`),
-  // Drawn larger by the page than its own size says; and as heavy at that size, where it is not.
-  "/larger": html(["zoom:2", "transform:scale(2);transform-origin:0 0", "width:800px;height:400px", ""].map((how, one) => `<div style="height:420px"><img src="/broad.png?${one}" alt="Kitchen ${one}" style="width:400px;height:200px;${how}"></div>`).join("")),
+  // Drawn larger by the page than its own size says; as heavy at that size, where it is not; and drawn smaller for now.
+  "/larger": html(["zoom:2", "transform:scale(2);transform-origin:0 0", "scale:2;transform-origin:0 0", "width:800px;height:400px", "", "width:800px;height:400px;transform:scale(.5)"].map((how, one) => `<div style="height:420px"><img src="/broad.png?${one}" alt="Kitchen ${one}" style="width:400px;height:200px;${how}"></div>`).join("")),
+  // As heavy as each other for the room they take: with room around it, turned, and drawn smaller by what it stands in.
+  "/around": html(["padding:48px;border:2px solid #ccc", "transform:rotate(45deg)", "rotate:10deg", ""].map((how, one) => `<div style="height:420px;padding:60px;${one === 3 ? "transform:scale(.5)" : ""}"><img src="/broad.png?${one}" alt="Kitchen ${one}" style="width:400px;height:200px;${how}"></div>`).join("")),
+  "/larger-squeezed": html(`<img src="/wide.png?a" alt="A squeezed pan" style="width:100px;height:100px;zoom:2"><img src="/wide.png?b" alt="A squeezed pot" style="width:100px;height:100px;scale:2;transform-origin:0 0">`),
   // The lightest first; one too light to be told for its size alone; and moving ones, one known by its address alone.
   "/heavier": html(`<img src="/large.png" alt="Heavy" width="100" height="75"><img src="/heavy.png" alt="Heavier" width="100" height="50"><img src="/light.png" alt="Light" width="10" height="10"><img src="/unsaid.gif" alt="Turns" width="100" height="50">`),
   // A form is asked for its fields by their names, and one of these is named as what reads the page is.
@@ -262,7 +265,15 @@ describe("what inspect measures of the pictures a page did load", () => {
   test("a picture the page draws larger than its own size says is weighed by the room it takes on the screen", async () => {
     const heavy = lines((await measured("/larger")).said, WEIGHT);
     assert.equal(heavy.length, 1, heavy.join("\n"));
-    assert.match(heavy[0]!, /'Kitchen 3'"[^\n]*: 25\d kB, drawn at 400×200px/);
+    assert.match(heavy[0]!, /'Kitchen 4'"[^\n]*: 25\d kB, drawn at 400×200px/);
+    const squeezed = lines((await measured("/larger-squeezed")).said, SHAPE);
+    assert.equal(squeezed.length, 2, squeezed.join("\n"));
+    for (const line of squeezed) assert.match(line, /is drawn at 200×200px, and its file is 400×200px: at that width it would be 100px high/);
+  });
+
+  test("the room around a picture, and how it is turned, make it no larger: it is told as heavy, at the size it is drawn at", async () => {
+    const heavy = lines((await measured("/around")).said, WEIGHT);
+    assert.deepEqual(heavy.map((line) => /'(Kitchen \d)'"[^\n]*, drawn at (\d+×\d+px)/.exec(line)?.slice(1).join(" ") ?? line).sort(), ["Kitchen 0 400×200px", "Kitchen 1 400×200px", "Kitchen 2 400×200px", "Kitchen 3 200×100px"]);
   });
 
   test("the heaviest is told first, a light one is not told however small it is drawn, and a moving one is known by its address too", async () => {
@@ -368,7 +379,7 @@ describe("what inspect measures of the pictures a page did load", () => {
 
   test("what a password field holds is taken out of a picture's name, its heading and its address, before they are cut", async () => {
     const { all, said } = await measured("/holds");
-    assert.match(lines(said, SHAPE)[0]!, /^- "img 'b{50}\(not shown' in 'b{40}\(not shown'" \("\/wide\.png\?h=\(not%20shown\)"\) is drawn/);
+    assert.match(lines(said, SHAPE)[0]!, /^- "img 'b{50}\(not shown' in 'b{40}\(not shown'" \("\/wide\.png\?h=[[(]not shown[\])]"\) is drawn/);
     nothingKept(all);
   });
 

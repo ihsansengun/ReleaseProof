@@ -118,6 +118,18 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     return element instanceof SVGElement && /\S/.test(element.querySelector(":scope > title")?.textContent ?? "") ? undefined : "none";
   };
 
+  /** How much larger or smaller the page draws a picture than its own size says: by its zoom, and by the scale of it and of all it stands in. How it is turned is no part of that, nor is the room around it. */
+  const scaledBy = (image: Element): number => {
+    let by = (image as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
+    for (let at: Element | null = image; at; at = at.parentElement) {
+      const { transform, scale } = getComputedStyle(at);
+      const { a, b, c, d } = new DOMMatrix(transform === "none" ? "" : transform);
+      const [x = 1, y = x] = scale === "none" ? [] : scale.split(" ").map(Number);
+      by *= Math.sqrt(Math.abs((a * d - b * c) * x * y));
+    }
+    return by;
+  };
+
   /** Each file that may be too heavy, where it is drawn at its largest. `drawn`: the room it takes on the screen. `room`: how many dots of the page all of the picture takes at that size, also what is cut off. */
   const weighty = new Map<string, { image: HTMLImageElement; drawn: [number, number]; file: { file?: [number, number] }; room: number }>();
   const all = document.querySelectorAll('img, input[type="image" i], [role="img" i]');
@@ -164,7 +176,7 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
       continue;
     }
     const style = getComputedStyle(image);
-    /** The room the picture is drawn in: without borders and padding, and as it is before it is turned or drawn larger. */
+    /** The room the picture is drawn in: without borders and padding, and as it is before the page turns it or scales it. */
     const inner = (side: "width" | "height", ends: readonly string[]): number =>
       parseFloat(style[side]) - (style.boxSizing === "border-box" ? ends.reduce((sum, end) => sum + parseFloat(style.getPropertyValue(`padding-${end}`)) + parseFloat(style.getPropertyValue(`border-${end}-width`)), 0) : 0);
     const drawn: [number, number] = [inner("width", ["left", "right"]), inner("height", ["top", "bottom"])];
@@ -187,7 +199,10 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     else {
       shape.judged += 1;
       shape.off += 1;
-      if (shape.list.length < LISTED) shape.list.push({ ...pictureOf(image), drawn, ...size, high: own });
+      if (shape.list.length < LISTED) {
+        const by = scaledBy(image);
+        shape.list.push({ ...pictureOf(image), drawn: [drawn[0] * by, drawn[1] * by], ...size, high: own * by });
+      }
     }
 
     if (kind === "moving") leave("moving", weight);
@@ -195,11 +210,12 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     else if (!file) leave("unknown", weight);
     else {
       weight.judged += 1;
+      if (file.bytes <= HEAVY) continue;
       const scale = style.objectFit === "cover" ? Math.max(drawn[0] / wide, drawn[1] / high) : style.objectFit === "none" ? 1 : undefined;
-      // A page may draw it larger yet (zoom, scale): then it needs the dots of the room it takes on the screen.
-      const larger = Math.max(1, (box.width * box.height) / (drawn[0] * drawn[1]));
-      const room = (scale === undefined ? drawn[0] * drawn[1] : wide * high * scale ** 2) * larger;
-      if (file.bytes > HEAVY && room > (weighty.get(address)?.room ?? 0)) weighty.set(address, { image, drawn: [box.width, box.height], file: size, room });
+      // Where the page draws it larger yet, it needs the dots of that; where smaller, it may be made to grow.
+      const by = scaledBy(image);
+      const room = (scale === undefined ? drawn[0] * drawn[1] : wide * high * scale ** 2) * Math.max(1, by) ** 2;
+      if (room > (weighty.get(address)?.room ?? 0)) weighty.set(address, { image, drawn: [drawn[0] * by, drawn[1] * by], file: size, room });
     }
   }
 
