@@ -2041,7 +2041,8 @@ describe("a test in several browsers at the same time", () => {
     // Of the phone alone: the finding is of the phone, and the answer names a view of the desktop.
     const menu = await withPhone([() => [freshOn("d2")], problem("c2"), failed("c2", { views: [1] }), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
     assert.deepEqual([menu.menu.status, menu.menu.devices], ["does not hold", ["d1", "d2"]]);
-    assert.match(menu.row("c2"), /\| Mismatch observed[^|]*\| Words on c2\. \(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. \|$/);
+    // What is written down of its rule names the same view of the desktop, so that is said of the rule.
+    assert.match(menu.row("c2"), /\| Mismatch observed[^|]*\| Words on c2\. \(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. Rules recorded as tried: 1 of 1\. Not recorded as tried on phone, 412×839: "The menu opens\." \(no try is written down\)\. \|$/);
 
     // Asked for everywhere, with no view named: it is said of the phone, and nobody is asked what it was seen on.
     const logo = await withPhone([() => [freshOn("d2")], problem("c1"), failed("c1"), seenNow("c2"), () => [finish()], () => [finish()]]);
@@ -2070,7 +2071,7 @@ describe("a test in several browsers at the same time", () => {
     const late = await withPhone([seenNow("c2", "does_not_hold"), () => [freshOn("d2")], problem(), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
     assert.match(late.told[4]!, /Not finished: c2 was read as asked for on d2 \(phone, 412×839\) alone, and your answer to it names nothing you saw there\. So it counts as could_not_tell\./);
     assert.deepEqual([late.menu.status, late.menu.devices, late.menu.findings, late.menu.note], ["could not tell", ["d1", "d2"], [1], `Words on c2. ${FOUND_THERE}`]);
-    assert.match(late.row("c2"), /\(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. \|$/);
+    assert.match(late.row("c2"), /\(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. Rules recorded as tried: 1 of 1\. Not recorded as tried on phone, 412×839: "The menu opens\." \(no try is written down\)\. \|$/);
 
     // Answered from the desktop again, with the problem recorded: its agent hears where it is asked for.
     const again = await withPhone([() => [freshOn("d2")], problem(), () => [answered("c2", "holds", { views: [1] })], seenNow("c2", "does_not_hold"), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()]]);
