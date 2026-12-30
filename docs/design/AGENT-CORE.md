@@ -161,6 +161,10 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    why: not loaded, drawn from lines (SVG), of a size or with bytes that are not known, small enough to be an icon.
    The measuring ends after 2,000 pictures or 0.4 seconds, and says so where that was not all of them. A picture's
    address is never cut before secrets are taken out of it: one that is too long is not told.
+   Beside these it tells one plain fact, which is no judgement of the page: which pictures took over 2.5 s to come
+   once the page asked for them, by the browser's own record of its requests, with the three slowest named, and which
+   in the window have still not come. One whose request the browser has no record of is left out, and only where that
+   is so of all of them is it said.
    What moved by itself (0.1) and how long the page took to answer a press or a key of the run (200 ms) are read from
    the browser's own record (`speed.ts`), against the public limits for good of Core Web Vitals. Of what moved
    only what came before the run's first step on the page counts, for from then on the run may have set it off. Looking
