@@ -699,12 +699,13 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   happen, and what says so: the instructions, the site itself, or how such a thing is normally used. The ordinary case
   comes first, then the one or two most likely to show a fault. A rule has at most 4 cases, and a test 40, but that the
   first case of a rule is always taken.
-- **What code holds.** A result rests on a view no older than the one there was as the case was written down; something
-  the agent has already seen may be written down with its result at once. A case or a rule that was not tried has a
-  reason (`not_tried`). That one case of a rule is enough is another thing to say (`no_more_needed`): only of a rule
-  that was tried, and it closes no case. An entry that cannot be taken costs the others nothing, and stops nothing that
-  follows it in the same reply. Which cases fit a rule, what should happen and whether it did are the model's to say,
-  and code does not check them.
+- **What code holds.** A result rests on a view no older than the one there was as the case was written down;
+  something the agent has already seen may be written down with its result at once. A case or a rule that was not
+  tried has a reason (`not_tried`). What came of a case on one device is not overwritten from another: there it is a
+  case of its own, and a rule that was tried is not closed as a whole from a device that no case of it is on. That one
+  case of a rule is enough is another thing to say (`no_more_needed`): only of a rule that was tried, and it closes no
+  case. An entry that cannot be taken costs the others nothing, and stops nothing that follows it in the same reply.
+  Which cases fit a rule, what should happen and whether it did are the model's to say, and code does not check them.
 - **Finish waits for it.** After everything else it waits for, finish names the rules nobody has tried, the cases
   still open, the rules tried in one case with no reason given for leaving it at that, the problems no finding is
   named for, and once each the items said to hold although a case of theirs is a problem, or although the agent says that

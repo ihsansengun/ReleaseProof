@@ -13,7 +13,7 @@ import { answersOn, askedAfter, casesOn, cutTo, MOST_CHECKS, type Brief, type Co
 import { DIALOG_ANSWERED } from "./browser.ts";
 import { isTried, NO_WHY, notTriedWords, placeOf, shortened, triedWords, type Case, type Rule } from "./cases.ts";
 import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken } from "./changed.ts";
-import { COOKIE_WORDS, cookiesUntriedWords, cutShortWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { COOKIE_WORDS, cookiesUntriedWords, cutShortWords, EVIDENCE_DIR, notOnEach, runsOwnIn, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 import { ACCOUNT_LET_THROUGH, ruledOutWords } from "./ruled-out.ts";
@@ -500,12 +500,17 @@ export function renderAgentReport(report: AgentRunReport): string {
   if ((agent.brief.checksLeftOut ?? 0) > 0) lines.push(leftOutWords(agent.brief.checksLeftOut ?? 0), "");
   // What several browsers said of one check stands in one note. The agents' words in it are cut where it is put together (`mergeOutcomes`), so that no sentence of the run's own is lost here.
   const noteMost = agent.browsers ? Infinity : 700;
+  /** A note with the agent's words in it cut, and never the sentence that the run put at its end. */
+  const noted = (note: string): string => {
+    const own = runsOwnIn(note);
+    return [line(note.slice(0, note.length - own.length), noteMost), line(own, own.length)].filter(Boolean).join(" ");
+  };
   lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
   for (const check of agent.checks) {
     const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
     // One browser of several may have met a problem with an item that another was to answer and did not get to.
     const met = agent.browsers ? site.filter((finding) => finding.checkId === check.id || check.findings.includes(finding.id)).map((finding) => finding.id) : [];
-    const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
+    const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${noted(check.note)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
     const gaps = gapsOf(check, agent.brief.cookies, agent.devices).map(({ answer, on }) => `, and ${AFTER[answer]} as not asked for ${on}`).join("");
     const read = check.askedOnly ? ` (Read from the instructions as asked for ${placeWords(check, agent.brief.cookies, agent.devices)} alone${gaps}.)` : "";
     const rules = (agent.rules ?? []).filter((rule) => rule.checkId === check.id);

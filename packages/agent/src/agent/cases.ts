@@ -18,7 +18,8 @@ export const MOST_CASES_IN_ALL = 40;
 const MOST_NAMED = 12;
 /** Several things in one line, and past the most how many more there are. */
 export const firstOf = (some: readonly string[]): string => `${some.slice(0, MOST_NAMED).join("; ")}${some.length > MOST_NAMED ? `; and ${some.length - MOST_NAMED} more` : ""}`;
-/** How long the words of a rule and of a case may be in the report. */
+/** Said to an agent that is asked for what it tried: one look at the page is enough for much of it. */
+export const LOOK_COUNTS = "If you saw it on the page, that look is a case: give it with its result and its view.";
 /** The device the harder cases are tried on, by the id `devicesOf` gives the first of a test. On the others the ordinary case is enough. */
 const FIRST_DEVICE = "d1";
 
@@ -164,6 +165,8 @@ export class Cases {
     if (!entry.try) {
       // Of the rule itself: why nobody tries it. What was still to be tried of it is not, then.
       if (entry.result === "not_tried" && entry.saw) {
+        // Tried on another device, it is not untried. What stops the agent on this one is said of this one, by a case.
+        if (isTried(rule) && entry.on !== undefined && !rule.cases.some(({ device }) => device === entry.on)) return { not: `${id} has no case on this device: say what you would try on it, with not_tried and why` };
         rule.why = entry.saw;
         for (const one of rule.cases) if (one.result === "to try") Object.assign(one, { result: "not tried", saw: entry.saw });
         this.settled += 1;
@@ -185,7 +188,7 @@ export class Cases {
   }
 
   /** Gives a case the result an entry has for it, or says why not. It rests on a view no older than `from`, and one that was not tried on a reason. */
-  private settle(rule: Rule, one: Case, { result, saw, view, noSuchView, findings }: Entry, from: number): string | undefined {
+  private settle(rule: Rule, one: Case, { result, saw, view, noSuchView, findings, on }: Entry, from: number): string | undefined {
     const { id } = one;
     // A problem written down before the finding that records it: its number is taken by itself.
     if (one.result === "problem" && findings.length > 0 && !view && (result ?? "problem") === "problem") {
@@ -193,6 +196,9 @@ export class Cases {
       this.settled += 1;
       return undefined;
     }
+    // What came of it on one device is not overwritten by what comes of it on another.
+    const now = view?.device ?? on;
+    if (one.result !== "to try" && one.device !== undefined && now !== undefined && now !== one.device) return `${id} has its result from another device. For this one leave case out, and say what you try on it`;
     if (result === undefined || result === "to_try") return `${id} is written down already, and nothing of it changed: give its result, or leave case out for a new one`;
     if (!saw) return `the result of ${id}: say ${result === "not_tried" ? "why it was not tried" : "what you saw"}`;
     const before = isTried(rule);
@@ -220,7 +226,7 @@ export class Cases {
     const once = this.rules.filter((rule) => rule.cases.length === 1 && rule.why === undefined && wasTried(rule.cases[0]!) && rule.cases[0]!.device === FIRST_DEVICE).map(named);
     const unnamed = cases.filter(({ result, findings }) => result === "problem" && !findings?.length).map(({ id }) => id);
     const parts = [
-      toTry.length > 0 ? `Not tried yet: ${firstOf(toTry)}. Try each, or close it as not_tried and say why. Begin with rules that nobody has tried at all.` : "",
+      toTry.length > 0 ? `Not tried yet: ${firstOf(toTry)}. Try each, or close it as not_tried and say why. ${LOOK_COUNTS} Begin with rules that nobody has tried at all.` : "",
       once.length > 0 ? `Tried in one case only: ${firstOf(once)}. Try the case most likely to show a fault, or give the rule no_more_needed, and say why no other makes sense.` : "",
       unnamed.length > 0 ? `A problem that no finding is named for: ${unnamed.join(", ")}. Record it with report_finding and give the case its number, or correct the result if it was no problem.` : "",
     ].filter(Boolean);

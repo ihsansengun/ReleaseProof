@@ -35,7 +35,7 @@ import { accessSecrets } from "../target-access.ts";
 import { accountWords, handTo, madeUpAccounts } from "./accounts.ts";
 import { answersOn, askedAfter, casesOn, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
-import { Cases, firstOf, noneTried, SOURCES, type Rule } from "./cases.ts";
+import { Cases, firstOf, LOOK_COUNTS, noneTried, SOURCES, type Rule } from "./cases.ts";
 import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from "./changed.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
@@ -1697,7 +1697,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         !toEnd && casesHeld < MOST_CASES_HELD && notTaken.turn === outcome.turns ? `Not taken in this reply: ${notTaken.words}. Give it again as it should be, or leave it out.` : "",
         (waits && cases.open((words, most) => quoted(browser.takenOut(words), most))) || "",
         atOdds.length > 0 ? `Said to hold, though a case of it is a problem: ${atOdds.map((id) => `${id} (${cases.problems(id).join(", ")})`).join(", ")}. Correct the answer, or the case.` : "",
-        untried.length > 0 ? `Said to hold, though you say that none of it was tried: ${untried.join(", ")}. Correct the answer, or give the case you did try.` : "",
+        untried.length > 0 ? `Said to hold, though you say that none of it was tried: ${untried.join(", ")}. Correct the answer, or give the case you did try. ${LOOK_COUNTS}` : "",
       ].filter(Boolean).join(" ");
       if (unseenWithin || open !== "") {
         heldFor = { reach: unseenWithin, cases: open !== "" };
