@@ -610,7 +610,7 @@ export function nearing(left: { usd: number; tokens: number; minutes: number; de
 /** What the agent is told then: of the whole test where it has one browser, and of its own part where several share it. Nothing in it may read as leave to answer for what was not looked at. */
 function lastCall(near: Limit, whole = false): string {
   const why = { turns: "few turns are left", cost: "what the whole test may cost is nearly used up", tokens: "what the whole test may take of tokens is nearly used up", time: "the time of the whole test is nearly up" }[near];
-  return `This ${whole ? "test" : "part of the test"} has to end now: ${why}. Look at nothing more. In your next reply give every item${whole ? "" : " of yours"} its answer with update_checklist: for one you have looked at, what you saw; for one you have not, could_not_tell, with a note that you did not get to it. What you expect of an item is no answer. Record with report_finding any problem you have seen and not recorded yet. Then call finish in that same reply.`;
+  return `This ${whole ? "test" : "part of the test"} has to end now: ${why}. Look at nothing more. In your next reply give every item${whole ? "" : " of yours"} its answer with update_checklist: for one you have looked at, what you saw; for one you have not, could_not_tell, with a note that you did not get to it. What you expect of an item is no answer. Record with report_finding any problem you have seen and not recorded yet, and with update_cases the results you have and have not written down. Then call finish in that same reply.`;
 }
 
 /** One call, as `aheadOf` goes by it. */

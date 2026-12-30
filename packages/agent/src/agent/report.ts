@@ -11,6 +11,7 @@ import { WRITE_LIMITS, type RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, MOST_CHECKS, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
+import { isTried, notTriedWords, shortened, triedWords, type Case, type Rule } from "./cases.ts";
 import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken } from "./changed.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
@@ -66,6 +67,10 @@ export type AgentSection = {
   lookupWays?: number[];
   /** What ended a look over the rest of the site within reach that finish waited for, every item having an answer (`AgentOutcome.reachCutShort`). Absent otherwise. */
   reachCutShort?: string;
+  /** What ended a test in which finish waited for rules that nobody had tried, every item having an answer (`AgentOutcome.casesCutShort`). Absent otherwise. */
+  casesCutShort?: string;
+  /** What was tried of each item, as its agent wrote it down (`agent/cases.ts`): the rules it holds, and the cases of each. No answer rests on it. Absent where the agent never took a turn. */
+  rules?: Rule[];
   /** The limit that was near when the agent of a test with one browser was asked to end it: "turns", "cost", "tokens" or "time" (`AgentOutcome.askedToEnd`). Absent otherwise. */
   askedToEnd?: AgentOutcome["askedToEnd"];
   /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
@@ -212,7 +217,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
   const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
   const leftOut = outcome.brief.checksLeftOut ?? 0;
   // Whoever reads only the result reads this: what was not done as the instructions say is in it, and not in the report alone.
-  const notDone = [...notAsInstructed(outcome), ...(outcome.askedToEnd && stopped === undefined ? [askedToEndWords(outcome)] : [])].map((words) => ` ${words}`).join("");
+  const notDone = [...notAsInstructed(outcome), ...(outcome.askedToEnd && stopped === undefined ? [askedToEndWords(outcome)] : []), notTriedWords(outcome.rules ?? [])].filter(Boolean).map((words) => ` ${words}`).join("");
   // What ended the test may be words with no full stop of their own.
   const ended = stopped !== undefined && notDone !== "" && !/[.!?]["')\]]*$/.test(stopped) ? `${stopped}.` : stopped;
   // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
@@ -283,7 +288,9 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...(outcome.lookupsHeld ? { lookupsHeld: outcome.lookupsHeld } : {}),
       ...(outcome.lookupWays ? { lookupWays: outcome.lookupWays } : {}),
       ...(outcome.reachCutShort ? { reachCutShort: outcome.reachCutShort } : {}),
+      ...(outcome.casesCutShort ? { casesCutShort: outcome.casesCutShort } : {}),
       ...(outcome.askedToEnd ? { askedToEnd: outcome.askedToEnd } : {}),
+      ...(outcome.rules ? { rules: shortened(outcome.rules) } : {}),
       refused: outcome.refused,
       refusedNotListed: outcome.refusedNotListed,
       refusedNotListedMay: outcome.refusedNotListedMay,
@@ -379,6 +386,20 @@ function againLines(finding: Pick<Finding, "id" | "again">, named = "Second look
   return [`- ${named}: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
 
+const FROM: Record<Case["from"], string> = { instructions: "from the instructions", site: "from what the site says", "working order": "from plain working order" };
+/** What was tried of one rule, in the agent's words, a line for each case. */
+function ruleLines({ id, text, from, cases, why }: Rule, { devices }: AgentSection): string[] {
+  const end = (words: string): string => (/[.!?]$/.test(words) ? words : `${words}.`);
+  return [
+    `- **${id}** ${end(line(text, 300))}${from === "site" ? " (A rule the site states, added by the agent.)" : ""}`,
+    ...cases.map(({ id, tried, expected, from, result, saw = "", findings = [], device }) => {
+      const on = device === undefined ? "" : seenOn([device], devices);
+      return `  - ${id}, ${result === "problem" ? `a problem (${findings.length > 0 ? `finding ${findings.join(", ")}` : "no finding was recorded for it"})` : result}${on ? `, on ${on}` : ""}: ${end(line(tried, 300))} Expected, ${FROM[from]}: ${end(line(expected, 300))} ${result === "not tried" ? "Why not" : "Seen"}: ${end(line(saw, 600))}`;
+    }),
+    ...(why === undefined ? [] : [`  - ${isTried({ cases }) ? "No other case" : "Not tried"}: ${end(line(why, 600))}`]),
+  ];
+}
+
 /** A path, or a placeholder, as code on one line: a page chooses its own paths. */
 const inCode = (words: string): string => asCode(words.replace(/\s+/g, " ").slice(0, 200));
 const TAKEN: Record<Taken, string> = { answered: "the website answered", error: "the website answered with an error", tried: "tried; no answer was seen, so it may or may not have arrived" };
@@ -422,6 +443,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} ${agent.sessions === 0 ? "No browser was opened and nothing" : "Nothing"} was looked at, so this report says nothing about the website.`, "");
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
   if (agent.reachCutShort) lines.push(`The agent had answered every item when finish was held for that look. It was then asked to look over the rest of the site within reach, and the test ended before that look was done: ${line(agent.reachCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
+  if (agent.casesCutShort) lines.push(`The agent had answered every item when finish was held for what it had not tried yet, and the test ended before it was done with that: ${line(agent.casesCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
   if (agent.askedToEnd && !report.stopped) lines.push(askedToEndWords(agent), "");
   const saidNo = agent.siteRefused ?? 0;
   const functional = report.safeguards?.scope === "functional";
@@ -481,7 +503,10 @@ export function renderAgentReport(report: AgentRunReport): string {
     const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
     const gaps = gapsOf(check, agent.brief.cookies, agent.devices).map(({ answer, on }) => `, and ${AFTER[answer]} as not asked for ${on}`).join("");
     const read = check.askedOnly ? ` (Read from the instructions as asked for ${placeWords(check, agent.brief.cookies, agent.devices)} alone${gaps}.)` : "";
-    lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw} |`);
+    const rules = (agent.rules ?? []).filter((rule) => rule.checkId === check.id);
+    // An item the agent did not get to says that already.
+    const tried = check.status === "not checked" && !rules.some(isTried) ? "" : triedWords(rules, (words) => line(words, 200));
+    lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw}${tried === "" ? "" : ` ${tried}`} |`);
   }
   lines.push("");
 
@@ -501,6 +526,11 @@ export function renderAgentReport(report: AgentRunReport): string {
         : "- Cause: put down to the run's own refusal by the agent. Code confirmed that the request was refused, not that it explains what was seen.";
       lines.push(...lines_.slice(0, -1), cause, "");
     }
+  }
+
+  if (agent.rules) {
+    const written = agent.rules.filter(({ cases, why }) => cases.length > 0 || why !== undefined);
+    lines.push("## What was tried", "", "What the agent wrote down of each rule: what it did, what should have happened, and what it saw. These are its own words, and code did not check them.", "", ...written.flatMap((rule) => ruleLines(rule, agent)), "");
   }
 
   if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed, ruledOut.map(({ what }) => what)));
