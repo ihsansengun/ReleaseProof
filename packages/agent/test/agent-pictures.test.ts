@@ -116,6 +116,8 @@ const PAGES: Record<string, string> = {
   "/larger": html(["zoom:2", "transform:scale(2);transform-origin:0 0", "scale:2;transform-origin:0 0", "width:800px;height:400px", "", "width:800px;height:400px;transform:scale(.5)"].map((how, one) => `<div style="height:420px"><img src="/broad.png?${one}" alt="Kitchen ${one}" style="width:400px;height:200px;${how}"></div>`).join("")),
   // As heavy as each other for the room they take: with room around it, turned, and drawn smaller by what it stands in.
   "/around": html(["padding:48px;border:2px solid #ccc", "transform:rotate(45deg)", "rotate:10deg", ""].map((how, one) => `<div style="height:420px;padding:60px;${one === 3 ? "transform:scale(.5)" : ""}"><img src="/broad.png?${one}" alt="Kitchen ${one}" style="width:400px;height:200px;${how}"></div>`).join("")),
+  // A scale that the browser does nothing with, on what stands in a line of text; and one that distance takes back.
+  "/larger-not": html(`<div style="height:420px"><a style="transform:scale(3)"><img src="/broad.png?0" alt="Kitchen 0" style="width:400px;height:200px"></a></div><div style="height:420px;perspective:1px;perspective-origin:0 0"><img src="/broad.png?1" alt="Kitchen 1" style="width:400px;height:200px;transform-origin:0 0;transform:translateZ(-1px) scale(2)"></div>`),
   "/larger-squeezed": html(`<img src="/wide.png?a" alt="A squeezed pan" style="width:100px;height:100px;zoom:2"><img src="/wide.png?b" alt="A squeezed pot" style="width:100px;height:100px;scale:2;transform-origin:0 0">`),
   // The lightest first; one too light to be told for its size alone; and moving ones, one known by its address alone.
   "/heavier": html(`<img src="/large.png" alt="Heavy" width="100" height="75"><img src="/heavy.png" alt="Heavier" width="100" height="50"><img src="/light.png" alt="Light" width="10" height="10"><img src="/unsaid.gif" alt="Turns" width="100" height="50">`),
@@ -271,7 +273,9 @@ describe("what inspect measures of the pictures a page did load", () => {
     for (const line of squeezed) assert.match(line, /is drawn at 200×200px, and its file is 400×200px: at that width it would be 100px high/);
   });
 
-  test("the room around a picture, and how it is turned, make it no larger: it is told as heavy, at the size it is drawn at", async () => {
+  test("the room around a picture, how it is turned, and a scale that does nothing make it no larger: it is told as heavy, at the size it is drawn at", async () => {
+    const not = lines((await measured("/larger-not")).said, WEIGHT);
+    assert.deepEqual(not.map((line) => /'(Kitchen \d)'"[^\n]*, drawn at (\d+×\d+px)/.exec(line)?.slice(1).join(" ") ?? line).sort(), ["Kitchen 0 400×200px", "Kitchen 1 400×200px"]);
     const heavy = lines((await measured("/around")).said, WEIGHT);
     assert.deepEqual(heavy.map((line) => /'(Kitchen \d)'"[^\n]*, drawn at (\d+×\d+px)/.exec(line)?.slice(1).join(" ") ?? line).sort(), ["Kitchen 0 400×200px", "Kitchen 1 400×200px", "Kitchen 2 400×200px", "Kitchen 3 200×100px"]);
   });

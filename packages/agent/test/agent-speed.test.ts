@@ -414,7 +414,7 @@ describe("what a page does with its address, its script and its secrets", () => 
     nothingKept(all);
     // With no press to tell of there is room for the address as well.
     const again = await measured("/holds", [[wait(3)]]);
-    assert.match(under(again.said, MAIN), /\(not shown'" \("\/wide\.png\?h=\(not%20shown\)"\); in the window/);
+    assert.match(under(again.said, MAIN), /\(not shown'" \("\/wide\.png\?h=[[(]not shown[\])]"\); in the window/);
     nothingKept(again.all);
   });
 

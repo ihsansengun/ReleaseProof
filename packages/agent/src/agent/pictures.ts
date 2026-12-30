@@ -119,7 +119,7 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
   };
 
   /** How much larger or smaller the page draws a picture than its own size says: by its zoom, and by the scale of it and of all it stands in. How it is turned is no part of that, nor is the room around it. */
-  const scaledBy = (image: Element): number => {
+  const scaledBy = (image: HTMLElement): number => {
     let by = (image as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
     for (let at: Element | null = image; at; at = at.parentElement) {
       const { transform, scale } = getComputedStyle(at);
@@ -127,7 +127,10 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
       const [x = 1, y = x] = scale === "none" ? [] : scale.split(" ").map(Number);
       by *= Math.sqrt(Math.abs((a * d - b * c) * x * y));
     }
-    return by;
+    // Not by clearly more than it has grown on the screen (its own size is in whole dots): a scale does nothing on what stands in a line of text, and distance takes some of it back.
+    const box = image.getBoundingClientRect();
+    const grown = Math.sqrt((box.width * box.height) / (image.offsetWidth * image.offsetHeight));
+    return grown < 0.95 * by ? grown : by;
   };
 
   /** Each file that may be too heavy, where it is drawn at its largest. `drawn`: the room it takes on the screen. `room`: how many dots of the page all of the picture takes at that size, also what is cut off. */
