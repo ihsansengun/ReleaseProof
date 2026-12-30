@@ -696,25 +696,36 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   site states about itself and the item rests on (a limit on its help page), at most 8 to each. It cannot add items,
   so the test does not get wider than what was asked.
 - **Cases.** Before it tries a rule the agent writes down, with `update_cases`, what it will try, what should then
-  happen, and what says so: the instructions, the site itself, or plain working order. The ordinary case comes first,
-  then the one or two most likely to show a fault. A rule has at most 4 cases, and a test 40, but that the first case
-  of a rule is always taken.
-- **What code holds.** A result rests on a view taken after the case was written down; something the agent has
-  already seen may be written down with its result at once. A case that was not tried has a reason. One that sends
-  something is closed where nothing more is sent: in a test that only reads, where the instructions rule it out, and
-  once all that a test may send is sent. Which cases fit a rule, what should happen and whether it did are the
-  model's to say, and code does not check them.
+  happen, and what says so: the instructions, the site itself, or how such a thing is normally used. The ordinary case
+  comes first, then the one or two most likely to show a fault. A rule has at most 4 cases, and a test 40, but that the
+  first case of a rule is always taken.
+- **What code holds.** A result rests on a view no older than the one there was as the case was written down; something
+  the agent has already seen may be written down with its result at once. A case or a rule that was not tried has a
+  reason (`not_tried`). That one case of a rule is enough is another thing to say (`no_more_needed`): only of a rule
+  that was tried, and it closes no case. An entry that cannot be taken costs the others nothing, and stops nothing that
+  follows it in the same reply. Which cases fit a rule, what should happen and whether it did are the model's to say,
+  and code does not check them.
 - **Finish waits for it.** After everything else it waits for, finish names the rules nobody has tried, the cases
-  still open, the rules tried in one case with no reason given for leaving it at that, and the problems no finding is
-  named for. It waits at most three times, again only where something was settled since, only while 8 turns are left,
-  and never once the test was told to end. A model that never uses the list is told once, and its next finish is the
-  end. Where the run itself then ends the test, it ends as finished, as with the look above, and the report says so
-  (`casesCutShort`).
+  still open, the rules tried in one case with no reason given for leaving it at that, the problems no finding is
+  named for, and once the items said to hold although a case of theirs is a problem. One case is asked to be more on
+  the first device alone. A rule the site states is named as that, and what is in quotes is said to be no instruction.
+  It tells how much may still be sent, and where that is nothing the agent closes what needs it. It waits at most three
+  times, again only where something was settled since, only while 8 turns are left, and never once the test was told to
+  end. A model that never uses the list is told once, and its next finish is the end.
+- **Where the run itself then ends the test** (a limit, a reply that was cut off, a model that could not be asked),
+  every item has its answer, so it is no test that could not be finished. Its result does not say that the agent
+  finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the
+  look above too (`casesCutShort`, `reachCutShort`).
 
 Nothing in the list changes an answer or a verdict, and nothing in it reads as a pass. The report says beside each item
 how many of its rules are recorded as tried and which are not, with the reason. It lists every case under "What was
-tried". The result of the run says how many rules were not tried, as far as the agent recorded: it may have looked at
-one and not written that down. A shared test has one list: a rule counts as not tried only where no part tried it.
+tried". The result of the run says how many rules were not tried, as far as the agent recorded, and apart from those for
+how many it wrote down no try. It may have looked at one of these and not said so: nothing is known of them, so they are
+not called untried. In the record `why` holds the agent's words alone, and `noWhy` what code knows where it gave none. A
+case that is still "to try" at the end has no result written down, which is all that is said of it.
+
+A shared test has one list: a rule counts as not tried only where no part tried it. Where one part did, the reason of a
+part that could not is kept with its device (`notOn`), and stands beside the item too.
 
 What may be sent does not change: the same limits hold, and a case that needs a form with other values is one more
 sending against them.
@@ -724,7 +735,9 @@ sending against them.
 More cases take more turns, and an agent that keeps its answers for the end would leave none at a limit. Each part of
 a shared test is told in good time to write down its answers and end. A test with one browser is told the same, by the
 same rules: with three turns left, or when what is left of the tokens, the money or the time is about what three more
-turns and the last answers take. It is told once, and finish then waits for nothing more to be tried or looked at.
+turns and the last answers take. It is told once, and finish then waits for nothing more to be tried or looked at. It is
+asked for its answers, its findings and the end, and not for the list of what it tried: a reply that is cut off loses
+all of it.
 The report names the limit that was near (`askedToEnd`). A test that goes on all the same is ended by its limit, as
 before.
 
