@@ -188,8 +188,8 @@ const aWhile = () => new Promise((resolve) => setTimeout(resolve, 80));
 test("turns of several conversations asked at once never together pass the cost limit: one that would waits for the others' bills", async (t) => {
   const api = await heldApi();
   t.after(api.close);
-  // The dearest answer to a turn costs 10,000 × $2.50 and 10,000 × $10 a million: $0.125. Two fit in $0.30, three do not.
-  const budget = new Budget({ maxTokens: 1e6, maxUsd: 0.3, maxMinutes: 10 }, DEFAULT_PRICES);
+  // The most a turn can cost: 11,500 × $4 and 10,000 × $10 a million, both for each of two attempts, $0.292. Two fit in $0.70, three do not.
+  const budget = new Budget({ maxTokens: 1e6, maxUsd: 0.7, maxMinutes: 10 }, DEFAULT_PRICES);
   budget.enter("agent");
   const driver = driverFor(api.url, budget);
   const turn = { system: "s", tools: [], messages: [{ role: "user" as const, content: "x" }], promptTokens: 10_000, maxTokens: 10_000 };
@@ -203,7 +203,7 @@ test("turns of several conversations asked at once never together pass the cost 
   api.letGo();
   assert.deepEqual(await Promise.all(answers), ["answered", "answered", "answered"]);
   assert.equal(api.most(), 2);
-  assert.equal(budget.costUsd() <= 0.3, true, `spent ${budget.costUsd()}`);
+  assert.equal(budget.costUsd() <= 0.7, true, `spent ${budget.costUsd()}`);
   // What they really cost is spent now, and the dearest answer to a fourth still fits: a fifth beside it does not, and
   // is refused once the fourth has cost what it could.
   const last = [1, 2].map(() => driver.converse({ ...turn, maxTokens: 20_000 }).then(() => "answered", (error: Error) => error.message));
@@ -213,15 +213,15 @@ test("turns of several conversations asked at once never together pass the cost 
   api.letGo(200, { input_tokens: 10_000, output_tokens: 20_000 });
   const said = await Promise.all(last);
   assert.equal(said[0], "answered");
-  assert.match(said[1]!, /^Run budget exhausted: cost limit of \$0\.3 would be passed by the next model call/);
+  assert.match(said[1]!, /^Run budget exhausted: cost limit of \$0\.7 would be passed by the next model call/);
   assert.equal(api.answered(), 4, "the fifth was never asked");
-  assert.equal(budget.costUsd() <= 0.3, true, `spent ${budget.costUsd()}`);
+  assert.equal(budget.costUsd() <= 0.7, true, `spent ${budget.costUsd()}`);
 });
 
 test("a call that fails gives back the room it held", async (t) => {
   const api = await heldApi();
   t.after(api.close);
-  const budget = new Budget({ maxTokens: 1e6, maxUsd: 0.2, maxMinutes: 10 }, DEFAULT_PRICES);
+  const budget = new Budget({ maxTokens: 1e6, maxUsd: 0.4, maxMinutes: 10 }, DEFAULT_PRICES);
   const driver = driverFor(api.url, budget);
   const turn = { system: "s", tools: [], messages: [{ role: "user" as const, content: "x" }], promptTokens: 10_000, maxTokens: 10_000 };
   const first = driver.converse(turn).then(() => "answered", () => "failed");

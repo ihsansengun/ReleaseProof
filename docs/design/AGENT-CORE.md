@@ -763,6 +763,17 @@ all of it.
 The report names the limit that was near (`askedToEnd`). A test that goes on all the same is ended by its limit, as
 before.
 
+*What a call can cost.* A test may run behind a service in front of the model that holds it to the same limit. Before it
+sends a call on, such a service sets aside the most that call can cost, and it refuses the call where that and what it has
+charged pass the limit. So a turn of the agent's conversation is counted here as dearly as it can be charged: the prompt
+with a margin of 5% and 1,000 tokens, as a cache write kept for an hour, and both attempts where the API may have another
+model answer a declined request. What the turns so far took counts against the limit at the dearest prices too
+(`Budget.recordTurn`): $4 a million tokens written and $0.20 read, where the list says $2.50 and $0.10. The cost that a report
+names is the one of the list, as before. For the other calls of the engine nothing changes. The price of it, worked out
+for the default limit of $2 and a conversation that grows by 3,000 to 5,000 tokens a turn: the last call comes at about
+turn 18 to 28 with $0.43 to $0.53 spent by the list, where it came at about turn 40 to 58 with $1.22 to $1.32 spent. Of
+several browsers fewer can ask at the same moment.
+
 ## A page that stops responding
 
 A page can run a script that never ends, or show dialog after dialog. Each step has a time limit (45 seconds,
@@ -1157,7 +1168,7 @@ passes for all at once, so there each part goes by three turns of its own: a slo
 each item with what it has seen, and "could not tell" for what it has not looked at. Finish then waits for nothing more
 to be looked at, but once for an item without an answer, or for an answer that a view the agent had can make good. The
 result names each part that was told to end and the limit that was near, and no more: why an item has no answer is for
-the agent to say. A test with one browser is told nothing of this.
+the agent to say. A test with one browser is told the same ("The last call near a limit" above).
 
 *One report.* A check carried out by several holds only if it held in every part that was asked it. If it did not hold
 in one, it does not hold, and the report names that device; the others are named beside it with their own answer.

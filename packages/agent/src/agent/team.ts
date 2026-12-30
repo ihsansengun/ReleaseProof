@@ -7,7 +7,8 @@
 // conversation may be as long as any test's. What a part may do is what any test may do, no more. A part that
 // ends early ends no other. And no answer becomes surer by being put together: a check holds only where every part that
 // was asked it saw it hold, and what one device showed is never said of another.
-import { BudgetExceeded, type Budget } from "../budget.ts";
+import { Budget, BudgetExceeded } from "../budget.ts";
+import { supportsFallbacks } from "../routing.ts";
 import { Safeguards, type RunSafeguards } from "../execute/safeguards.ts";
 import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
@@ -590,7 +591,7 @@ const LAST_TURNS = 3;
 const LAST_ANSWERS = 2_000;
 const LAST_MINUTES = 1;
 
-/** One call of a part's conversation: how long the conversation was with its answer, and what it cost. */
+/** One call of a part's conversation: how long the conversation was with its answer, and the most it may have cost. */
 export type Called = { tokens: number; usd: number };
 /** What the last turns of a part take, all together. `dearerUsd`: how much dearer its last call could be than one now, as the conversation grows until then. */
 export type Ahead = { tokens: number; usd: number; dearerUsd: number };
@@ -630,10 +631,10 @@ function lastCall(near: Limit, whole = false): string {
 }
 
 /** One call, as `aheadOf` goes by it. */
-const calledOf = (budget: Budget, { usage, model }: Parameters<Share["hasToEnd"]>[0]): Called => ({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model) });
+const calledOf = (budget: Budget, { usage, model }: Parameters<Share["hasToEnd"]>[0]): Called => ({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model, true) });
 /** What the last turns of a conversation will take, at the prices of its model. */
 const aheadOn = (budget: Budget, calls: readonly Called[], model: string): Ahead =>
-  aheadOf(calls, (tokens) => budget.billOf({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: tokens }, model), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model));
+  aheadOf(calls, (tokens) => Budget.worstTurn(model, tokens, 0, supportsFallbacks(model) ? 2 : 1), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model));
 /** Which limit is near for a conversation that began at `began` and has made `calls` calls, this one included. `going`: what the last turns of every conversation that spends of the same budget will take. */
 const nearFor = (budget: Budget, turnsLeft: number, going: readonly Ahead[], began: number, calls: number): Limit | undefined =>
   turnsLeft <= LAST_TURNS ? "turns" : nearing(budget.left(), going, (LAST_TURNS * (Date.now() - began)) / 60_000 / calls, budget.limits.maxMinutes);

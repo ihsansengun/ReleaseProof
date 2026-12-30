@@ -175,12 +175,17 @@ export class ApiDriver implements Driver {
     // Asked before every call: could the dearest possible answer take the run past a limit? Several conversations may
     // ask at once (agent/team.ts), so the call holds that much of the limit until its bill is recorded, or it failed.
     const { model } = this.options.agent ?? DEFAULT_AGENT_ROUTING;
-    const done = await this.options.budget.reserve(Budget.worstCase(model, turn.promptTokens, turn.maxTokens), turn.promptTokens + turn.maxTokens);
+    const done = await this.options.budget.reserve(Budget.worstTurn(model, turn.promptTokens, turn.maxTokens, this.fallsBack(model) ? 2 : 1), turn.promptTokens + turn.maxTokens);
     try {
       return await this.answered(turn);
     } finally {
       done();
     }
+  }
+
+  /** Whether the API may have another model answer a request this one declined. */
+  private fallsBack(model: string): boolean {
+    return (this.options.fallbacks ?? true) && supportsFallbacks(model);
   }
 
   /** One call of a conversation, counted once it is answered. */
@@ -197,7 +202,7 @@ export class ApiDriver implements Driver {
         messages: turn.messages,
         cache_control: { type: "ephemeral" },
         output_config: { effort },
-        ...((this.options.fallbacks ?? true) && supportsFallbacks(model) ? { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const } : {}),
+        ...(this.fallsBack(model) ? { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const } : {}),
       })
       .catch((error: unknown) => {
         // The wait for a call that failed is still time the run spent on the model.
@@ -206,7 +211,7 @@ export class ApiDriver implements Driver {
         throw error;
       });
     budget.timed("model", Date.now() - asked);
-    budget.record(response.usage, response.model);
+    budget.recordTurn(response.usage, response.model);
     // The API may have another model answer a request the one asked for declined. The log says so: a comparison of
     // two models would otherwise be mixed without anyone knowing.
     if (!response.model.startsWith(model)) console.log(`driver: ${response.model} answered in place of ${model}`);

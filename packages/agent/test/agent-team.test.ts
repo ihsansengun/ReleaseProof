@@ -1234,7 +1234,7 @@ const ON_DESKTOP = "on desktop, 1280×800";
 const ON_PHONE = "on phone, 412×839";
 
 /** A stand-in for the model API on this machine: it gives the brief for nothing, and what `reply` says for each turn of a conversation. */
-async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ content: Block[]; outputTokens: number; cached?: number; written?: number }>) {
+async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ content: Block[]; outputTokens: number; cached?: number; written?: number } | { refused: string }>) {
   const server = createServer((request, response) => {
     let raw = "";
     request.on("data", (piece) => (raw += piece));
@@ -1242,7 +1242,9 @@ async function standIn(brief: BriefDraft, reply: (body: Turn) => Promise<{ conte
       const body = JSON.parse(raw) as Turn & { stream?: boolean };
       const message = { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", stop_sequence: null };
       if (!body.stream) {
-        const { content, outputTokens, cached = 0, written = 0 } = await reply(body);
+        const given = await reply(body);
+        if ("refused" in given) return void response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: given.refused } }));
+        const { content, outputTokens, cached = 0, written = 0 } = given;
         return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...message, content, stop_reason: "tool_use", usage: { input_tokens: 0, output_tokens: outputTokens, cache_read_input_tokens: cached, cache_creation_input_tokens: written } }));
       }
       const events: [string, unknown][] = [
@@ -1565,25 +1567,25 @@ describe("a test in several browsers at the same time", () => {
   test("the cost limit holds with several asking at once: a call that would pass it is not made, and the rest is not checked", async () => {
     const seen: { at: number; answeredAt: number }[] = [];
     const brief = draftOf({ checks: checksOf(2), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] });
-    // It answers each turn late, and at a price that leaves no room for another: 8,000 tokens at $10 a million, $0.08.
+    // It answers each turn late, and at a price that leaves no room for another: 8,000 tokens at $10 a million and 15,000 at $2.50, $0.1175.
     const api = await standIn(brief, async () => {
       const call = { at: Date.now(), answeredAt: 0 };
       seen.push(call);
       await new Promise((resolve) => setTimeout(resolve, 6_000));
       call.answeredAt = Date.now();
-      return { content: [answered("c1")], outputTokens: 8_000 };
+      return { content: [answered("c1")], outputTokens: 8_000, written: 15_000 };
     });
     try {
-      // The dearest answer to a first turn costs between $0.10 and $0.20: one fits, two at once do not, and none does after the first.
-      const budget = new Budget({ ...DEFAULT_LIMITS, maxUsd: 0.2 }, DEFAULT_PRICES);
+      // The most a first turn can cost is about $0.38: one fits, two at once do not, and none does after the first.
+      const budget = new Budget({ ...DEFAULT_LIMITS, maxUsd: 0.5 }, DEFAULT_PRICES);
       const driver = new ApiDriver({ routing: DEFAULT_ROUTING, budget, agent: { model: "claude-sonnet-5-5", effort: "medium" }, client: { baseURL: api.url, apiKey: "test-key" } });
       const { outcome, report } = await ran({}, {}, { browsers: 2, budget, driver });
       const opened = asked.filter((one) => one.headers["upgrade-insecure-requests"] !== undefined);
       assert.equal(opened.length === 2 && opened[1]!.at < seen[0]!.answeredAt, true, "the second part was ready to ask while the first call was open");
       assert.equal(seen.length, 1, "no second call was made");
-      assert.equal(budget.costUsd(), 0.08);
-      assert.equal(report.usage!.estimatedUsd <= 0.2, true);
-      assert.match(outcome.stopped!, /^Run budget exhausted: cost limit of \$0\.2 would be passed by the next model call/);
+      assert.equal(budget.summary().estimatedUsd, 0.1175);
+      assert.equal(report.usage!.estimatedUsd <= 0.5, true);
+      assert.match(outcome.stopped!, /^Run budget exhausted: cost limit of \$0\.5 would be passed by the next model call/);
       assert.doesNotMatch(outcome.stopped!, /This was the part/, "the same ended both, and is said once");
       assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell", "not checked"]);
     } finally {
@@ -1593,6 +1595,7 @@ describe("a test in several browsers at the same time", () => {
 
   /** What an agent is told, once, when the test has room for a few more turns of each part alone. */
   const LAST_CALL = /This part of the test has to end now:/;
+  const ALONE_LAST_CALL = /This test has to end now:/;
   /** How often a part was told so, and with how many turns after it. */
   const toldIn = (turns: readonly Turn[]): { times: number; after: number } => {
     const times = turns.length === 0 ? 0 : wordsIn({ role: "user", content: turns.at(-1)!.messages.flatMap((one) => (Array.isArray(one.content) ? one.content : [])) as never }).split(LAST_CALL).length - 1;
@@ -1602,7 +1605,7 @@ describe("a test in several browsers at the same time", () => {
 
   for (const { limit, limits, words } of [
     { limit: "tokens", limits: { maxTokens: 700_000 }, words: /what the whole test may take of tokens is nearly used up/ },
-    { limit: "cost", limits: { maxUsd: 0.75 }, words: /what the whole test may cost is nearly used up/ },
+    { limit: "cost", limits: { maxUsd: 2 }, words: /what the whole test may cost is nearly used up/ },
   ])
     test(`near the limit on ${limit} every part is told once to end, and there is room for the last answer of each`, async () => {
       const brief = draftOf({ checks: checksOf(12) });
@@ -1636,8 +1639,52 @@ describe("a test in several browsers at the same time", () => {
         const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = budget.summary().total;
         assert.equal(inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens < budget.limits.maxTokens && budget.costUsd() < budget.limits.maxUsd, true);
         // Not told long before it was needed either: most of it was used.
-        const used = limit === "tokens" ? (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens) / budget.limits.maxTokens : budget.costUsd() / budget.limits.maxUsd;
+        const used = limit === "tokens" ? (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens) / budget.limits.maxTokens : 1 - budget.left().usd / budget.limits.maxUsd;
         assert.equal(used > 0.5, true, `${Math.round(used * 100)}% of the limit was used`);
+      } finally {
+        await api.close();
+      }
+    });
+
+  // A service in front of the model may hold a run to its limit itself. Before it sends a call on it sets aside the most
+  // that call can cost, and it refuses the call where that and what it has charged so far pass the limit. The agent has
+  // to be told to end while its last answers still fit there. What such a service counts, in dollars a million tokens:
+  // the prompt with a margin, as a cache write kept for an hour ($4), and the whole answer ($10), both twice, because a
+  // declined attempt and the fallback's are both billed. What was used it charges at $4 for a write and $0.20 for a read.
+  for (const grows of [3_000, 4_000, 5_000])
+    test(`behind a service that sets the most a call can cost aside, a conversation that grows by ${grows} tokens a turn is told to end in time`, async () => {
+      let charged = 0;
+      const turns: Turn[] = [];
+      const refused: string[] = [];
+      /** The most that was charged and set aside together. */
+      let most = 0;
+      const api = await standIn(draftOf({ checks: checksOf(3) }), async (body) => {
+        turns.push(body);
+        const prompt = 15_000 + (turns.length - 1) * grows;
+        const aside = (2 * ((prompt * 1.05 + 1_000) * 4 + (body as unknown as { max_tokens: number }).max_tokens * 10)) / 1_000_000;
+        if (charged + aside > 2) {
+          refused.push(`turn ${turns.length}, with $${charged.toFixed(2)} charged and $${aside.toFixed(2)} to set aside`);
+          return { refused: "This test run has reached its spending limit." };
+        }
+        most = Math.max(most, charged + aside);
+        const written = turns.length === 1 ? prompt : grows;
+        const told = turns.findIndex((turn) => ALONE_LAST_CALL.test(lastWords(turn)));
+        const outputTokens = told === turns.length - 1 ? 2_000 : 500;
+        charged += (written * 4 + (prompt - written) * 0.2 + outputTokens * 10) / 1_000_000;
+        const content = told === -1 ? [use("find", { query: "Menu" })] : told === turns.length - 1 ? [answered("c1"), answered("c2"), answered("c3")] : [finish("What I saw.")];
+        return { content, outputTokens, cached: prompt - written, written };
+      });
+      try {
+        const budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
+        const driver = new ApiDriver({ routing: DEFAULT_ROUTING, budget, agent: { model: "claude-sonnet-5-5", effort: "medium" }, client: { baseURL: api.url, apiKey: "test-key" } });
+        const { outcome } = await ran({}, {}, { budget, driver });
+        assert.deepEqual(refused, [], "no call was refused");
+        assert.equal(outcome.stopped, undefined);
+        assert.equal(outcome.askedToEnd, "cost");
+        assert.deepEqual(outcome.checks.map((one) => one.status), ["holds", "holds", "holds"], "the answers after it were taken");
+        assert.equal(outcome.summary, "What I saw.");
+        // Not told long before it was needed either.
+        assert.equal(most > 1.6, true, `$${most.toFixed(2)} of $2 was charged and set aside at the most`);
       } finally {
         await api.close();
       }
