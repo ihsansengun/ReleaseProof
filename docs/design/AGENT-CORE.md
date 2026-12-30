@@ -685,6 +685,48 @@ the result of that very step, and nothing of the address is repeated. That is al
 knows is not something code can tell for every website, so code does not try, holds no finding back for it, and never
 decides that a problem is not one. Whether the agent keeps to it is the agent's.
 
+## What was tried of each item
+
+An item of the checklist is answered once, and one look can answer it. Where it holds several rules ("the name, the
+date and the total are right"), one of them that fails settles the answer, and the test could end with the others
+never tried. So beside the answers the test keeps a list of what was tried (`agent/cases.ts`).
+
+- **Rules.** The call that reads the instructions also lists the separate rules each item holds, in the writer's
+  words, at most 8. An item that says one thing is one rule by itself. The agent may add rules to an item that the
+  site states about itself and the item rests on (a limit on its help page), at most 8 to each. It cannot add items,
+  so the test does not get wider than what was asked.
+- **Cases.** Before it tries a rule the agent writes down, with `update_cases`, what it will try, what should then
+  happen, and what says so: the instructions, the site itself, or plain working order. The ordinary case comes first,
+  then the one or two most likely to show a fault. A rule has at most 4 cases, and a test 40, but that the first case
+  of a rule is always taken.
+- **What code holds.** A result rests on a view taken after the case was written down; something the agent has
+  already seen may be written down with its result at once. A case that was not tried has a reason. One that sends
+  something is closed where nothing more is sent: in a test that only reads, where the instructions rule it out, and
+  once all that a test may send is sent. Which cases fit a rule, what should happen and whether it did are the
+  model's to say, and code does not check them.
+- **Finish waits for it.** After everything else it waits for, finish names the rules nobody has tried, the cases
+  still open, the rules tried in one case with no reason given for leaving it at that, and the problems no finding is
+  named for. It waits at most three times, again only where something was settled since, only while 8 turns are left,
+  and never once the test was told to end. A model that never uses the list is told once, and its next finish is the
+  end. Where the run itself then ends the test, it ends as finished, as with the look above, and the report says so
+  (`casesCutShort`).
+
+Nothing in the list changes an answer or a verdict, and nothing in it reads as a pass. The report says beside each item
+how many of its rules were tried and which were not, with the reason; it lists every case under "What was tried"; and the result
+of the run says how many rules were not tried, as far as the agent recorded. A shared test has one list: a rule
+counts as not tried only where no part tried it.
+
+What may be sent does not change: the same limits hold, and a case that needs a form with other values is one more
+sending against them.
+
+### The last call near a limit
+
+More cases take more turns, and an agent that keeps its answers for the end would leave none at a limit. Each part of
+a shared test is told in good time to write down its answers and end. A test with one browser is told the same, by the
+same rules: with three turns left, or when what is left of the tokens, the money or the time is about what three more
+turns and the last answers take. It is told once, and finish then waits for nothing more to be tried or looked at. The report names
+the limit that was near (`askedToEnd`). A test that goes on all the same is ended by its limit, as before.
+
 ## A page that stops responding
 
 A page can run a script that never ends, or show dialog after dialog. Each step has a time limit (45 seconds,
