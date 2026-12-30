@@ -94,6 +94,10 @@ const PAGES: Record<string, string> = {
   // A counting picture that never comes, as nobody would see: the page has loaded all the same.
   "/counted": html(`<p style="font-size:30px">${WORDS.repeat(8)}</p><script>addEventListener("load", () => { const one = new Image(1, 1); one.src = "/wide.png?after=never"; document.body.append(one); })</script>`),
   "/never": html(`<p style="font-size:30px">${WORDS.repeat(8)}</p><img src="/wide.png?after=never" alt="" width="10" height="10">`),
+  // The same without a picture: its script never comes, and nothing else tells that it is still loading.
+  "/never-script": html(`<p style="font-size:30px">${WORDS.repeat(8)}</p><script async src="/wide.png?after=never"></script>`),
+  // Once it is pressed, a picture is on its way that never comes.
+  "/adds": html(`<button id="open" style="width:200px;height:40px" onclick="const more = new Image(300, 200); more.src = '/wide.png?after=never'; document.body.append(more)">More</button><p style="font-size:30px">${WORDS.repeat(8)}</p>`),
   "/far-down": html(`<p style="font-size:30px">${WORDS.repeat(8)}</p><div style="height:9000px"></div><img src="/wide.png?after=never" loading="lazy" alt="Far down" width="600" height="300">`),
   // Larger words with each frame, more often than the browser keeps a record of, and then the largest of all, late.
   "/grows": html(`<main></main><script>let size = 0; const next = () => { const more = document.createElement("p"); more.textContent = "Pans ".repeat(4); more.style.cssText = "position:absolute;top:60px;font-size:" + (10 + size / 5) + "px"; document.querySelector("main").append(more); if (++size < 260) requestAnimationFrame(next); }; setTimeout(next, 200);</script>`),
@@ -103,6 +107,13 @@ const PAGES: Record<string, string> = {
   "/font": html(`<p>${WORDS.repeat(20)}</p><section style="height:400px;background:#eee"><h2>Below</h2></section>`, `<style>@font-face{font-family:Tall;src:url(/tall.ttf?after=900);font-display:swap}p{font:16px/normal Tall,Arial}</style>`),
   // Two movements, each small enough, with more than a second between them: they are not added up.
   "/twice": html(`<div id="top"></div><section style="height:640px;background:#eee"><h2>Below</h2></section>${after_(500, `top_.height = "100px"`)}${after_(2_600, `top_.height = "0"`)}<script>const top_ = document.getElementById("top").style;</script>`),
+  // Small movements for ten seconds, never a second apart: in no five seconds are there enough to be over the limit, in all of them there are.
+  "/creeps": html(`<div id="top"></div><section style="height:640px;background:#eee"><h2>Below</h2></section><script>let gone = 0; const next = () => { document.getElementById("top").style.height = (gone += 14) + "px"; if (gone < 196) setTimeout(next, 700); }; setTimeout(next, 300);</script>`),
+  // As high as a share of the window: what lies below it moves where the window changes its size.
+  "/shares": html(`<div style="height:30vh"></div><section style="height:500px;background:#eee"><h2>Below</h2></section>`),
+  // A small part and a large one, moved at once by the same.
+  "/two": html(`<div id="top"></div><p style="width:80px;height:20px">Small</p><section style="height:500px;background:#eee"><h2>Large</h2></section><p style="width:80px;height:20px">Last</p>${after_(600, `document.getElementById("top").style.height = "200px"`)}`),
+  "/often-later": html(`<button id="open" style="display:block;width:200px;height:40px">Go</button><div id="top"></div><section style="height:300px"><h2>Below</h2></section><script>let turn = 0; const next = () => { document.getElementById("top").style.height = turn % 2 ? "0" : "200px"; if (++turn < 260) requestAnimationFrame(next); }; document.getElementById("open").onclick = () => setTimeout(next, 1000);</script>`),
   "/often": html(`<div id="top"></div><section style="height:300px"><h2>Below</h2></section><script>let turn = 0; const next = () => { document.getElementById("top").style.height = turn % 2 ? "0" : "200px"; if (++turn < 260) requestAnimationFrame(next); }; setTimeout(next, 300);</script>`),
   // One part that goes 200px in ten steps, and comes to rest.
   "/slides": html(`<div id="top"></div><section style="height:500px;background:#eee"><h2>Below</h2></section><script>let gone = 0; const next = () => { document.getElementById("top").style.height = (gone += 20) + "px"; if (gone < 200) setTimeout(next, 60); }; setTimeout(next, 400);</script>`),
@@ -116,6 +127,12 @@ const PAGES: Record<string, string> = {
     document.getElementById("quick").onclick = (event) => { event.target.textContent = "Looked"; };
     document.getElementById("field").onkeydown = () => { ${busy(400)} };
     document.getElementById("slow").onkeydown = () => { ${busy(300)} };</script>`),
+  // Its script is done at once, and what it shows takes the browser long to draw.
+  "/slow-layout": html(`<button id="slow" style="width:200px;height:40px">Sort</button><main style="display:none"></main><script>const all = document.querySelector("main"); all.innerHTML = '<div style="display:inline-flex;border:1px solid;padding:1px"><i>word</i><b>two</b></div>'.repeat(110000); document.getElementById("slow").onclick = () => { all.style.display = "block"; };</script>`),
+  // At work for a tenth of a second in the frame that draws the answer: less than the limit, however it is counted.
+  "/some-drawing": html(`<button id="slow" style="width:200px;height:40px">Sort</button><script>document.getElementById("slow").onclick = (event) => { event.target.textContent = "Sorted"; requestAnimationFrame(() => { ${busy(110)} }); };</script>`),
+  // More long frames than the browser keeps a record of, and then a slow answer to a press.
+  "/restless": html(`<button id="slow" style="width:200px;height:40px">Sort</button><script>document.getElementById("slow").onclick = (event) => { ${busy(500)} event.target.textContent = "Sorted"; }; let turn = 0; const next = () => { ${busy(52)} document.getElementById("slow").style.color = turn % 2 ? "#111" : "#112"; if (++turn < 230) setTimeout(next, 0); else document.title = "At rest"; }; next();</script>`),
   "/slow-drawing": html(`<button id="slow" style="width:200px;height:40px">Sort</button><main></main><script>document.getElementById("slow").onclick = (event) => { event.target.textContent = "Sorted"; requestAnimationFrame(() => { ${busy(500)} }); };</script>`),
   // ---- a page that changes without loading
   "/app": html(`<button id="go" style="width:200px;height:40px">Go</button><main style="min-height:300px"></main><script>document.getElementById("go").onclick = () => { history.pushState({}, "", "/app/pans"); setTimeout(() => { document.querySelector("main").innerHTML = '<p style="font-size:40px">${WORDS.repeat(8)}</p>'; }, 3000); };</script>`),
@@ -140,6 +157,7 @@ before(async () => {
     const { pathname, searchParams } = new URL(request.url ?? "/", "http://site.test");
     const send = (type: string, body: string | Buffer, status = 200) => response.writeHead(status, { "content-type": type, "access-control-allow-origin": "*" }).end(body);
     if (PAGES[pathname] !== undefined) return send("text/html; charset=utf-8", PAGES[pathname]);
+    if (pathname === "/dropped.png") return void request.socket.destroy();
     const late = searchParams.get("after");
     if (late === "never") return void response.writeHead(200, { "content-type": "image/png" }).write(png(600, 300).subarray(0, 40));
     if (pathname === "/wide.png") return void setTimeout(() => send("image/png", png(600, 300)), Number(late ?? 0));
@@ -244,12 +262,17 @@ describe("when the main content of a page was drawn", () => {
   });
 
   test("nothing is judged of a page that is still loading, or whose picture is still on its way once it has loaded", async () => {
-    for (const startPath of ["/never", "/by-script"]) {
+    for (const startPath of ["/never", "/never-script", "/by-script"]) {
       const { said } = await looked(startPath, pass(4));
       assert.match(said, /^Speed and movement: not judged, for the page is still loading, [4-9]\.\d s after it was opened\.$/, startPath);
     }
     // One far down that is only asked for once it is scrolled near is not on its way, and one too small to be seen is not waited for.
     for (const startPath of ["/far-down", "/counted"]) assert.match(under((await looked(startPath, pass(4))).said, MAIN), /: after \d\.\d\d s, within/);
+  });
+
+  test("a picture that is on its way since the run's own step does not keep the page from being judged", async () => {
+    const { said } = await looked("/adds", pass(3), press("#open"), pass(1));
+    assert.match(under(said, MAIN), /: after [01]\.\d\d s, within /);
   });
 
   test("what the run did before the page had loaded leaves nothing to judge of how it loaded, and that is said", async () => {
@@ -284,10 +307,18 @@ describe("what moved by itself on a page", () => {
   test("where nothing moved it is said that none was recorded, and movements far apart are not added up", async () => {
     assert.match(under((await looked("/quick", pass(4))).said, MOVED), /: none recorded in that time\.$/);
     assert.match(under((await looked("/twice", pass(5))).said, MOVED), /: 0\.0[5-9]\d, within the limit of 0\.1 for that time\. What moved most/);
+    assert.match(under((await looked("/creeps", pass(12))).said, MOVED), /: 0\.0\d\d, within the limit of 0\.1 for that time\. /);
   });
 
   test("a page that moves more often than the browser keeps a record of is told as having moved at least so much", async () => {
     assert.match(under((await looked("/often", pass(7))).said, MOVED), /: at least \d+\.\d{3} \(the browser's record is full\), over the limit of 0\.1\. /);
+    // One that did so only after the run's first step had moved no more than the record says of the time before.
+    assert.match(under((await looked("/often-later", pass(3), press("#open"), pass(7))).said, MOVED), /: none recorded in that time\.$/);
+  });
+
+  test("of what moved at once the largest part is named, and what a window of another size moves is not told", async () => {
+    assert.match(under((await looked("/two", pass(4))).said, MOVED), /\n {2}- "section 'Large' in 'Large'", 200px down /);
+    assert.match(under((await looked("/shares", pass(1), (page) => page.setViewportSize({ width: 1_280, height: 1_100 }), pass(3))).said, MOVED), /: none recorded in that time\.$/);
   });
 
   test("a part that moves in many steps is told once, with how many there were", async () => {
@@ -332,6 +363,8 @@ describe("how fast a page answered the presses of the run", () => {
 
   test("drawing that takes long after a press counts as the page's own work", async () => {
     assert.match(under((await looked("/slow-drawing", pass(1), press("#slow"), pass(1.5))).said, PRESS), /: 1 of 1 took longer[^\n]*\n {2}- [5-9]\d\d ms after a press of "button 'Sorted'"/);
+    // By a key: after a press of the pointer the browser lays the page out before it begins to draw, where that cannot be told from what the run reads.
+    assert.match(under((await looked("/slow-layout", (page) => page.waitForLoadState("load"), pass(1), act((page) => page.press("#slow", "Enter")), pass(4))).said, PRESS), /: 1 of 1 took longer[^\n]*\n {2}- \d{3,5} ms after a key in "button 'Sort'"/);
   });
 
   test("where none took long it says of how many, and where none was made it says that it knows nothing", async () => {
@@ -339,14 +372,19 @@ describe("how fast a page answered the presses of the run", () => {
     assert.match(under((await looked("/slow-press", pass(3))).said, PRESS), /: not measured: the browser counted none on this page \(inside a frame it counts none\)\.$/);
   });
 
-  test("time that this run's own reading took is not told as the page's", async () => {
+  test("a slow answer after the browser's record is full is not judged, and that is said", { timeout: 120_000 }, async () => {
+    const { said } = await looked("/restless", (page) => page.waitForFunction(() => document.title === "At rest", undefined, { timeout: 90_000 }), pass(1), press("#slow"), pass(1.5));
+    assert.match(under(said, PRESS), /: none of 1 is recorded [^\n]* 1 took longer, but not surely by that [^\n]*: not judged\. The browser's record is full: later ones are not judged\.$/);
+  });
+
+  test("time that this run's own reading took is not told as the page's, and the page's own is counted once", async () => {
     const slowRun: Step = async (page) => {
       const control = await page.context().newCDPSession(page);
       const { frameTree } = await control.send("Page.getFrameTree");
       const { executionContextId: contextId } = await control.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "of the run" });
       await control.send("Runtime.evaluate", { expression: `addEventListener("click", () => ${busy(500)}, true)`, contextId });
     };
-    assert.match(under((await looked("/slow-press", pass(1), slowRun, press("#quick"), pass(1.5))).said, PRESS), /: none of 1 is recorded as longer than the limit of 200 ms by the page's own work\. 1 took longer, but not surely by that \(this run reads what it presses\): not judged\.$/);
+    for (const [startPath, button] of [["/slow-press", "#quick"], ["/some-drawing", "#slow"]] as const) assert.match(under((await looked(startPath, pass(1), slowRun, press(button), pass(1.5))).said, PRESS), /: none of 1 is recorded as longer than the limit of 200 ms by the page's own work\. 1 took longer, but not surely by that \(this run reads what it presses\): not judged\.$/);
   });
 });
 
@@ -414,11 +452,15 @@ describe("speed and movement in a whole run", () => {
   });
 
   test("what this run refused of what the page asked for by then is said beside it, and not what it refused before or after", async () => {
-    PAGES["/asks"] = html(`<button id="more" style="display:block;width:200px;height:40px" onclick="new Image().src = 'http://127.0.0.1:9/three.png'">More</button><p style="font-size:30px">${WORDS.repeat(8)}</p><img src="http://127.0.0.1:9/one.png" alt="" width="10" height="10"><img src="http://127.0.0.1:9/two.png" alt="" width="10" height="10">`);
+    PAGES["/asks"] = html(`<button id="more" style="display:block;width:200px;height:40px" onclick="new Image().src = 'http://127.0.0.1:9/three.png'">More</button><p style="font-size:30px">${WORDS.repeat(8)}</p><img src="http://127.0.0.1:9/one.png" alt="" width="10" height="10"><img src="http://127.0.0.1:9/two.png" alt="" width="10" height="10"><img src="/dropped.png" alt="" width="10" height="10">`);
+    PAGES["/live"] = html(`<p style="font-size:30px">${WORDS.repeat(8)}</p><script>new WebSocket("${origin.replace("http", "ws")}/feed");</script>`);
     const { all, said } = await measured("/asks", [[wait(3)], [use("left_click", on(100, 60))], [wait(1)]], { thirdPartyAssets: false });
     assert.match(all, /Requests THIS RUN refused/);
     for (const which of ["one", "two", "three"]) assert.match(all, new RegExp(`/${which}\\.png`));
     assert.match(said.split("\n")[0]!, /This run refused 2 of the page's requests, which may have changed them\.$/);
+    // What the site itself left without an answer is no refusal of the run's. A live connection that the run closed is one.
+    assert.match(all, /\/dropped\.png": no answer/);
+    assert.match((await measured("/live", [[wait(3)]])).said.split("\n")[0]!, / This run refused 1 of the page's requests, /);
     const next = (await measured("/asks", [[wait(1)], [use("navigate", { url: "/quick" })], [wait(3)]], { thirdPartyAssets: false }));
     assert.match(next.all, /Requests THIS RUN refused/);
     assert.doesNotMatch(next.said, /This run refused/);

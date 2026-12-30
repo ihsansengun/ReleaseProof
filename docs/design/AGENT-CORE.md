@@ -169,7 +169,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    watched for less than 2.5 s is not said to be within a limit; and one the run acted on before it had loaded is said
    to be not measured. The agent is told how long the page was watched, how many of its requests this run had refused
    by then, and that the times are of this run's own browser. A press is told as slow only where the page's own
-   scripts and drawing took more than 200 ms of it, for the run reads what it presses. A page that changes its address
+   scripts and drawing took more than 200 ms of it, for the run reads what it presses; one that is slow for any other
+   reason is counted as not judged. Where the browser lays a page out before it begins to draw, as it may after a press
+   of the pointer, that is such a reason. A page that changes its address
    without loading has no such record of the view that came with it, and that is said. What came inside a frame is not
    in the record. All of it has 1,200 characters: where they do not hold it, the lists give way, never the numbers.
    A place given as
