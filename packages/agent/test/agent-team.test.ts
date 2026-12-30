@@ -1137,7 +1137,7 @@ const use = (name: string, input: unknown = {}): Block => ({ type: "tool_use", i
 const at = (x: number, y: number) => ({ type: "coordinate", x, y });
 const answered = (id: string, status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id, status, note: `Words on ${id}.`, ...more }] });
 const finish = (summary = "Done.") => use("finish", { summary });
-const lookedAt = (items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "not_tried", saw: "One look is all there is to it." }]) });
+const lookedAt = (items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "no_more_needed", saw: "One look is all there is to it." }]) });
 /** The words of one message to the model. */
 const wordsIn = (message: Turn["messages"][number]): string => {
   const texts: string[] = [];
@@ -1626,7 +1626,7 @@ describe("a test in several browsers at the same time", () => {
       }
     });
 
-  test("near its limit of turns a part is told to end, and so is every part as the time runs out; with one browser nobody is", async () => {
+  test("near its limit of turns a part is told to end, and so is every part as the time runs out; with one browser nobody is told of a part", async () => {
     const looks = (count: number): Line[] => Array.from({ length: count }, () => async () => { await new Promise((resolve) => setTimeout(resolve, 200)); return [use("find", { query: "Menu" })]; });
     const few = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(9), "for c4, c5, c6": [() => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, maxTurns: 7 });
     assert.deepEqual(toldIn(few.driver.of("for c1, c2, c3")), { times: 1, after: 3 });

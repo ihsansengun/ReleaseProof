@@ -151,7 +151,7 @@ after(() => assert.equal(conversationsChanged, 0, "no request changed what was s
 process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}; longest conversation: ${longestConversation} parts`));
 
 /** Writes down one look at each item, and why no more is tried of it: finish then waits for nothing of that, and a test of something else ends in the turn it means to. */
-const lookedAt = (...items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "not_tried", saw: "One look is all there is to it." }]) });
+const lookedAt = (...items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "no_more_needed", saw: "One look is all there is to it." }]) });
 
 class Scripted implements Driver {
   readonly label = "scripted";
