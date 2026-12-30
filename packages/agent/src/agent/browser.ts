@@ -82,7 +82,8 @@ const LIES_IN = new Function(
 const scrollsUnder = (one: Element, [across, down]: readonly [number, number]): boolean => {
   const sideways = Math.abs(across) > Math.abs(down);
   if (one.matches("input[type=range]")) return false;
-  for (let at: Element | null = one; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
+  // What each stands in is asked of the browser itself: a form has its fields by their names, and one may be named as that is.
+  for (let at: Element | null = one; at; at = Reflect.get(Element.prototype, "assignedSlot", at) ?? Reflect.get(Node.prototype, "parentElement", at) ?? (Node.prototype.getRootNode.call(at) as ShadowRoot).host ?? null) {
     const style = getComputedStyle(at);
     if (!["auto", "manipulation", sideways ? "pan-x" : "pan-y"].some((allowed) => style.touchAction.split(" ").includes(allowed))) return false;
     const [past, shown, all, flow] = sideways ? [at.scrollLeft, at.clientWidth, at.scrollWidth, style.overflowX] : [at.scrollTop, at.clientHeight, at.scrollHeight, style.overflowY];
@@ -94,7 +95,8 @@ const scrollsUnder = (one: Element, [across, down]: readonly [number, number]): 
 
 /** Scrolls what the wheel would over an element, so far: the innermost part around it, in its own page, that has room left that way. Whether anything moved. */
 const scrollUnder = (one: Element, [across, down]: readonly [number, number]): boolean => {
-  for (let at: Element | null = one; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
+  // What each stands in is asked of the browser itself: a form has its fields by their names, and one may be named as that is.
+  for (let at: Element | null = one; at; at = Reflect.get(Element.prototype, "assignedSlot", at) ?? Reflect.get(Node.prototype, "parentElement", at) ?? (Node.prototype.getRootNode.call(at) as ShadowRoot).host ?? null) {
     const style = getComputedStyle(at);
     const flow = across ? style.overflowX : style.overflowY;
     if (at !== document.scrollingElement && flow !== "auto" && flow !== "scroll") continue;
@@ -610,7 +612,7 @@ const FORM_FACTS = new Function(
       return "";
     }
   };
-  const root = form.getRootNode();
+  const root = native(form, "getRootNode")();
   const owned = Array.from(root && root.querySelectorAll ? root.querySelectorAll("button, input, select, textarea") : []).filter((one) => one.form === form);
   const senders = owned.filter((one) => pressable(one) && sender(one));
   const wordsOf = (one) => cut([one.tagName === "INPUT" ? one.value : one.textContent, one.getAttribute("aria-label"), one.getAttribute("title"), one.getAttribute("alt")].filter((part) => part).join(" "), mostWords);
@@ -1080,7 +1082,7 @@ const HIT_FACTS = `function () {
   let closed = false;
   let node = this;
   for (let depth = 0; depth < 40 && node; depth++) {
-    const root = node.getRootNode();
+    const root = Node.prototype.getRootNode.call(node);
     if (root && root.nodeType === 11 && root.host) {
       if (root.mode === "closed") closed = true;
       node = root.host;
@@ -1093,7 +1095,7 @@ const HIT_FACTS = `function () {
 /** Hands the node the hit test found to the page's own world under a name made for this one use; it is taken back at once (`taken`). */
 const HAND_OVER = `function (name) {
   let node = this;
-  if (node.nodeType !== 1) node = node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+  if (Reflect.get(Node.prototype, "nodeType", node) !== 1) node = node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
   window[name] = node;
 }`;
 /**
@@ -2008,7 +2010,7 @@ export class AgentBrowser {
                   let all = "";
                   for (let up = 0; at && up < 200; up++) {
                     all += `${at.scrollLeft},${at.scrollTop};`;
-                    at = at.assignedSlot ?? at.parentElement ?? ((at.getRootNode() as ShadowRoot).host as Element | undefined) ?? null;
+                    at = Reflect.get(Element.prototype, "assignedSlot", at) ?? Reflect.get(Node.prototype, "parentElement", at) ?? (Node.prototype.getRootNode.call(at) as ShadowRoot).host ?? null;
                   }
                   return all;
                 })

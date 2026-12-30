@@ -252,11 +252,13 @@ const measure = (broken: string[], brought: Brought[], phone: boolean, acts: rea
   const told = (words: string | null | undefined, most: number) => `\u0001${most}\u0002${squash(words, 2_000)}\u0003`;
   const tagOf = (element: Element) => told(element.tagName.toLowerCase(), 40);
   const placeOf = (box: DOMRect): Place => ({ top: Math.round(box.top + window.scrollY), left: Math.round(box.left + window.scrollX), width: Math.round(box.width), height: Math.round(box.height) });
+  /** What an element stands in, by the browser itself: a form has its fields by their names, and one may be named as that is. */
+  const parentOf = (element: Element): Element | null => Reflect.get(Node.prototype, "parentElement", element);
   const shownAt = (element: Element): boolean => {
     // What the browser itself does not draw: the answer inside a closed <details>, anything a page keeps folded away
     // with content-visibility. Its box is still on record, and would read as text printed over what follows it.
     if (typeof element.checkVisibility === "function" && !element.checkVisibility()) return false;
-    for (let node: Element | null = element; node; node = node.parentElement) {
+    for (let node: Element | null = element; node; node = parentOf(node)) {
       const style = getComputedStyle(node);
       if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) return false;
       if (node.hasAttribute("hidden") || node.getAttribute("aria-hidden") === "true") return false;
@@ -265,7 +267,7 @@ const measure = (broken: string[], brought: Brought[], phone: boolean, acts: rea
   };
   /** Whether an element is held in place while the page scrolls under it, as a header bar or a cookie notice is. */
   const floats = (element: Element): boolean => {
-    for (let node: Element | null = element; node; node = node.parentElement) {
+    for (let node: Element | null = element; node; node = parentOf(node)) {
       const position = getComputedStyle(node).position;
       if (position === "fixed" || position === "sticky") return true;
     }
@@ -385,8 +387,8 @@ const measure = (broken: string[], brought: Brought[], phone: boolean, acts: rea
   for (const text of texts) {
     if (spills.length >= 8) break;
     let holder: Element | null = text.element;
-    while (holder && getComputedStyle(holder).display.startsWith("inline")) holder = holder.parentElement;
-    for (let depth = 0; holder && depth < 4; depth++, holder = holder.parentElement) {
+    while (holder && getComputedStyle(holder).display.startsWith("inline")) holder = parentOf(holder);
+    for (let depth = 0; holder && depth < 4; depth++, holder = parentOf(holder)) {
       const style = getComputedStyle(holder);
       const edged = style.borderRightWidth !== "0px" || style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.boxShadow !== "none" || style.overflowX !== "visible";
       if (!edged) continue;
@@ -407,7 +409,7 @@ const measure = (broken: string[], brought: Brought[], phone: boolean, acts: rea
       if (box.right + window.scrollX <= windowWidth + 1 || box.width === 0 || !shownAt(element)) continue;
       // Whatever an ancestor clips or scrolls for itself (a carousel) does not widen the page.
       let clipped = false;
-      for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+      for (let node = parentOf(element); node && node !== document.body; node = parentOf(node)) {
         if (getComputedStyle(node).overflowX !== "visible") {
           clipped = true;
           break;
@@ -443,7 +445,7 @@ const measure = (broken: string[], brought: Brought[], phone: boolean, acts: rea
     const own = squash((region as HTMLElement).innerText, 400);
     const title = region.querySelector("h1, h2, h3, h4")?.textContent;
     const heading = squash(title, 60);
-    const above = region.parentElement?.querySelector("h1, h2, h3, h4")?.textContent;
+    const above = parentOf(region)?.querySelector("h1, h2, h3, h4")?.textContent;
     const media = region.querySelector("img, picture, svg, video, canvas, iframe, input, button, a") !== null;
     if (busy) empty.push({ what: `${nameOf(region)} still shows a loading state`, place: placeOf(box) });
     else if ((region.tagName === "UL" || region.tagName === "OL") && region.children.length === 0 && box.height < 4 && region.parentElement && squash(above, 60) !== "") {

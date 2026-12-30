@@ -2,6 +2,9 @@
 // than its size on the screen needs, or has no description for someone who cannot see it. A picture of the window shows
 // nothing of the last two, and the first is easily missed. Pictures that did not load are told by `probes.ts`.
 //
+// Beside these it tells one plain fact: which pictures took long to come once the page asked for them. That is no
+// judgement of the page, and nothing is said where there is none.
+//
 // It gives places to look, by rough rules, and is silent where a site most likely means what it does: a picture cut to
 // its frame, decoration, an icon, a stand-in for a picture to come. What it could not judge it counts and names, so
 // that nothing is taken as well for not being listed.
@@ -55,6 +58,8 @@ const PicturesRead = z.object({
   weight: z.object({ judged: Num, off: Num, list: z.array(Drawn.extend({ bytes: Num, mayMove: z.boolean() })).max(5), left: Left }),
   /** `byFile`: it is described, and by a file's name alone. */
   description: z.object({ judged: Num, off: Num, list: z.array(Picture.extend({ byFile: z.boolean() })).max(5), left: Left }),
+  /** Of the files that came: how many the browser has a record of asking for, how many of these took long, the slowest first with how long in seconds, and how many it has none of. Then how many in the window have still not come, and the first of those. */
+  took: z.object({ timed: Num, slow: Num, list: z.array(Picture.extend({ seconds: Num })).max(3), unknown: Num, waiting: Num, waited: z.array(Picture).max(3) }),
 });
 export type Pictures = z.infer<typeof PicturesRead>;
 
@@ -74,6 +79,8 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
   const ICON = 48;
   /** Fewer bytes than these are never too many. More are where they are over so many for each dot, which is more than a photo takes that is saved with care. */
   const [HEAVY, BYTES_A_DOT] = [200_000, 0.3];
+  /** A picture that took more seconds than this to come is told, and so many of them by name. */
+  const [LONG, NAMED] = [2.5, 3];
   // Dense screens need more dots than this run's window has: two each way are allowed for, three on a phone, or its own where it has more.
   const dots = Math.max(phone ? 3 : 2, devicePixelRatio) ** 2;
 
@@ -121,7 +128,8 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
   /** How much larger or smaller the page draws a picture than its own size says: by its zoom, and by the scale of it and of all it stands in. How it is turned is no part of that, nor is the room around it. */
   const scaledBy = (image: HTMLElement): number => {
     let by = (image as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
-    for (let at: Element | null = image; at; at = at.parentElement) {
+    // Asked of the browser itself: a form has its fields by their names, and one may be named as that is.
+    for (let at: Element | null = image; at; at = Reflect.get(Node.prototype, "parentElement", at)) {
       const { transform, scale } = getComputedStyle(at);
       const { a, b, c, d } = new DOMMatrix(transform === "none" ? "" : transform);
       const [x = 1, y = x] = scale === "none" ? [] : scale.split(" ").map(Number);
@@ -135,6 +143,14 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
 
   /** Each file that may be too heavy, where it is drawn at its largest. `drawn`: the room it takes on the screen. `room`: how many dots of the page all of the picture takes at that size, also what is cut off. */
   const weighty = new Map<string, { image: HTMLImageElement; drawn: [number, number]; file: { file?: [number, number] }; room: number }>();
+  /** How long each file took from when the page first asked for it, in seconds as they are told, by the browser's own record of its requests. */
+  const asked = new Map<string, number>();
+  for (const { name, startTime, responseEnd } of performance.getEntriesByType("resource") as PerformanceResourceTiming[]) {
+    const address = name.split("#", 1)[0]!;
+    if (!asked.has(address)) asked.set(address, Math.round((responseEnd - startTime) / 100) / 10);
+  }
+  /** Each file that came, and each that is still to come in the window, where it is drawn first. */
+  const [came, waiting] = [new Map<string, HTMLImageElement>(), new Map<string, HTMLImageElement>()];
   const all = document.querySelectorAll('img, input[type="image" i], [role="img" i]');
   let count = 0;
   let whole = all.length <= MOST;
@@ -167,11 +183,13 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
       continue;
     }
     const { naturalWidth: wide, naturalHeight: high } = image;
+    const inline = !/^https?:/i.test(address);
+    if (!inline && !image.complete && box.top < innerHeight && box.bottom > 0 && box.left < innerWidth && box.right > 0 && !waiting.has(address)) waiting.set(address, image);
     if (!image.complete || wide === 0 || high === 0) {
       leave("away", shape, weight);
       continue;
     }
-    const inline = !/^https?:/i.test(address);
+    if (!inline && !came.has(address)) came.set(address, image);
     const file = inline ? undefined : known.get(address);
     const kind = /^data:image\/svg/i.test(address) || (!inline && /\.svg$/i.test(address.split("?", 1)[0]!)) ? "lines" : /^data:image\/gif/i.test(address) || (!inline && /\.gif$/i.test(address.split("?", 1)[0]!)) ? "moving" : file?.kind;
     if (kind === "lines") {
@@ -225,7 +243,14 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
   const heavy = Array.from(weighty, ([address, one]) => ({ address, ...one, ...known.get(address)! })).filter((one) => one.bytes > one.room * dots * BYTES_A_DOT).sort((one, other) => other.bytes - one.bytes);
   weight.off = heavy.length;
   weight.list = heavy.slice(0, LISTED).map(({ image, drawn, file, bytes, kind }) => ({ ...pictureOf(image), drawn, ...file, bytes, mayMove: kind === "may move" }));
-  return { count, whole, shape, weight, description };
+  const timed = Array.from(came, ([address, image]) => ({ image, seconds: asked.get(address) }));
+  const slow = timed.flatMap(({ image, seconds }) => (seconds !== undefined && seconds > LONG ? [{ image, seconds }] : [])).sort((one, other) => other.seconds - one.seconds);
+  const unknown = timed.filter(({ seconds }) => seconds === undefined).length;
+  const took: Pictures["took"] = {
+    timed: timed.length - unknown, slow: slow.length, list: slow.slice(0, NAMED).map(({ image, seconds }) => ({ ...pictureOf(image), seconds })), unknown,
+    waiting: waiting.size, waited: Array.from(waiting.values()).slice(0, NAMED).map(pictureOf),
+  };
+  return { count, whole, shape, weight, description, took };
 };
 
 /** Room for all of it, in characters: beside the room of what is told of the page already, and never out of that. */
@@ -238,7 +263,7 @@ export const MOST_OF_PICTURES = 3_000;
 export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: (words: string) => string; named: (address: string) => string; at: (place: Place) => string }): string {
   const read = PicturesRead.safeParse(measured);
   if (!read.success) return "Pictures measured for shape, weight and description: none, for they could not be measured just now.";
-  const { count, whole, shape, weight, description } = read.data;
+  const { count, whole, shape, weight, description, took } = read.data;
   const head = `Pictures measured for shape, weight and description: ${count === 0 ? (whole ? "none on this page" : "none of those it got to") : count}${whole ? "" : ", and not all of this page's: measuring stopped at its limit of time or number"}. (Places to look at too. Not looked at: any not shown now, any less than 8px wide or high, pictures set as a background, any inside a frame or a component of its own, any marked as hidden from screen readers, and drawings (svg) that do not say they are a picture.)`;
   if (count === 0) return head;
 
@@ -261,6 +286,15 @@ export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: 
       list: description.list.map((one) => `${of(one)}: ${one.byFile ? "described by a file's name alone" : "no alt text and no other name"}; ${at(one.place)}.`),
     },
   ];
+  const slow = { list: took.list.map((one) => `${of(one)}: ${one.seconds.toFixed(1)} s; ${at(one.place)}.`) };
+  const waited = { list: took.waited.map((one) => `${of(one)}; ${at(one.place)}.`) };
+  const listed = (leads: string, { list }: { list: string[] }) => [`${leads}${list.length > 0 ? ":" : "."}`, ...list.map((line) => `- ${line}`)].join("\n");
+  /** How long they took to come, where there is anything to tell. */
+  const ofTime = () => [
+    ...(took.slow > 0 ? [listed(`${took.slow} picture${took.slow === 1 ? "" : "s"} took over 2.5 s to come once ${took.slow === 1 ? "it was" : "they were"} asked for${took.slow > 1 ? ", the slowest first" : ""}`, slow)] : []),
+    ...(took.waiting > 0 ? [listed(`${took.waiting} picture${took.waiting === 1 ? "" : "s"} in the window ${took.waiting === 1 ? "has" : "have"} still not come`, waited)] : []),
+    ...(took.timed + took.waiting === 0 && took.unknown > 0 ? ["How long the pictures took to come is not known: the browser has no record of their requests."] : []),
+  ];
   // None is said to be well that was not judged, so each goes with how many were, and with why the others were not.
   const said = () => [head, ...parts.map(({ heading, judged, off, list, left }) => {
     const others = REASONS.flatMap((why) => (left[why] ? [`${left[why]} ${LEFT[why]}`] : []));
@@ -270,10 +304,10 @@ export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: 
       ...(off === 0 ? [judged === 0 ? "- none was judged." : `- none found (${judged} judged).`] : off > list.length ? [`- ${list.length > 0 ? "and " : ""}${off - list.length} more.`] : []),
       ...(others.length > 0 ? [`- not judged: ${others.join(", ")}.`] : []),
     ].join("\n");
-  })].join("\n\n");
-  // The longest list gives way first, from its end.
+  }), ...ofTime()].join("\n\n");
+  // The longest list gives way first, from its end, and of two as long the one that says how long they took.
   while (said().length > MOST_OF_PICTURES) {
-    const longest = parts.reduce((one, other) => (other.list.length > one.list.length ? other : one));
+    const longest = [waited, slow, ...parts].reduce((one, other) => (other.list.length > one.list.length ? other : one));
     if (longest.list.length === 0) break;
     longest.list.pop();
   }

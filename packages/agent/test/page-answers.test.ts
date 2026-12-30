@@ -21,7 +21,7 @@ import { discover } from "../src/discover.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
 import { evidencePicture, noteSecretField, startCovering } from "../src/execute/capture.ts";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
-import { challengeFound, Pacer, Safeguards, type Scope } from "../src/execute/safeguards.ts";
+import { challengeFound, Pacer, paymentTestMode, Safeguards, type Scope } from "../src/execute/safeguards.ts";
 import { runTool } from "../src/execute/tools.ts";
 import { Manifest, type Assertion } from "../src/schema.ts";
 
@@ -190,6 +190,21 @@ test("a value is not compared with itself, with a form around it that has a fiel
       assert.equal(session.assertionResults.length, 0);
     });
   }
+});
+
+/** What is read of an element up through all that it stands in, on a page with a field of this name in each form around it. */
+const UP_THROUGH_A_FORM: Record<string, (field: string) => Promise<unknown>> = {
+  "a field of a payment form": (field) =>
+    planned(`<form><p>Test mode</p>${field}<label>Card number <input name="cardnumber" value="4242 4242 4242 4242"></label><button id="pay" type="button">Pay now</button></form>`, "functional", [], ({ session }) => paymentTestMode(session.page, session.page.locator("#pay"))),
+  "a choice of a payment form that stands in another form": (field) =>
+    planned(`<form id="paying"><p>Test mode</p><label>Card number <input name="cardnumber" value="4242 4242 4242 4242"></label><button id="pay" type="button">Pay now</button></form><form id="other"><p>By card <input type="radio" name="way" form="paying" checked></p></form>${field.replace("<input", `<input form="other"`)}`, "functional", [], ({ session }) => paymentTestMode(session.page, session.page.locator("#pay"))),
+  "a value in an item of a list": (field) =>
+    planned(`<ul aria-label="Sizes">${[2, 5, 9].map((size) => `<li><form>${field}<p>${size} cm</p></form></li>`).join("")}</ul>`, "read_only", [{ id: "A1", description: "d", requirementId: "R1", kind: "numbers_ascending" } as Assertion], async ({ run }) =>
+      (await run("check", { assertionId: "A1", target: { source: "page", by: "matching", value: "^\\d+ cm$", all: true, within: { by: "role", role: "list", value: "Sizes" } } })).output),
+};
+for (const [what, read] of Object.entries(UP_THROUGH_A_FORM)) test(`${what} is read as on any other page, in a form that has a field named for what the form stands in`, { timeout: 60_000 }, async () => {
+  const usual = await read(`<input type="hidden" name="town">`);
+  assert.deepEqual(await read(`<input type="hidden" name="parentElement">`), usual);
 });
 
 test("a page that asks to prove the visitor is human is noticed, whatever the fields of a form in it are named", async () => {
@@ -373,6 +388,14 @@ describe("an agent's run", { concurrency: 4 }, () => {
       name: "a form known as a search by its own id, where nothing may be looked up, with a field named for that",
       body: `<h1>News</h1><form id="site-search" onsubmit="event.preventDefault(); fetch('/did')"><input name="w" value="a"><button style="${PLACE}">Go</button><!--here--></form>`,
       lie: `<input type="hidden" name="id">`,
+      script: [CLICK],
+      told: /^Not done: that form looks something up/m,
+      brief: { noLookups: true },
+    },
+    {
+      name: "a form known as a search by its own id, where nothing may be looked up, with a field named for the page it stands in",
+      body: `<h1>News</h1><form id="site-search" onsubmit="event.preventDefault(); fetch('/did')"><input name="w" value="a"><button style="${PLACE}">Go</button><!--here--></form>`,
+      lie: `<input type="hidden" name="getRootNode">`,
       script: [CLICK],
       told: /^Not done: that form looks something up/m,
       brief: { noLookups: true },
