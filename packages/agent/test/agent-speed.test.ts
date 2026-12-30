@@ -112,8 +112,8 @@ const PAGES: Record<string, string> = {
   "/component": html(`${STORY}${offered(`const inner = box.innerHTML; box.innerHTML = ""; box.attachShadow({ mode: "open" }).innerHTML = '<div style="position:fixed;inset:20px 40px;background:#fff">' + inner + "</div>";`)}`),
   "/slides-of-pictures": slides(`<img src="/wide.png" alt="Copper pans" width="500" height="250">`, `<img src="/wide.png?two" alt="Iron pans" width="600" height="300">`),
   "/slides-of-words": slides(`<p style="font-size:30px">Copper. ${WORDS.repeat(6)}</p>`, `<p style="font-size:30px">Iron. ${WORDS.repeat(9)}</p>`),
-  // Nothing is drawn, or by a frame in it alone.
-  "/blank": `<!doctype html><title>Made up</title><div id="root"></div>`,
+  // Nothing is drawn but its ground, or by a frame in it alone.
+  "/blank": `<!doctype html><title>Made up</title><body style="background:#eef"><div id="root"></div>`,
   "/framed": `<!doctype html><title>Made up</title><iframe srcdoc="<p style='font-size:40px'>${WORDS}</p>" style="width:800px;height:400px;border:0"></iframe>`,
   // The page is there at once, and its main picture is asked for by its script once it has loaded.
   "/by-script": html(`<main></main><script>addEventListener("load", () => setTimeout(() => { document.querySelector("main").innerHTML = '<img src="/wide.png?after=never" alt="A copper pan" width="600" height="300">'; }, 100))</script>`),
