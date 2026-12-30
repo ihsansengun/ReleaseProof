@@ -200,12 +200,13 @@ const pass = (seconds: number): Step => (page) => page.waitForTimeout(seconds * 
 const act = (step: Step): Step => async (page) => { acting(page); await step(page); };
 const press = (on: string) => act((page) => page.click(on));
 /** What `inspect` says of a page that is opened in a browser as it comes, once these steps are done. */
-async function looked(startPath: string, ...steps: Step[]): Promise<{ all: string; said: string }> {
+const looked = (startPath: string, ...steps: Step[]) => lookedAs({}, startPath, ...steps);
+async function lookedAs(more: Partial<Session>, startPath: string, ...steps: Step[]): Promise<{ all: string; said: string }> {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
     const vault = { scrub: (words: string) => words };
-    const session = { baseUrl: origin, page, context, vault } as unknown as Session;
+    const session = { baseUrl: origin, page, context, vault, ...more } as unknown as Session;
     const seen = watch(session);
     await page.goto(`${origin}${startPath}`, { waitUntil: "commit" });
     for (const step of steps) await step(page);
@@ -259,6 +260,8 @@ describe("when the main content of a page was drawn", () => {
     const { said } = await looked("/quick", (page) => page.waitForLoadState("load"), pass(0.3));
     assert.match(under(said, MAIN), /: after \d\.\d\d s so far, watched too briefly to hold against the limit of 2\.5 s\. /);
     assert.match(under(said, MOVED), /: none recorded so far, watched too briefly to hold against the limit of 0\.1\.$/);
+    assert.doesNotMatch(said, /real phone/);
+    assert.match((await lookedAs({ phone: true }, "/quick", pass(1))).said, / a real phone is mostly slower\. /);
   });
 
   test("nothing is judged of a page that is still loading, or whose picture is still on its way once it has loaded", async () => {
