@@ -595,7 +595,7 @@ const FORM_SAYS = `
     const behind = [];
     for (let next = one.nextSibling; next && !(next instanceof Element && (next.matches(fields) || next.querySelector(fields))); next = next.nextSibling) behind.push(next.textContent);
     let around = one;
-    while (around.parentElement && around.parentElement !== form && around.parentElement.querySelectorAll(fields).length <= 1) around = around.parentElement;
+    for (let next; (next = native(around, "parentElement")) && next !== form && next.querySelectorAll(fields).length <= 1; ) around = next;
     return [behind.join(" "), around === one ? "" : around.innerText];
   };
   let left = 5000;
@@ -646,7 +646,7 @@ const FORM_SAYS = `
     const { right, bottom } = one.getBoundingClientRect();
     if (small(one) || right + scrollX <= 0 || bottom + scrollY <= 0) return false;
     // Folded away: what holds it has no room, and shows nothing past its edge.
-    for (let around = one.parentElement; around && around !== document.body; around = around.parentElement) if (small(around) && getComputedStyle(around).overflow !== "visible") return false;
+    for (let around = one.parentElement; around && around !== document.body; around = native(around, "parentElement")) if (small(around) && getComputedStyle(around).overflow !== "visible") return false;
     return true;
   };
   const wordsOf = (one) => [...["name", "id", "placeholder", "aria-label", "autocomplete", "title"].map((name) => attr(one, name)), byId(one), ...labels(one).map((label) => label.innerText)];
@@ -1077,7 +1077,7 @@ const CHOICE_DIALOG = `(dialog) => {
 /** Whether a dialog is still in the page and shown. Run in the page, on the dialog. */
 const STILL_SHOWN = `(dialog) => {
   if (!dialog.isConnected || dialog.getClientRects().length === 0) return false;
-  for (let node = dialog; node && node.nodeType === 1; node = node.parentElement) {
+  for (let node = dialog; node; node = Reflect.get(Node.prototype, "parentElement", node)) {
     const style = getComputedStyle(node);
     if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity || "1") <= 0.05) return false;
   }

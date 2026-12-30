@@ -1021,6 +1021,23 @@ describe("the report of a test that several browsers shared", () => {
     assert.equal(rowOf(alone, "c1").endsWith("| The agent did not get to this. |"), true, rowOf(alone, "c1"));
   });
 
+  test("why a part did not try a rule that another did is said of the devices the item is asked for on, and of the part where the two are on one device", () => {
+    const rulesOf = (lane: Lane, tried: boolean) => [{ id: "c1.1", checkId: "c1", text: "It opens.", from: "instructions" as const, cases: tried ? [{ id: "c1.1a", tried: "Opened it.", expected: "It opens.", from: "instructions" as const, result: "as expected" as const, saw: "It did.", step: 1, device: lane.brief.devices[0]!.id }] : [], ...(tried ? {} : { why: "It stays shut." }) }];
+    // One part has the two devices of which the item is asked for on one alone.
+    const three = briefOf(1, 0, { on: [wide, phone, tablet] });
+    const asked: Brief = { ...three, checks: [{ ...three.checks[0]!, askedOnly: { devices: ["d1", "d3"] } }] };
+    const [both, other] = [{ brief: { ...asked, devices: asked.devices.slice(0, 2) } }, { brief: { ...asked, devices: asked.devices.slice(2) } }];
+    const shared = mergeOutcomes(asked, [{ lane: both, outcome: outcomeOf(both, { rules: rulesOf(both, false) }) }, { lane: other, outcome: outcomeOf(other, { rules: rulesOf(other, true) }) }]);
+    assert.deepEqual(shared.rules![0]!.notOn, [{ device: "d1", why: "It stays shut." }]);
+    // Two parts on one device, for the two answers to a cookie notice.
+    const answersTo = briefOf(1, 0, { cookies: [said("accept"), said("reject")] });
+    const each = lanesOf(answersTo, 2);
+    const { text } = reported(mergeOutcomes(answersTo, each.map((lane, part) => ({ lane, outcome: outcomeOf(lane, { answers: [check("c1", "holds", "Fine.")], rules: rulesOf(lane, part === 0) }) }))));
+    assert.match(text, /\n  - Not recorded as tried on [^:\n]*, in the part told to (?:refuse|reject)[^:\n]*: It stays shut\.\n/);
+    assert.match(rowOf(text, "c1"), /Rules recorded as tried: 1 of 1\. Not recorded as tried on [^:]*, in the part told to [^:]*: "It opens\." \(It stays shut\.\)\. \|$/);
+    assert.doesNotMatch(text, /No other case/);
+  });
+
   test("where words have to be cut they are the agents': the run's own sentences stand whole", () => {
     const long = `Looked. ${"It led where it said. ".repeat(89)}`.trim();
     assert.equal(long.length > 1_900, true);
@@ -1137,6 +1154,7 @@ const use = (name: string, input: unknown = {}): Block => ({ type: "tool_use", i
 const at = (x: number, y: number) => ({ type: "coordinate", x, y });
 const answered = (id: string, status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id, status, note: `Words on ${id}.`, ...more }] });
 const finish = (summary = "Done.") => use("finish", { summary });
+const lookedAt = (items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "no_more_needed", saw: "One look is all there is to it." }]) });
 /** The words of one message to the model. */
 const wordsIn = (message: Turn["messages"][number]): string => {
   const texts: string[] = [];
@@ -1193,7 +1211,10 @@ class Team implements Driver {
     this.turns.push({ part, at: Date.now(), turn: { ...turn, messages: [...turn.messages] } });
     const script = this.scripts[part] ?? (this.scripts["any part"] ? (this.scripts[part] = [...this.scripts["any part"]]) : undefined);
     if (!script) throw new Error(`no script for the part "${part}"`);
-    const content = (await script.shift()?.(turn)) ?? [finish()];
+    const given = (await script.shift()?.(turn)) ?? [finish()];
+    // An agent writes down what it tried before it ends. One look at each of its items is all there is here, and finish then waits for nothing of that.
+    const items = turn.messages.some((message) => JSON.stringify(message).includes('"update_cases"')) ? [] : [...wordsIn(turn.messages[0]!).matchAll(/^- (c\d+) \[/gm)].map(([, id]) => id!);
+    const content = given.flatMap((one) => (one.name === "finish" && items.length > 0 ? [lookedAt(items), one] : [one]));
     return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
   }
   async close(): Promise<void> {}
@@ -1421,7 +1442,7 @@ describe("a test in several browsers at the same time", () => {
       assert.equal(one.browser, step.browser, `step ${one.step}`);
       assert.equal(["/", `/own-${step.browser}`].includes(String(one.path ?? "/")), true, `step ${one.step} of browser ${step.browser} is told on ${one.path}`);
     }
-    for (const { part } of parts) assert.deepEqual(outcome.steps.filter((one) => one.browser === part).map((one) => one.tool), ["navigate", "navigate", "report_finding", "scroll", "update_checklist", "update_checklist", "update_checklist", "finish"]);
+    for (const { part } of parts) assert.deepEqual(outcome.steps.filter((one) => one.browser === part).map((one) => one.tool), ["navigate", "navigate", "report_finding", "scroll", "update_checklist", "update_checklist", "update_checklist", "update_cases", "finish"]);
   });
 
   test("the parts share what the pictures of one test may take of memory", async (t) => {
@@ -1442,7 +1463,7 @@ describe("a test in several browsers at the same time", () => {
 
   test("with no live log the report has the same form", async () => {
     const { outcome } = await ran({ checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] }, { [ON_DESKTOP]: [() => [answered("c1"), finish()]], [ON_PHONE]: [() => [answered("c1"), finish()]] }, { browsers: 2, live: false });
-    assert.deepEqual([outcome.checks[0]!.status, outcome.checks[0]!.devices, outcome.steps.length, outcome.steps.every((step) => step !== undefined)], ["holds", ["d1", "d2"], 6, true]);
+    assert.deepEqual([outcome.checks[0]!.status, outcome.checks[0]!.devices, outcome.steps.length, outcome.steps.every((step) => step !== undefined)], ["holds", ["d1", "d2"], 8, true]);
   });
 
   test("a part that fails ends no other: what it had is kept, what it did not get to is not checked, and why is said", async () => {
@@ -1622,11 +1643,13 @@ describe("a test in several browsers at the same time", () => {
       }
     });
 
-  test("near its limit of turns a part is told to end, and so is every part as the time runs out; with one browser nobody is", async () => {
+  test("near its limit of turns a part is told to end, and so is every part as the time runs out; with one browser nobody is told of a part", async () => {
     const looks = (count: number): Line[] => Array.from({ length: count }, () => async () => { await new Promise((resolve) => setTimeout(resolve, 200)); return [use("find", { query: "Menu" })]; });
     const few = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(9), "for c4, c5, c6": [() => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, maxTurns: 7 });
     assert.deepEqual(toldIn(few.driver.of("for c1, c2, c3")), { times: 1, after: 3 });
     assert.match(lastWords(few.driver.of("for c1, c2, c3")[4]!), /\[This part of the test has to end now: few turns are left\. Look at nothing more\. In your next reply give every item of yours its answer[^]*for one you have not, could_not_tell[^]*What you expect of an item is no answer\.[^]*call finish in that same reply\.\]/);
+    // A reply that is cut off loses all of it, so no more is asked for than what the report cannot do without.
+    assert.doesNotMatch(lastWords(few.driver.of("for c1, c2, c3")[4]!), /update_cases/);
     assert.deepEqual(toldIn(few.driver.of("for c4, c5, c6")), { times: 0, after: 0 });
 
     const late = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(200), "for c4, c5, c6": looks(200) }, { browsers: 2, maxTurns: 200, budget: new Budget({ ...DEFAULT_LIMITS, maxMinutes: 0.2 }, DEFAULT_PRICES) });
@@ -2018,7 +2041,8 @@ describe("a test in several browsers at the same time", () => {
     // Of the phone alone: the finding is of the phone, and the answer names a view of the desktop.
     const menu = await withPhone([() => [freshOn("d2")], problem("c2"), failed("c2", { views: [1] }), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
     assert.deepEqual([menu.menu.status, menu.menu.devices], ["does not hold", ["d1", "d2"]]);
-    assert.match(menu.row("c2"), /\| Mismatch observed[^|]*\| Words on c2\. \(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. \|$/);
+    // What is written down of its rule names the same view of the desktop, so that is said of the rule.
+    assert.match(menu.row("c2"), /\| Mismatch observed[^|]*\| Words on c2\. \(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. Rules recorded as tried: 1 of 1\. Not recorded as tried on phone, 412×839: "The menu opens\." \(no try is written down\)\. \|$/);
 
     // Asked for everywhere, with no view named: it is said of the phone, and nobody is asked what it was seen on.
     const logo = await withPhone([() => [freshOn("d2")], problem("c1"), failed("c1"), seenNow("c2"), () => [finish()], () => [finish()]]);
@@ -2047,7 +2071,7 @@ describe("a test in several browsers at the same time", () => {
     const late = await withPhone([seenNow("c2", "does_not_hold"), () => [freshOn("d2")], problem(), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
     assert.match(late.told[4]!, /Not finished: c2 was read as asked for on d2 \(phone, 412×839\) alone, and your answer to it names nothing you saw there\. So it counts as could_not_tell\./);
     assert.deepEqual([late.menu.status, late.menu.devices, late.menu.findings, late.menu.note], ["could not tell", ["d1", "d2"], [1], `Words on c2. ${FOUND_THERE}`]);
-    assert.match(late.row("c2"), /\(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. \|$/);
+    assert.match(late.row("c2"), /\(finding 1\) Seen on: desktop, 1280×800; phone, 412×839\. Rules recorded as tried: 1 of 1\. Not recorded as tried on phone, 412×839: "The menu opens\." \(no try is written down\)\. \|$/);
 
     // Answered from the desktop again, with the problem recorded: its agent hears where it is asked for.
     const again = await withPhone([() => [freshOn("d2")], problem(), () => [answered("c2", "holds", { views: [1] })], seenNow("c2", "does_not_hold"), (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()]]);

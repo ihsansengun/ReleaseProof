@@ -1071,7 +1071,7 @@ async function readSequence(
         }
         // Struck through, around the value or inside it: an earlier price, so which amount the item states cannot be told.
         let struck = false;
-        for (let el: Element | null = value; el && item.contains(el); el = el.parentElement) {
+        for (let el: Element | null = value; el && item.contains(el); el = Reflect.get(Node.prototype, "parentElement", el)) {
           if (el.matches(a.struck) || getComputedStyle(el).textDecorationLine.includes("line-through")) struck = true;
         }
         for (const el of value.querySelectorAll("*")) {
@@ -1161,7 +1161,7 @@ async function readSequence(
         }
         const path: string[] = [];
         // Tags and roles only: a role that is not one word is named as "another role", so nothing the page writes is quoted.
-        for (let el: Element | null = value; el && el !== item; el = el.parentElement) {
+        for (let el: Element | null = value; el && el !== item; el = Reflect.get(Node.prototype, "parentElement", el)) {
           const role = el.getAttribute("role");
           path.unshift(`${el.tagName.toLowerCase()}${role ? ` (role ${/^[a-z]{1,20}$/.test(role) ? role : "another role"})` : ""}`);
         }

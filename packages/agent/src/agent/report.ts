@@ -9,10 +9,11 @@ import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import { WRITE_LIMITS, type RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
-import { answersOn, askedAfter, casesOn, MOST_CHECKS, type Brief, type CookieAnswer } from "./brief.ts";
+import { answersOn, askedAfter, casesOn, cutTo, MOST_CHECKS, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
+import { isTried, NO_WHY, notTriedWords, placeOf, shortened, triedWords, type Case, type Rule } from "./cases.ts";
 import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken } from "./changed.ts";
-import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { COOKIE_WORDS, cookiesUntriedWords, cutShortWords, EVIDENCE_DIR, notOnEach, runsOwnIn, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 import { ACCOUNT_LET_THROUGH, ruledOutWords } from "./ruled-out.ts";
@@ -66,6 +67,12 @@ export type AgentSection = {
   lookupWays?: number[];
   /** What ended a look over the rest of the site within reach that finish waited for, every item having an answer (`AgentOutcome.reachCutShort`). Absent otherwise. */
   reachCutShort?: string;
+  /** What ended a test in which finish waited for rules that nobody had tried, every item having an answer (`AgentOutcome.casesCutShort`). Absent otherwise. */
+  casesCutShort?: string;
+  /** What was tried of each item, as its agent wrote it down (`agent/cases.ts`): the rules it holds, and the cases of each. No answer rests on it. Absent where the agent never took a turn. */
+  rules?: Rule[];
+  /** The limit that was near when the agent of a test with one browser was asked to end it: "turns", "cost", "tokens" or "time" (`AgentOutcome.askedToEnd`). Absent otherwise. */
+  askedToEnd?: AgentOutcome["askedToEnd"];
   /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
   removedFeatureErrors?: number;
   /** What a functional test changed on the website, as far as the run knows. Absent in a read-only test, and where no browser was opened. */
@@ -185,6 +192,9 @@ function unseenWords({ brief, checks, devices, turns }: { brief: Pick<AgentSecti
   return [...(missed.length > 0 ? [neverLookedAtWords(missed)] : []), ...(unasked.length > 0 ? [notAskedForWords(unasked)] : [])];
 }
 
+/** Said where the agent was asked to end the test: it may have had more to look at. Not of a test that its limit then ended all the same, for that says so itself. */
+const askedToEndWords = ({ askedToEnd }: Pick<AgentOutcome, "askedToEnd">): string => `The agent was asked to end the test because the limit on ${askedToEnd} was near.`;
+
 /** What the instructions name that the test did not do as they say, in words, a sentence or two each, and how they were read where that decided what was done where. */
 function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "browsers" | "sharedSessions" | "untried">): string[] {
   return [
@@ -207,7 +217,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
   const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
   const leftOut = outcome.brief.checksLeftOut ?? 0;
   // Whoever reads only the result reads this: what was not done as the instructions say is in it, and not in the report alone.
-  const notDone = notAsInstructed(outcome).map((words) => ` ${words}`).join("");
+  const notDone = [...notAsInstructed(outcome), ...(outcome.askedToEnd && stopped === undefined ? [askedToEndWords(outcome)] : []), notTriedWords(outcome.rules ?? [])].filter(Boolean).map((words) => ` ${words}`).join("");
   // What ended the test may be words with no full stop of their own.
   const ended = stopped !== undefined && notDone !== "" && !/[.!?]["')\]]*$/.test(stopped) ? `${stopped}.` : stopped;
   // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
@@ -216,7 +226,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0 || (outcome.stoppedOfThePage ?? 0) > 0 || (outcome.siteRefused ?? 0) > 0 || (outcome.dialogs ?? 0) > 0 || (outcome.removedFeatureErrors ?? 0) > 0;
   const reason = stopped
     ? `Couldn't finish: ${ended}${notDone}`
-    : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.${notDone}`;
+    : `${cutShortWords(outcome) ?? "The agent finished."} What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.${notDone}`;
   const result: ScenarioResult = {
     scenarioId: SCENARIO_ID,
     title: outcome.brief.summary.slice(0, 200) || "Website test",
@@ -278,6 +288,9 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...(outcome.lookupsHeld ? { lookupsHeld: outcome.lookupsHeld } : {}),
       ...(outcome.lookupWays ? { lookupWays: outcome.lookupWays } : {}),
       ...(outcome.reachCutShort ? { reachCutShort: outcome.reachCutShort } : {}),
+      ...(outcome.casesCutShort ? { casesCutShort: outcome.casesCutShort } : {}),
+      ...(outcome.askedToEnd ? { askedToEnd: outcome.askedToEnd } : {}),
+      ...(outcome.rules ? { rules: shortened(outcome.rules) } : {}),
       refused: outcome.refused,
       refusedNotListed: outcome.refusedNotListed,
       refusedNotListedMay: outcome.refusedNotListedMay,
@@ -373,6 +386,25 @@ function againLines(finding: Pick<Finding, "id" | "again">, named = "Second look
   return [`- ${named}: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
 
+/** A device of the test by its id, in words, whether or not anything was looked at on it. */
+const namedIn = (devices: AgentSection["devices"]) => (id: string): string => devices.filter((device) => device.id === id).map(deviceWords).join("") || id;
+const FROM: Record<Case["from"], string> = { instructions: "from the instructions", site: "from what the site says", "normal use": "from how it is normally used" };
+/** Words of the list of what was tried, for the report: less of them than the record keeps, and where they are cut it shows. */
+const inBrief = (words: string, most: number): string => line(cutTo(words.replace(/\s+/g, " ").trim(), most), most);
+/** What was tried of one rule, in the agent's words, a line for each case. */
+function ruleLines({ id, text, from, cases, why, noWhy, notOn = [] }: Rule, { devices }: AgentSection): string[] {
+  const end = (words: string): string => (/[.!?…]$/.test(words) ? words : `${words}.`);
+  return [
+    `- **${id}** ${end(inBrief(text, 300))}${from === "site" ? " (A rule the site states, added by the agent.)" : ""}`,
+    ...cases.map(({ id, tried, expected, from, result, saw, noWhy, findings = [], device }) => {
+      const on = device === undefined ? "" : seenOn([device], devices);
+      return `  - ${id}, ${result === "problem" ? `a problem (${findings.length > 0 ? `finding ${findings.join(", ")}` : "no finding was recorded for it"})` : noWhy ? NO_WHY[noWhy] : result}${on ? `, on ${on}` : ""}: ${end(inBrief(tried, 300))} Expected, ${FROM[from]}: ${end(inBrief(expected, 300))}${saw === undefined ? "" : ` ${result === "not tried" ? "Why not" : "Seen"}: ${end(inBrief(saw, 600))}`}`;
+    }),
+    ...(why !== undefined ? [`  - ${isTried({ cases }) ? "No other case" : "Not tried"}: ${end(inBrief(why, 600))}`] : noWhy ? ["  - No try is written down."] : []),
+    ...notOn.map((one) => `  - Not recorded as tried on ${placeOf(one, namedIn(devices))}: ${end(inBrief(one.why ?? NO_WHY[one.noWhy ?? "nothing written"], 600))}`),
+  ];
+}
+
 /** A path, or a placeholder, as code on one line: a page chooses its own paths. */
 const inCode = (words: string): string => asCode(words.replace(/\s+/g, " ").slice(0, 200));
 const TAKEN: Record<Taken, string> = { answered: "the website answered", error: "the website answered with an error", tried: "tried; no answer was seen, so it may or may not have arrived" };
@@ -416,6 +448,8 @@ export function renderAgentReport(report: AgentRunReport): string {
   else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} ${agent.sessions === 0 ? "No browser was opened and nothing" : "Nothing"} was looked at, so this report says nothing about the website.`, "");
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
   if (agent.reachCutShort) lines.push(`The agent had answered every item when finish was held for that look. It was then asked to look over the rest of the site within reach, and the test ended before that look was done: ${line(agent.reachCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
+  if (agent.casesCutShort) lines.push(`The agent had answered every item when finish was held for its list of what was tried, and the test ended before it was done with that: ${line(agent.casesCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
+  if (agent.askedToEnd && !report.stopped) lines.push(askedToEndWords(agent), "");
   const saidNo = agent.siteRefused ?? 0;
   const functional = report.safeguards?.scope === "functional";
   // In a test that may change the website: an answer beside a check may rest on a step that was refused, which the agent alone would say.
@@ -466,15 +500,23 @@ export function renderAgentReport(report: AgentRunReport): string {
   if ((agent.brief.checksLeftOut ?? 0) > 0) lines.push(leftOutWords(agent.brief.checksLeftOut ?? 0), "");
   // What several browsers said of one check stands in one note. The agents' words in it are cut where it is put together (`mergeOutcomes`), so that no sentence of the run's own is lost here.
   const noteMost = agent.browsers ? Infinity : 700;
+  /** A note with the agent's words in it cut, and never the sentence that the run put at its end. */
+  const noted = (note: string): string => {
+    const own = runsOwnIn(note);
+    return [line(note.slice(0, note.length - own.length), noteMost), line(own, own.length)].filter(Boolean).join(" ");
+  };
   lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
   for (const check of agent.checks) {
     const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
     // One browser of several may have met a problem with an item that another was to answer and did not get to.
     const met = agent.browsers ? site.filter((finding) => finding.checkId === check.id || check.findings.includes(finding.id)).map((finding) => finding.id) : [];
-    const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
+    const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${noted(check.note)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
     const gaps = gapsOf(check, agent.brief.cookies, agent.devices).map(({ answer, on }) => `, and ${AFTER[answer]} as not asked for ${on}`).join("");
     const read = check.askedOnly ? ` (Read from the instructions as asked for ${placeWords(check, agent.brief.cookies, agent.devices)} alone${gaps}.)` : "";
-    lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw} |`);
+    const rules = (agent.rules ?? []).filter((rule) => rule.checkId === check.id);
+    // An item the agent did not get to says that already.
+    const tried = check.status === "not checked" && !rules.some(isTried) ? "" : triedWords(rules, (words) => inBrief(words, 200), namedIn(agent.devices));
+    lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw}${tried === "" ? "" : ` ${tried}`} |`);
   }
   lines.push("");
 
@@ -494,6 +536,10 @@ export function renderAgentReport(report: AgentRunReport): string {
         : "- Cause: put down to the run's own refusal by the agent. Code confirmed that the request was refused, not that it explains what was seen.";
       lines.push(...lines_.slice(0, -1), cause, "");
     }
+  }
+
+  if (agent.rules?.length) {
+    lines.push("## What was tried", "", "What the agent wrote down of each rule: what it did, what should have happened, and what it saw. These are its own words, and code did not check them.", "", ...agent.rules.flatMap((rule) => ruleLines(rule, agent)), "");
   }
 
   if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed, ruledOut.map(({ what }) => what)));
@@ -531,7 +577,7 @@ export function renderAgentReport(report: AgentRunReport): string {
 
   lines.push("## How the test ran", "");
   const usd = report.usage?.estimatedUsd;
-  lines.push(`- ${report.stopped ? "Stopped before the agent finished" : "The agent finished"} after ${many(agent.turns, "turn")} and ${many(result.steps.length, "action")}, in ${clock(result.durationMs)}.`);
+  lines.push(`- ${report.stopped ? "Stopped before the agent finished" : cutShortWords(agent) ? "Ended before the agent was done," : "The agent finished"} after ${many(agent.turns, "turn")} and ${many(result.steps.length, "action")}, in ${clock(result.durationMs)}.`);
   lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
   const fresh = Math.max(0, agent.sessions - 1);
   lines.push(

@@ -161,6 +161,26 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    why: not loaded, drawn from lines (SVG), of a size or with bytes that are not known, small enough to be an icon.
    The measuring ends after 2,000 pictures or 0.4 seconds, and says so where that was not all of them. A picture's
    address is never cut before secrets are taken out of it: one that is too long is not told.
+   Beside these it tells one plain fact, which is no judgement of the page: which pictures took over 2.5 s to come
+   once the page asked for them, by the browser's own record of its requests, with the three slowest named. The wait
+   behind other files counts, and it is said so. That record keeps the first 250 requests to end, so on a full page
+   the slowest are the ones that are missing: how many it has no record of is said too.
+   What moved by itself (0.1) and how long the page took to answer a press or a key of the run (200 ms) are read from
+   the browser's own record (`speed.ts`), against the public limits for good of Core Web Vitals. Of what moved
+   only what came before the run's first step on the page counts, for from then on the run may have set it off. Looking
+   and waiting are no steps. It is not judged while the page or a picture on it is still loading, until that has had 15
+   seconds: then it is judged, and what is still on its way is told. A page watched for less than 2.5 s is not said to
+   be within the limit, and one the run did a step on before it had loaded is said to be not measured. The agent is
+   told how long the page was watched, and how many of its requests this run had refused by then. The first line says
+   of all of it that the machine a run is on may be slower or busier than a visitor's. A press is told as slow only past 500 ms, the
+   limit for poor. Those past 200 ms, the limit for good, are counted and told as no fault by themselves. Of both only
+   the page's own scripts and drawing count, for the run reads what it presses; a press that is slow for any other
+   reason is counted as not judged. Where the browser lays a page out before it begins to draw, as it may after a press
+   of the pointer, that is such a reason. A script of the run's that works in the page's own world (`preloading.ts`) is
+   counted with the page's: the browser does not tell them apart. A page that changes its address without loading, but
+   for the place in the page it names, has no such record of the view that may have come with it, and that is said.
+   What came inside a frame is not in the record. All of it has 1,200 characters: where they do not hold it, the lists
+   give way, and never the numbers.
    A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries the page and
    the picture of the view it was seen in. Code numbers every view of the window the agent is told something of,
@@ -671,6 +691,77 @@ under test: this page does not show yet whether a control works, so use the one 
 the result of that very step, and nothing of the address is repeated. That is all. Which words of an address the website
 knows is not something code can tell for every website, so code does not try, holds no finding back for it, and never
 decides that a problem is not one. Whether the agent keeps to it is the agent's.
+
+## What was tried of each item
+
+An item of the checklist is answered once, and one look can answer it. Where it holds several rules ("the name, the
+date and the total are right"), one of them that fails settles the answer, and the test could end with the others
+never tried. So beside the answers the test keeps a list of what was tried (`agent/cases.ts`).
+
+- **Rules.** The call that reads the instructions also lists the separate rules each item holds, in the writer's
+  words, at most 8. An item that says one thing is one rule by itself. The agent may add rules to an item that the
+  site states about itself and the item rests on (a limit on its help page), at most 8 to each. It cannot add items,
+  so the test does not get wider than what was asked.
+- **Cases.** Before it tries a rule the agent writes down, with `update_cases`, what it will try, what should then
+  happen, and what says so: the instructions, the site itself, or how such a thing is normally used. The ordinary case
+  comes first, then the one or two most likely to show a fault. A rule has at most 4 cases, and a test 40, but that the
+  first case of a rule is always taken.
+- **What code holds.** A result rests on a view no older than the one there was as the case was written down;
+  something the agent has already seen may be written down with its result at once. A case or a rule that was not
+  tried has a reason (`not_tried`). What came of a case on one device is not overwritten from another: there it is a
+  case of its own, and a rule that was tried is not closed as a whole from a device that no case of it is on. That one
+  case of a rule is enough is another thing to say (`no_more_needed`): only of a rule that was tried, and it closes no
+  case. An entry that cannot be taken costs the others nothing, and stops nothing that follows it in the same reply.
+  Which cases fit a rule, what should happen and whether it did are the model's to say, and code does not check them.
+- **Finish waits for it.** After everything else it waits for, finish names the rules nobody has tried, the cases
+  still open, the rules tried in one case with no reason given for leaving it at that, the problems no finding is
+  named for, and once each the items said to hold although a case of theirs is a problem, or although the agent says that
+  it tried none of it. One case is asked to be more on
+  the first device alone. A rule the site states is named as that, and what is in quotes is said to be no instruction.
+  It tells how much may still be sent, and where that is nothing the agent closes what needs it. It waits at most three
+  times, again only where something was settled since, only while 8 turns are left, and never once the test was told to
+  end. A finish in the same reply as an entry that was not taken comes back with what was not, for a problem may stand in
+  it: that is one of the three times, whatever else is settled and however many turns are left. A model that never uses
+  the list is told once, and its next finish is the end.
+- **Where the run itself then ends the test** (a limit, a reply that was cut off, a model that could not be asked),
+  every item has its answer, so it is no test that could not be finished. Its result does not say that the agent
+  finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the
+  look above too (`casesCutShort`, `reachCutShort`).
+
+One thing in the list changes an answer. An item said to hold of which every rule is closed with a reason, and none
+was tried, would read as "no problem found" of something nobody tried. Finish names it once, and where it still stands
+so at the end the answer becomes "could not tell", with the reason (`NONE_TRIED`). A shared test is judged on its one
+list. Where merely nothing is written down of a rule the answer stays. Nothing else in the list changes an answer or a
+verdict, and nothing in it reads as a pass. The report says beside each item how many of its rules are recorded as
+tried and which are not, with the reason. It lists every case under "What was tried". The result of the run says how
+many rules were not tried, as far as the agent recorded, and apart from those for how many it wrote down no result. It
+may have looked at one of these and not said so: nothing is known of them, so they are not called untried. The record
+keeps up to 2,000 characters of each text, and the report fewer: what is cut ends in "…", and nothing the agent wrote
+is cut before the secrets the test learned of are taken out. In the record `why` holds the agent's words alone, and
+`noWhy` what code knows where it gave none. A case that is still "to try" at the end has no result written down, which
+is all that is said of it, and of its rule: that one is not called untried because another case of it was closed.
+
+A rule that was tried on one device says nothing of another. So at the end each rule that was tried names the devices its
+item is asked on that no result of it is of (`notOn`), with the reason the agent gave there or what code knows, and that
+stands beside the item too. Finish does not wait for it.
+
+A shared test has one list: a rule counts as not tried only where every part says that it did not try it. Where one part
+tried it, the reason of a part that could not is kept with its device in the same way. Where the two were on the same
+device, for two answers to a cookie notice, it also says in which part that was.
+
+What may be sent does not change: the same limits hold, and a case that needs a form with other values is one more
+sending against them.
+
+### The last call near a limit
+
+More cases take more turns, and an agent that keeps its answers for the end would leave none at a limit. Each part of
+a shared test is told in good time to write down its answers and end. A test with one browser is told the same, by the
+same rules: with three turns left, or when what is left of the tokens, the money or the time is about what three more
+turns and the last answers take. It is told once, and finish then waits for nothing more to be tried or looked at. It is
+asked for its answers, its findings and the end, and not for the list of what it tried: a reply that is cut off loses
+all of it.
+The report names the limit that was near (`askedToEnd`). A test that goes on all the same is ended by its limit, as
+before.
 
 ## A page that stops responding
 

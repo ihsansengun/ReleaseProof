@@ -22,6 +22,8 @@ export const BriefDraft = z.object({
       text: z.string(),
       /** verify: something they want confirmed. report: a kind of problem they want looked for and reported. */
       kind: z.enum(["verify", "report"]),
+      /** The separate things it says or asks for, in their words: one where it says one thing. Read as none where an answer leaves it out. */
+      rules: z.array(z.string()).prefault([]),
     }),
   ),
   /** They said to stay on the page the test starts at: no other page is to be opened. */
@@ -43,7 +45,7 @@ export const BriefDraft = z.object({
   /** What in the instructions can be read two ways, each with the reading taken. Empty when nothing can. */
   unclear: z.array(z.string()),
 });
-export type BriefDraft = z.infer<typeof BriefDraft>;
+export type BriefDraft = z.input<typeof BriefDraft>;
 
 /**
  * Places in one of the reader's own lists. Empty: every one of them. Each is named twice, by its position, counted from 1,
@@ -67,7 +69,7 @@ const SharedBriefDraft = z.object({
   checks: z.array(checks.element.extend({ devices: onDevices(), cookies: afterAnswers() })),
   ...others,
 });
-type SharedBriefDraft = z.infer<typeof SharedBriefDraft>;
+type SharedBriefDraft = z.input<typeof SharedBriefDraft>;
 
 /** What a check was read as asked for on, or after, alone: devices of the test by their ids, and answers to a cookie notice. Whichever is absent narrows nothing. */
 export type AskedOnly = { devices?: string[]; cookies?: CookieAnswer["answer"][] };
@@ -80,6 +82,8 @@ export type Brief = Omit<BriefDraft, "checks" | "noLookups" | "devices" | "cooki
   /** `askedOnly`: absent where the check is asked for everywhere, and always in a test with one browser: there it is not read. */
   checks: { id: string; text: string; kind: "verify" | "report"; askedOnly?: AskedOnly }[];
   checksLeftOut?: number;
+  /** The separate rules a check holds (`agent/cases.ts`), in the writer's words, for each check that was read as holding more than one. A check that is not named here is one rule by itself. Absent where every one is. */
+  rules?: { checkId: string; text: string }[];
   /**
    * The checks, and the answers to a cookie notice, that were read as asked for in some places alone, where that reading
    * did not fit the test (`placesIn`). They are then asked for everywhere. Absent where there are none.
@@ -136,6 +140,7 @@ const instructionsFor = (several: boolean, bans?: BansAsked): string => `You pre
 
 Rules:
 - One check for each separate thing the writer asked to be verified or looked for. Keep their words; do not merge two asks into one or split one ask into several. Do not add checks they did not ask for, however sensible.
+- rules: the separate things a check says or asks for, in the writer's words, each able to be right while another is wrong. "The name, the date and the total on the summary are right" holds three. A check that says one thing has one rule. Where it refers to rules written elsewhere ("as the help page says"), write that as one rule: the tester reads them there. Never add a rule the writer did not ask for.
 - kind "verify": they want a stated thing confirmed ("verify that the logo is visible"). kind "report": they want a class of problem looked for and reported ("report any broken images").
 - Limits are only what the writer wrote: staying on one page, not submitting forms, anything else they ruled out. If they did not say it, it is not a limit.
 - stayOnStartPage is true only if they said to stay on the page (the homepage, this page) or not to navigate elsewhere.
@@ -374,6 +379,10 @@ export function askedAfter({ askedOnly }: Pick<Brief["checks"][number], "askedOn
   return given.length === 0 ? [undefined] : given;
 }
 
+/** The devices of a test that one of its checks is asked for on, by their ids. */
+export const askedOn = ({ checks, devices, cookies }: Pick<Brief, "checks" | "devices" | "cookies">, checkId: string): string[] =>
+  devices.map(({ id }) => id).filter((id) => checks.some((check) => check.id === checkId && askedAfter(check, cookies, id).length > 0));
+
 /** After which answers to a cookie notice anything at all is asked for on a device, each once: undefined for none, and nothing where nothing is asked for there. */
 export const casesOn = ({ checks, cookies }: Pick<Brief, "checks" | "cookies">, device: string): (CookieAnswer["answer"] | undefined)[] => {
   const asked = checks.flatMap((check) => askedAfter(check, cookies, device));
@@ -433,6 +442,19 @@ function placesIn(draft: SharedBriefDraft, asked: SharedBriefDraft["checks"], de
   return { cookies, only, dropped: { ...(lost.checks.length > 0 ? { checks: lost.checks } : {}), ...(lost.cookies.length > 0 ? { cookies: [...new Set(lost.cookies)] } : {}) } };
 }
 
+/** The most characters that the record keeps of one text of the list of what was tried: a rule, or something said of a case. */
+export const WORDS_KEPT = 2_000;
+/** Words cut to a length, so that it shows: nobody takes half a sentence for a whole one. */
+export const cutTo = (words: string, most: number): string => (words.length > most ? `${words.slice(0, most - 1)}…` : words);
+/** The most rules one check is read as holding. */
+export const MOST_RULES = 8;
+/** The rules of a check, each once: none for one that holds a single rule, for that is the check itself. Past the most, the last one holds those that are left. */
+function rulesOf(read: readonly string[] = []): string[] {
+  const rules = [...new Set(read.map((words) => words.trim()).filter(Boolean))];
+  if (rules.length < 2) return [];
+  return (rules.length > MOST_RULES ? [...rules.slice(0, MOST_RULES - 1), rules.slice(MOST_RULES - 1).join("; ")] : rules).map((words) => cutTo(words, WORDS_KEPT));
+}
+
 /**
  * Reads the instructions into a brief. One model call, before any browser opens. `several`: the test may be shared out
  * among several browsers, so where each thing is asked for is read as well. `bans`: it may change the website, so what the
@@ -457,6 +479,7 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
   const unfound = banned.filter(({ words }) => words === undefined).map(({ what }) => what);
   const { noLookups, devices: asked, cookies, cleanEach, ...rest } = draft;
   const { devices, leftOut } = devicesOf(asked);
+  const rules = checks.flatMap((check, index) => rulesOf(check.rules).map((text) => ({ checkId: `c${index + 1}`, text })));
   const places = shared && placesIn(shared, shared.checks.filter(isNamed).slice(0, MOST_CHECKS), devices);
   return {
     ...rest,
@@ -471,6 +494,7 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
     ...(banned.length > 0 ? { ruledOut: banned.map(({ what, words }) => ({ what, ...(words === undefined ? {} : { words: words.trim().slice(0, 300) }) })) } : {}),
     ...(unfound.length > 0 ? { ruledOutUnfound: unfound } : {}),
     checks: checks.map((check, index) => ({ id: `c${index + 1}`, text: check.text.trim().slice(0, 600), kind: check.kind, ...(places?.only[index] ? { askedOnly: places.only[index] } : {}) })),
+    ...(rules.length > 0 ? { rules } : {}),
     ...(named.length > checks.length ? { checksLeftOut: named.length - checks.length } : {}),
   };
 }

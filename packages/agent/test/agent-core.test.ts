@@ -150,6 +150,9 @@ let conversationsChanged = 0;
 after(() => assert.equal(conversationsChanged, 0, "no request changed what was sent before it"));
 process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}; longest conversation: ${longestConversation} parts`));
 
+/** Writes down one look at each item, and why no more is tried of it: finish then waits for nothing of that, and a test of something else ends in the turn it means to. */
+const lookedAt = (...items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "no_more_needed", saw: "One look is all there is to it." }]) });
+
 class Scripted implements Driver {
   readonly label = "scripted";
   readonly live = true;
@@ -442,7 +445,7 @@ describe("the agent core", () => {
   test("the instructions are read before the browser opens, and the test is one conversation in one browser", async () => {
     const { outcome, driver, mount, measured, report } = await run(briefOf(), [
       () => [use("scroll", { target: { type: "coordinate", x: 640, y: 400 }, scroll_direction: "down", scroll_amount: 10 }), use("scroll", { target: { type: "coordinate", x: 640, y: 400 }, scroll_direction: "down", scroll_amount: 10 })],
-      () => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "The logo shows at the top left." }, { id: "c2", status: "holds", note: "No broken image seen." }] }), use("finish", { summary: "Done." })],
+      () => [lookedAt("c1", "c2"), use("update_checklist", { items: [{ id: "c1", status: "holds", note: "The logo shows at the top left." }, { id: "c2", status: "holds", note: "No broken image seen." }] }), use("finish", { summary: "Done." })],
     ]);
     assert.equal(outcome.stopped, undefined);
     assert.ok(driver.briefAskedAt > 0 && driver.briefAskedAt <= mount.seen[0]!.at, "the brief was asked for before the site was");
@@ -456,7 +459,7 @@ describe("the agent core", () => {
     assert.match(String(first[0]!.text), /- c1 \[verify\] The logo is visible\.\n- c2 \[report\] Report any broken images\./);
     assert.equal(first.some((block) => block.type === "image"), true);
     // The tools: the browser toolset, and the test's own.
-    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "fresh_session", "recheck_finding", "finish"]);
+    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "recheck_finding", "finish"]);
     assert.equal(outcome.sessions, 1);
     assert.match(renderAgentReport(report), /One browser session, kept open for the whole test\./);
     assert.equal(report.results.length, 1);
@@ -636,7 +639,7 @@ describe("the agent core", () => {
   test("instructions that name more things to check than a test takes: the ones past the limit are said not to be tested", async () => {
     const named = Array.from({ length: MOST_CHECKS + 2 }, (_, index) => ({ text: `Item number ${index + 1} is shown.`, kind: "verify" as const }));
     const answers = Array.from({ length: MOST_CHECKS }, (_, index) => ({ id: `c${index + 1}`, status: "holds", note: "Seen." }));
-    const { outcome, report, text } = await run(briefOf({ checks: named }), [() => [use("update_checklist", { items: answers }), use("finish", { summary: "Done." })]]);
+    const { outcome, report, text } = await run(briefOf({ checks: named }), [() => [lookedAt(...answers.slice(0, 15).map(({ id }) => id)), lookedAt(...answers.slice(15).map(({ id }) => id)), use("update_checklist", { items: answers }), use("finish", { summary: "Done." })]]);
     assert.equal(outcome.brief.checks.length, MOST_CHECKS);
     assert.equal(outcome.brief.checksLeftOut, 2);
     const result = report.results[0]!;
@@ -691,7 +694,7 @@ describe("the agent core", () => {
     assert.equal(talks.outcome.stopped, undefined);
   });
 
-  const answered = () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
+  const answered = () => [lookedAt("c1", "c2"), use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
   const joinPosts = (mount: { seen: { method: string; path: string }[] }) => mount.seen.filter((entry) => entry.method === "POST" && entry.path === "/join").length;
 
   test("a key that would send a form is checked as a click on its button is: Enter in a field, a line break typed, Space on the button, a value set", async () => {
@@ -919,7 +922,7 @@ describe("the agent core", () => {
       [
         (turn) => [use("navigate", { url: `${JSON.stringify(turn.messages).match(/\/k[0-9a-f]+\//)![0]}about?session=tok_98765&x=1#frag_98765` })],
         () => [use("report_finding", { title: "Link to https://elsewhere.example/a?key=tok_98765 looks wrong", what_was_seen: "The page at /about?session=tok_98765 shows it.", kind: "other" })],
-        () => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen at /about?session=tok_98765#top." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "See https://elsewhere.example/a?key=tok_98765." })],
+        () => [lookedAt("c1", "c2"), use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen at /about?session=tok_98765#top." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "See https://elsewhere.example/a?key=tok_98765." })],
       ],
       { live: true },
     );
@@ -934,7 +937,7 @@ describe("the agent core", () => {
     assert.equal(all.some((event) => event.kind === "check"), false, "no comparison is reported: the agent's answers are its own");
     const known = new Set(["navigate", "click", "fill", "press", "scroll", "hover", "drag", "wait", "observe", "inspect", "note", "recheck", "checklist", "fresh", "finish"]);
     assert.deepEqual(steps.map((event) => String(event.tool)).filter((tool) => !known.has(tool)), []);
-    assert.deepEqual(steps.map((event) => event.tool).filter((tool) => tool !== "observe"), ["navigate", "navigate", "note", "checklist", "finish"]);
+    assert.deepEqual(steps.map((event) => event.tool).filter((tool) => tool !== "observe"), ["navigate", "navigate", "note", "checklist", "checklist", "finish"]);
     assert.match(String(steps.find((event) => event.tool === "navigate" && String(event.target ?? "").includes("about"))?.target), /^\/k[0-9a-f]+\/about$/);
     assert.equal(all[all.length - 1]!.kind, "ended");
     assert.equal(liveToolOf("left_click"), "click");
@@ -969,7 +972,7 @@ describe("the agent core", () => {
       { site: placed, live: true },
     );
     assert.equal(outcome.stopped, undefined);
-    assert.deepEqual(outcome.steps.filter((step) => step.tool !== "update_checklist" && step.tool !== "finish").map((step) => step.ok), Array(12).fill(true), JSON.stringify(outcome.steps.map((step) => step.summary)));
+    assert.deepEqual(outcome.steps.filter((step) => step.tool !== "update_checklist" && step.tool !== "update_cases" && step.tool !== "finish").map((step) => step.ok), Array(12).fill(true), JSON.stringify(outcome.steps.map((step) => step.summary)));
     const all = await events();
     const places = placesOf(all);
     // Scrolled into view, "Low" lies wherever the browser put it: in the window, at its own place across and its own size.
@@ -993,6 +996,7 @@ describe("the agent core", () => {
       // A scroll at a place moves the page, not the element under the pointer: no element is shown.
       ["scroll", false, null],
       ["scroll", true, low],
+      ["checklist", false, null],
       ["checklist", false, null],
       ["finish", false, null],
     ]);
@@ -1914,7 +1918,7 @@ describe("the agent core", () => {
       () => [use("type", { text: "visitor-7731@example.test" })],
       (turn) => { said.push(wordsOf(turn)); return [use("find", { query: "Join button" })]; },
       (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Join"/) } })],
-      (turn) => { said.push(wordsOf(turn)); return [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })]; },
+      (turn) => { said.push(wordsOf(turn)); return [lookedAt("c1", "c2"), use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })]; },
     ]);
     assert.deepEqual(outcome.steps.filter((step) => step.tool === "type").map((step) => [step.ok, JSON.stringify(step.input)]), [[true, '{"text":"{{typed}}"}'], [false, '{"text":"{{typed}}"}']]);
     assert.equal(/Greta|Holm|7731/.test(JSON.stringify(outcome.steps)), false, "typed text is not in the recorded steps");
@@ -2065,7 +2069,7 @@ describe("a finding, and the page its picture shows", () => {
     const picture = (file: string | undefined) => readFile(path.join(outDir, EVIDENCE_DIR, file ?? "none"));
     return { outcome, text: renderAgentReport(report), driver, kept, picture };
   };
-  const answered = () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
+  const answered = () => [lookedAt("c1", "c2"), use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
   const finding = (title = "A line is cut off") => use("report_finding", { title, what_was_seen: `${title}.`, kind: "layout" });
   const RED = "c00000";
   const GREEN = "00c000";
