@@ -433,7 +433,7 @@ Finishing
 const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
   {
     name: "inspect",
-    description: "Measures the whole page as it is loaded now, by code: pictures that did not load (with each one's address and whether this run or the site is the cause), text drawn over other text, text running out of its box, a page wider than the window, wording that reads like a failure or an unfilled template, empty or still-loading sections, failed requests and console errors. It also measures the pictures that did load: which are drawn out of their own shape, which have far more bytes than their size on the screen needs, and which have no description for someone who cannot see them; and it says which it could not judge. Returns places to look at. Call it after scrolling the whole page.",
+    description: "Measures the whole page as it is loaded now, by code: pictures that did not load (with each one's address and whether this run or the site is the cause), text drawn over other text, text running out of its box, a page wider than the window, wording that reads like a failure or an unfilled template, empty or still-loading sections, failed requests and console errors. It also measures the pictures that did load: which are drawn out of their own shape, which have far more bytes than their size on the screen needs, and which have no description for someone who cannot see them; and it says how many it could not judge. Returns places to look at. Call it after scrolling the whole page.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {

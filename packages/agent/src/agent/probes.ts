@@ -238,7 +238,7 @@ type Measured = {
  * (the addresses of those that failed, and what those it was brought are) and the code that measures these, and changes
  * nothing there.
  */
-const measure = (broken: string[], brought: Brought[], loaded: typeof measurePictures): Measured => {
+const measure = (broken: string[], brought: Brought[], phone: boolean, loaded: typeof measurePictures): Measured => {
   const failed = new Set(broken);
   const squash = (words: string | null | undefined, most: number) => (words ?? "").replace(/[\s\u0001-\u0003]+/g, " ").trim().slice(0, most);
   // Words of the page's for the answer: with the length they are told in beside them, and not cut to it here, where it
@@ -267,7 +267,8 @@ const measure = (broken: string[], brought: Brought[], loaded: typeof measurePic
   };
   /** The words in an element, without those of a script or a style in it, which nobody sees. Then as many as are read of a text (`told`), and none where they lie in more pieces than any name has. */
   const wordsOf = (element: Element): string => {
-    if (!element.querySelector("script, style, noscript")) return element.textContent ?? "";
+    // Asked past the element: a form has its fields by their names, and one may be named as this is.
+    if (!Element.prototype.querySelector.call(element, "script, style, noscript")) return element.textContent ?? "";
     const walk = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => (/^(?:script|style|noscript)$/i.test(node.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
     let words = "";
     for (let node = walk.nextNode(), pieces = 0; node && words.length < 2_100; node = walk.nextNode()) {
@@ -438,7 +439,7 @@ const measure = (broken: string[], brought: Brought[], loaded: typeof measurePic
 
   let pictured: Pictures | undefined;
   try {
-    pictured = loaded({ nameOf, whereOf, placeOf, shownAt }, brought);
+    pictured = loaded({ nameOf, whereOf, placeOf, shownAt }, brought, phone);
   } catch {
     // Said as not measured: what is above stands without it.
   }
@@ -524,7 +525,7 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   try {
     // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
     const brought: Brought[] = Array.from(watched.pictures, ([address, { bytes, kind }]) => [address, bytes, kind]);
-    measured = await measuredApart(session, `(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}, ${JSON.stringify(brought)}, ${measurePictures.toString()}); })()`);
+    measured = await measuredApart(session, `(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}, ${JSON.stringify(brought)}, ${session.phone === true}, ${measurePictures.toString()}); })()`);
   } catch (error) {
     if (process.env.RELEASEPROOF_DEBUG === "on") console.error(error);
     return "The page could not be measured just now (it may be loading). Try again after it settles.";
@@ -624,7 +625,7 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
 
   const report = out.join("\n");
   const doing = ran.join("\n");
-  const ofPictures = picturesWords(measured.pictured, { scrub, named: (address) => named(shown(address)), at: (place) => at(place, page) });
+  const ofPictures = picturesWords(measured.pictured, { scrub, named: (address) => named(shown(takenOut(address))), at: (place) => at(place, page) });
   // What the run did is bounded above by how many lines of it are listed. The rest has the room that leaves, and some
   // however much the run did. It is cut at the end of a line, so that no words of the page's are left without their end.
   const room = Math.max(3_000, 9_000 - doing.length);

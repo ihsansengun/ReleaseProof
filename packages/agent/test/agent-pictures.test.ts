@@ -65,6 +65,8 @@ function png(width: number, height: number, more = 0): Buffer {
 
 /** What the page's password field holds, in words the page shows as well. */
 const KEPT = "Quartz-Lantern-7741-Meadow";
+/** And one with a sign in it that begins the place in an address. */
+const PLACED = "Quartz#Lantern-7741-Meadow";
 /** Characters that nobody sees, as many as nearly fill what is read of a text: what follows them is cut in two there, and stands at the start of what is left once they are gone. */
 const UNSEEN = "\u200b".repeat(1_985);
 /** An address that would be cut in the middle of `KEPT` where it was cut at 2,000 characters. */
@@ -108,6 +110,14 @@ const PAGES: Record<string, string> = {
   "/squeezed-set": html(`<img srcset="/wide.png?z 400w" sizes="100px" alt="A squeezed pan" style="width:200px;height:200px">
     <picture><source srcset="/wide.png?y 2x"><img src="/wide.png?x" alt="A squeezed pot" style="width:200px;height:200px"></picture>
     <img srcset="/heavy.png?w 4000w" sizes="600px" alt="With a wrong width" style="width:200px;height:100px"><img srcset="/wide.png?v 400w" sizes="7px" alt="Of no clear size" style="width:200px;height:100px">`),
+  // Nobody sees these, or nobody is told of them.
+  "/hidden": html(["display:none", "visibility:hidden", "opacity:0"].map((how) => `<img src="/heavy.png?${how}" style="${how};width:200px;height:200px">`).join("") + `<div aria-hidden="true"><img src="/heavy.png?told" style="width:200px;height:200px"></div>`),
+  // Drawn larger by the page than its own size says; and as heavy at that size, where it is not.
+  "/larger": html(["zoom:2", "transform:scale(2);transform-origin:0 0", "width:800px;height:400px", ""].map((how, one) => `<div style="height:420px"><img src="/broad.png?${one}" alt="Kitchen ${one}" style="width:400px;height:200px;${how}"></div>`).join("")),
+  // The lightest first; one too light to be told for its size alone; and moving ones, one known by its address alone.
+  "/heavier": html(`<img src="/large.png" alt="Heavy" width="100" height="75"><img src="/heavy.png" alt="Heavier" width="100" height="50"><img src="/light.png" alt="Light" width="10" height="10"><img src="/unsaid.gif" alt="Turns" width="100" height="50">`),
+  // A form is asked for its fields by their names, and one of these is named as what reads the page is.
+  "/fields": html(`<form style="width:3000px">Wide words<input name="querySelector"></form><img src="/wide.png?a" alt="A squeezed pan" style="width:200px;height:200px">`),
   // The address with a place in it; and one the browser was sent to another address for.
   "/addresses": html(`<img src="/heavy.png?f#one" alt="With a place" width="200" height="100"><img src="/moved.png" alt="Sent on" width="200" height="100">`),
   // Cut to a strip on purpose: it needs the dots of all of it at that size, not of the strip alone. The last is far too heavy all the same.
@@ -116,6 +126,7 @@ const PAGES: Record<string, string> = {
   "/names": html(`<form><input type="image" src="/wide.png?1" alt="" width="200" height="100"><input type="image" src="/small.png?2" width="40" height="20"><input type="image" src="/wide.png?3" alt="Search" width="200" height="100"><label for="go">Go</label><input id="go" type="image" src="/wide.png?4" alt="" width="200" height="100"></form>
     <img src="/IMG_2041_800x.png" alt="IMG_2041" width="200" height="100"><img src="/wide.png?5" title="DSC-1.jpeg" width="200" height="100"><img src="/IMG_2041_800x.png?2" alt="IMG_2041" aria-label="A copper pan" width="200" height="100"><img src="/wide.png?6" title="A steel pan" width="200" height="100">
     <span id="by">A tin pan</span><img src="/wide.png?7" aria-labelledby="none by" width="200" height="100"><img src="/wide.png?8" aria-label=" " aria-labelledby="none" title="" width="200" height="100"><div role="img" style="width:200px;height:60px;background:#246">Not a name</div>`),
+  "/names-too": html(`<b id="says" aria-label="A brass pan"></b><img src="/wide.png?9" aria-labelledby="says" width="200" height="100"><svg role="img" width="60" height="60"><g><title>A part of it</title><circle cx="30" cy="30" r="20"/></g></svg>`),
   // Script and style in what gives a picture, or something too wide, its name.
   "/scripts": html(`<section><h2>Offers<script>window.counted = "words of a script";</script></h2><svg role="img" width="60" height="60"><style>.st0 { fill: #246 }</style><circle class="st0" cx="30" cy="30" r="20"/></svg></section>
     <div style="width:3000px"><script>window.wide = "words of a script";</script><noscript>Words for no script</noscript><b>Wider</b> than the window</div>`),
@@ -137,11 +148,15 @@ const PAGES: Record<string, string> = {
   "/holds": html(`<input type="password" value="${KEPT}" style="display:block;height:30px"><section><h2>${"b".repeat(40)}${KEPT}</h2><img src="/wide.png?h=${KEPT}" alt="${"b".repeat(50)}${KEPT}" style="width:200px;height:200px"></section>`),
   "/cuts": html(`<input type="password" value="${KEPT}" style="display:block;height:30px"><section><h2>${UNSEEN}${KEPT}</h2><img src="${far("/wide.png")}" alt="${UNSEEN}${KEPT}" style="width:200px;height:200px"></section>
     <img src="${far("/long", "/")}" alt="By its path" style="width:200px;height:200px"><img src="${far("/heavy.png")}" width="200" height="100">`),
+  // One that a cut at its place would leave the first half of.
+  "/holds-place": html(`<input type="password" value="${PLACED}" style="display:block;height:30px"><img src="/wide.png?h=${PLACED}" alt="A pan" style="width:200px;height:200px"><img src="/long/${PLACED}" width="200" height="100">`),
   // ---- as much as a page can have
   "/much": html(`${Array.from({ length: 60 }, (_, one) => `<section><h2>Part ${one}: ${"error in many words ".repeat(5)}</h2><img src="/wide.png?${one}" alt="${"Squeezed ".repeat(9)}${one}" width="200" height="${200 + one}"><img src="/heavy.png?${one}" title="${"IMG_".repeat(12)}${one}.png" width="200" height="100"><img src="/missing-${one}.png" alt="Missing ${one}" width="20" height="20"></section>`).join("")}
     <script>for (let one = 0; one < 30; one++) console.error("Part " + one + " could not start " + "x".repeat(180));</script>`),
   "/many": html(`<main></main><script>document.querySelector("main").innerHTML = '<img src="/wide.png" alt="A pan" width="100" height="50">'.repeat(2050)</script>`),
   // Each so deep in the page that looking at them all takes far longer than is given to it.
+  // The only one that shows comes after as many as are looked at.
+  "/late": html(`<main></main><script>document.querySelector("main").innerHTML = '<img src="/wide.png" style="display:none">'.repeat(2001) + '<img src="/wide.png?a" style="width:200px;height:200px">'</script>`),
   "/deep": html(`<main></main><script>let at = document.querySelector("main"); for (let one = 0; one < 1500; one++) at = at.appendChild(document.createElement("div")); at.innerHTML = '<img src="/wide.png" alt="A pan" width="100" height="50">'.repeat(1900)</script>`),
 };
 
@@ -153,6 +168,10 @@ before(async () => {
     const send = (type: string, body: string | Buffer, status = 200) => response.writeHead(status, { "content-type": type }).end(body);
     if (PAGES[pathname] !== undefined) return send("text/html; charset=utf-8", PAGES[pathname]);
     if (pathname === "/heavy.png") return send("image/png", png(1200, 600, 700_000));
+    if (pathname === "/broad.png") return send("image/png", png(1600, 800, 250_000));
+    if (pathname === "/phone.png") return send("image/png", png(1236, 824, 230_000));
+    if (pathname === "/light.png") return send("image/png", png(400, 200, 150_000));
+    if (pathname === "/unsaid.gif") return send("application/octet-stream", png(400, 200, 700_000));
     if (pathname === "/large.png") return send("image/png", png(1600, 1200, 500_000));
     if (pathname === "/moving.gif" || pathname === "/moving.webp") return send(`image/${pathname.slice(8)}`, png(400, 200, 700_000));
     if (pathname === "/small.png") return send("image/png", png(80, 40));
@@ -203,7 +222,7 @@ const lines = (said: string, begins: string): string[] => {
   assert.match(heading!, /:$/, said);
   return rest;
 };
-const nothingKept = (all: string) => { for (let from = 0; from + 6 <= KEPT.length; from++) assert.equal(all.includes(KEPT.slice(from, from + 6)), false, KEPT.slice(from, from + 6)); };
+const nothingKept = (all: string, kept = KEPT) => { for (let from = 0; from + 6 <= kept.length; from++) assert.equal(all.includes(kept.slice(from, from + 6)), false, kept.slice(from, from + 6)); };
 
 describe("what inspect measures of the pictures a page did load", () => {
   test("pictures out of shape, far too heavy, or with no description are told, each with its place and by whose rule", async () => {
@@ -211,12 +230,12 @@ describe("what inspect measures of the pictures a page did load", () => {
     assert.match(said, /^Pictures measured for shape, weight and description: 7\. /);
     assert.match(under(said, SHAPE), /by this run's own rough rule\):\n/);
     const shapes = lines(said, SHAPE);
-    assert.equal(shapes.length, 2, said);
+    assert.deepEqual(shapes.slice(2), ["- not judged: 1 used as a button, or drawn in the page itself."]);
     assert.match(shapes[0]!, /^- "img 'A squeezed pan' in 'Offers'" \("\/wide\.png\?a[^"]*"\) is drawn at 200×200px, and its file is 400×200px: at that width it would be 100px high; in the window now at \(\d+, \d+\)\.$/);
     assert.match(shapes[1]!, /^- "img 'A pan a fifth too high' in 'Offers'" [^\n]* is drawn at 200×125px/);
     assert.match(under(said, WEIGHT), /by this run's own rough rule\):\n/);
     const heavy = lines(said, WEIGHT);
-    assert.equal(heavy.length, 2, said);
+    assert.deepEqual(heavy.slice(2), ["- not judged: 1 used as a button, or drawn in the page itself."]);
     assert.match(heavy.join("\n"), /- "img 'A heavy pan' in 'Offers'" \("\/heavy\.png"\): 70\d kB, drawn at 200×100px, from a file of 1200×600px; in the window/);
     // Of a picture offered in several sizes the browser does not give the file's own size, so none is told.
     assert.match(heavy.join("\n"), /- "img 'One of two sizes' in 'Offers'" \("\/heavy\.png\?s[^"]*"\): 70\d kB, drawn at 200×100px; in the window/);
@@ -230,8 +249,7 @@ describe("what inspect measures of the pictures a page did load", () => {
 
   test("pictures that are well are not told: cut to a frame on purpose, a pixel off, with room around them, drawn large elsewhere, decoration, or named in another way", async () => {
     const { said } = await measured("/well");
-    assert.deepEqual(lines(said, SHAPE), ["- none found (12 judged)."]);
-    assert.deepEqual(lines(said, WEIGHT), ["- none found (12 judged)."]);
+    for (const begins of [SHAPE, WEIGHT]) assert.deepEqual(lines(said, begins), ["- none found (12 judged).", "- not judged: 2 used as a button, or drawn in the page itself."]);
     assert.deepEqual(lines(said, DESCRIPTION), ["- none found (14 judged)."]);
   });
 
@@ -241,9 +259,30 @@ describe("what inspect measures of the pictures a page did load", () => {
     assert.match(heavy[0]!, /'A corner of a kitchen'"[^\n]*: 5\d\d kB, drawn at 100×60px/);
   });
 
+  test("a picture the page draws larger than its own size says is weighed by the room it takes on the screen", async () => {
+    const heavy = lines((await measured("/larger")).said, WEIGHT);
+    assert.equal(heavy.length, 1, heavy.join("\n"));
+    assert.match(heavy[0]!, /'Kitchen 3'"[^\n]*: 25\d kB, drawn at 400×200px/);
+  });
+
+  test("the heaviest is told first, a light one is not told however small it is drawn, and a moving one is known by its address too", async () => {
+    const { said } = await measured("/heavier");
+    assert.deepEqual(lines(said, WEIGHT).map((line) => /'(\w+)'/.exec(line)?.[1] ?? line), ["Heavier", "Heavy", "- not judged: 1 that may move (GIF)."]);
+  });
+
+  test("a picture that nobody sees, or that is hidden from screen readers, is looked at by none of the three", async () => {
+    assert.match((await measured("/hidden")).said, /^Pictures measured for shape, weight and description: none on this page\. \(Places to look at too\. Not looked at: any not shown now, any less than 8px wide or high, /);
+  });
+
+  test("a form whose fields are named as what reads the page is takes nothing away", async () => {
+    const { all, said } = await measured("/fields");
+    assert.match(all, /Page wider than the window:\n- yes[^\n]*"form 'Wide words'"/);
+    assert.match(lines(said, SHAPE)[0]!, /'A squeezed pan'/);
+  });
+
   test("what is small enough to be an icon is held to no shape and to no description, and is said to be so", async () => {
     const { said } = await measured("/icons");
-    assert.deepEqual(lines(said, SHAPE), ["- none found (1 judged).", "- not judged: 2 small enough to be icons (48px or less each way)."]);
+    assert.deepEqual(lines(said, SHAPE), ["- none found (1 judged).", "- not judged: 2 small enough to be icons (48px or less each way), 1 used as a button, or drawn in the page itself."]);
     assert.deepEqual(lines(said, DESCRIPTION), ["- none found (1 judged).", "- not judged: 3 small enough to be icons (48px or less each way)."]);
   });
 
@@ -308,6 +347,8 @@ describe("what inspect measures of the pictures a page did load", () => {
     assert.match(said[3]!, /^- "img 'DSC-1\.jpeg'" [^\n]*: described by a file's name alone; /);
     assert.match(said[4]!, /^- "img[^"]*" \("\/wide\.png\?8[^"]*"\): no alt text and no other name; /);
     assert.deepEqual(said.slice(5), ["- and 1 more."]);
+    const too = lines((await measured("/names-too")).said, DESCRIPTION);
+    assert.deepEqual([too.length, /^- "svg/.test(too[0]!)], [1, true], too.join("\n"));
     for (const which of ["?3", "?4", "A copper pan", "A steel pan", "?7"]) assert.equal(told(which), 0, which);
   });
 
@@ -327,18 +368,25 @@ describe("what inspect measures of the pictures a page did load", () => {
 
   test("what a password field holds is taken out of a picture's name, its heading and its address, before they are cut", async () => {
     const { all, said } = await measured("/holds");
-    assert.match(lines(said, SHAPE)[0]!, /^- "img 'b{50}\(not shown' in 'b{40}\(not shown'" \("\/wide\.png\?h=\[not shown\]"\) is drawn/);
+    assert.match(lines(said, SHAPE)[0]!, /^- "img 'b{50}\(not shown' in 'b{40}\(not shown'" \("\/wide\.png\?h=\(not%20shown\)"\) is drawn/);
     nothingKept(all);
+  });
+
+  test("nor does its first half stand where the place in an address begins", async () => {
+    const { all, said } = await measured("/holds-place");
+    assert.match(lines(said, SHAPE)[0]!, /^- "img 'A pan'" \("\/wide\.png\?h=/);
+    assert.equal(lines(said, DESCRIPTION).length, 1);
+    nothingKept(all, PLACED);
   });
 
   test("what a password field holds is in nothing that was too long to be read whole", async () => {
     const { all, said } = await measured("/cuts");
     // Every place is told of, so none is well for being left out.
     const shapes = lines(said, SHAPE);
-    assert.match(shapes[0]!, /\("\/wide\.png"\) is drawn at 200×200px/);
+    assert.match(shapes[0]!, /\(its address is too long to be told\) is drawn at 200×200px/);
     assert.match(shapes[1]!, /^- "img 'By its path'" \(its address is too long to be told\) is drawn at 200×200px/);
-    assert.match(lines(said, WEIGHT)[0]!, /\("\/heavy\.png"\): 70\d kB/);
-    assert.match(lines(said, DESCRIPTION)[0]!, /\("\/heavy\.png"\): no alt text/);
+    assert.match(lines(said, WEIGHT)[0]!, /\(its address is too long to be told\): 70\d kB/);
+    assert.match(lines(said, DESCRIPTION)[0]!, /\(its address is too long to be told\): no alt text/);
     nothingKept(all);
   });
 
@@ -363,9 +411,31 @@ describe("what inspect measures of the pictures a page did load", () => {
     const many = (await measured("/many")).said;
     assert.match(many, /^Pictures measured for shape, weight and description: 2000, and not all of this page's: measuring stopped at its limit of time or number\. /);
     assert.deepEqual(lines(many, SHAPE), ["- none found (2000 judged)."]);
+    assert.match((await measured("/late")).said, /^Pictures measured for shape, weight and description: none of those it got to, and not all of this page's: /);
     const deep = (await measured("/deep")).said;
     const [, count] = /^Pictures measured for shape, weight and description: (\d+), and not all of this page's: /.exec(deep) ?? [];
     assert.ok(Number(count) > 0 && Number(count) < 1_900, deep.split("\n")[0]);
+  });
+
+  test("a phone's screen is allowed the three dots each way that a real one has, though this run's window has one", async () => {
+    const browser = await chromium.launch();
+    try {
+      for (const phone of [true, undefined]) {
+        const context = await browser.newContext({ viewport: { width: 412, height: 915 } });
+        const page = await context.newPage();
+        const session = { baseUrl: origin, page, context, ...(phone ? { phone } : {}), vault: { scrub: (words: string) => words } } as unknown as Session;
+        const seen = watch(session);
+        PAGES["/phone"] = html(`<img src="/phone.png" alt="A kitchen" style="width:100%;height:auto">`);
+        await page.goto(`${origin}/phone`, { waitUntil: "networkidle" });
+        const said = partOf(await inspect(session, seen, { pageAt: (address: string) => address, takenOut: (words: string) => words, readFields: async () => undefined } as unknown as Parameters<typeof inspect>[2]));
+        if (phone) assert.deepEqual(lines(said, WEIGHT), ["- none found (1 judged)."]);
+        else assert.match(lines(said, WEIGHT)[0]!, /: 23\d kB, drawn at 412×275px/);
+        seen.stop();
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+    }
   });
 
   test("a picture of another website is measured like any other, also once the browser has it already; one whose bytes the run did not see is said to be so; and a dense screen is allowed its dots", async () => {
