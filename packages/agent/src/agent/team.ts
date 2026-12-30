@@ -13,6 +13,7 @@ import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
+import { Cases, joinedRules, type Rule } from "./cases.ts";
 import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, FOUND_THERE, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { deviceWords, type Device } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
@@ -385,6 +386,15 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   const environment = Object.fromEntries(Object.entries(environments[0] ?? {}).filter(([key, value]) => environments.every((one) => one[key as keyof typeof one] === value)));
   const stopped = whyStopped(parts, names);
   const reachCutShort = outcomes.flatMap((outcome, part) => (outcome.reachCutShort === undefined ? [] : [`${sentence(outcome.reachCutShort)} (This was the part ${names[part]}.)`])).join(" ");
+  const casesCutShort = outcomes.flatMap((outcome, part) => (outcome.casesCutShort === undefined ? [] : [`${sentence(outcome.casesCutShort)} (This was the part ${names[part]}.)`])).join(" ");
+  // What each part tried, with its findings and its steps by the numbers they have in the whole. A part that never took a turn tried none of its rules.
+  const tried = parts.map(({ lane, outcome }, part) =>
+    (outcome.rules ?? new Cases(lane.brief).ended("the test ended first")).map((rule): Rule => ({
+      ...rule,
+      ...(rule.why === undefined ? {} : { why: retold(part, rule.why) }),
+      cases: rule.cases.map((one) => ({ ...one, ...(one.saw === undefined ? {} : { saw: retold(part, one.saw) }), ...(one.findings ? { findings: one.findings.map((id) => renumbered[part]!.get(id) ?? id) } : {}), ...(one.step === undefined ? {} : { step: stepIn(part, one.step) }) })),
+    })),
+  );
   const summary = closingWords(parts, names, retold);
   const counted = {
     siteRefused: sum((one) => one.siteRefused),
@@ -415,6 +425,8 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     ...Object.fromEntries(Object.entries(counted).filter(([, count]) => count > 0)),
     ...(lookupWays.length > 0 ? { lookupWays } : {}),
     ...(reachCutShort === "" ? {} : { reachCutShort }),
+    ...(casesCutShort === "" ? {} : { casesCutShort }),
+    ...(outcomes.some(({ rules }) => rules !== undefined) ? { rules: joinedRules(brief.checks, tried) } : {}),
     ...(outcomes.some((one) => one.sharedSessions) ? { sharedSessions: true as const } : {}),
     ...(untried.length > 0 ? { untried } : {}),
     ...(Object.keys(environment).length > 0 ? { environment } : {}),
@@ -737,8 +749,8 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
     }),
   );
   // A part may have ended before another learned of a secret: all that any of them wrote goes once more through all that is known by now.
-  const { checks, findings: found, steps: taken, declined, refused, summary, stopped, reachCutShort, untried } = merged;
-  const clean = scrubbed({ checks, findings: found, steps: taken, declined, refused, ...(summary === undefined ? {} : { summary }), ...(stopped === undefined ? {} : { stopped }), ...(reachCutShort === undefined ? {} : { reachCutShort }), ...(untried === undefined ? {} : { untried }) }, (words) => held.scrub(plain(words)));
+  const { checks, findings: found, steps: taken, declined, refused, summary, stopped, reachCutShort, casesCutShort, rules, untried } = merged;
+  const clean = scrubbed({ checks, findings: found, steps: taken, declined, refused, ...(summary === undefined ? {} : { summary }), ...(stopped === undefined ? {} : { stopped }), ...(reachCutShort === undefined ? {} : { reachCutShort }), ...(casesCutShort === undefined ? {} : { casesCutShort }), ...(rules === undefined ? {} : { rules }), ...(untried === undefined ? {} : { untried }) }, (words) => held.scrub(plain(words)));
   const outcome: AgentOutcome = { ...merged, ...clean, ...(safeguards ? { safeguards: recordOf(safeguards.record) } : {}) };
   if (begunInLog.scenario) live?.emit({ kind: "scenario", state: "ended", scenario: "agent", attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: (outcome.stopped ?? outcome.summary ?? "").slice(0, 300) });
   if (begunInLog.stage) live?.emit({ kind: "stage", stage: "execute", state: "ended", seconds: (Date.now() - began) / 1000 });

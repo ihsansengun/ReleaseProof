@@ -381,6 +381,37 @@ describe("what a test tries of each item", () => {
     assert.match(one.text, /  - c1\.1a, as expected, on desktop, 1280×800: Looked at it on desktop\.[^\n]*\n  - c1\.1b, as expected, on phone, 412×839: /);
   });
 
+  test("the parts of a shared test each try the rules of their items, and the test has one list, with ids that stay apart", async () => {
+    // One browser for each device, and each has the item: finish waits in each of them for itself.
+    const parts = await play([{ ...TWO, rules: [...TWO.rules, "It says whom to ask."] }], Array.from({ length: 12 }, () => (turn: Turn) => {
+      const on = /Your part of it is the one on phone/.test(words(turn.messages[0]!)) ? "phone" : "desktop";
+      if (turn.messages.length === 1) {
+        // The first is one problem in both of them, and the second is each one's own.
+        const found = ["Wrong limit", `Too narrow on ${on}`].map((title) => use("report_finding", { title, what_was_seen: title, kind: "other", view: view(turn), check_id: "c1" }));
+        return [...found, cases(toTry("c1.1", `Read it on ${on}.`, { result: "problem", saw: "It is too narrow.", view: view(turn) })), answer("c1", "does_not_hold", { views: [view(turn)] }), finish(`As on ${on}.`)];
+      }
+      const own = Number([...turn.messages.map(words).join("\n").matchAll(/Finding (\d+) recorded/g)].at(-1)![1]);
+      return [cases({ rule: "c1.1", case: "c1.1a", finding_ids: [own] }, { rule: "c1.1", result: "not_tried", saw: "It is only a text." }, { rule: "c1.2", result: "not_tried", saw: `No time on ${on}.` }, ...(on === "phone" ? [toTry("c1.3", "Looked for a name.", { result: "as_expected", saw: "It is there.", view: view(turn) }), { rule: "c1.3", result: "not_tried", saw: "One look is all there is to it." }] : [{ rule: "c1.3", result: "not_tried", saw: "No time for it." }])), finish(`As on ${on}.`)];
+    }), { reads: true, brief: BOTH, browsers: 2 });
+    const { outcome, report } = parts;
+    assert.equal(outcome.browsers, 2);
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(outcome.findings.length, 3);
+    const [limit, time, whom] = outcome.rules!;
+    assert.deepEqual(limit!.cases.map(({ id }) => id), ["c1.1a", "c1.1b"]);
+    assert.deepEqual(limit!.cases.map(({ device }) => device).sort(), ["d1", "d2"]);
+    for (const one of limit!.cases) {
+      // Each names its finding by the number that finding has in the whole test, and its step likewise.
+      const found = outcome.findings.find(({ id }) => id === one.findings![0])!;
+      assert.equal(found.title, one.tried.replace("Read it", "Too narrow").replace(".", ""));
+      assert.equal(found.seenAt ?? found.step, one.step);
+    }
+    // What no part tried has the reasons of both, and what one of them tried is tried.
+    assert.deepEqual([time!.cases, time!.why], [[], "No time on desktop. No time on phone."]);
+    assert.deepEqual([whom!.cases.length, whom!.why], [1, undefined]);
+    assert.match(report.results[0]!.reason, / 1 of 3 rules was not tried/);
+  });
+
   test("the instructions are read for the rules each check holds, and what the reader is told says how", async () => {
     const asked: TaskJob<unknown>[] = [];
     const reads = (checks: unknown[], several = false): Promise<Brief> =>
@@ -468,6 +499,9 @@ describe("what a test tries of each item", () => {
       [rule("c1.1", { cases: [done] }), rule("c1.2", { why: "Not there." }), rule("c1.3", { from: "site", cases: [{ ...done, id: "c1.3a" }] })],
     ]);
     assert.deepEqual(joined.map(({ id, why, cases }) => [id, why, cases.map((one) => one.id)]), [["c1.1", undefined, ["c1.1a"]], ["c1.2", "Not here. Not there.", []], ["c1.3", undefined, ["c1.3a"]], ["c2.1", undefined, ["c2.1a"]]]);
+    // However many parts tried it, no two cases have one id.
+    const many = joinedRules([{ id: "c1", text: "", kind: "verify" }], Array.from({ length: 8 }, () => [rule("c1.1", { cases: [done, done, done, done] })]))[0]!.cases.map(({ id }) => id);
+    assert.deepEqual([new Set(many).size, many[25], many[26], many[31]], [32, "c1.1z", "c1.1aa", "c1.1af"]);
     const [short] = shortened([rule("c1.1", { text: "x".repeat(900), why: "x".repeat(900), cases: [{ ...done, tried: "x".repeat(900), expected: "x".repeat(900), saw: "x".repeat(900) }] })]);
     assert.deepEqual([short!.text.length, short!.why!.length, short!.cases[0]!.tried.length, short!.cases[0]!.expected.length, short!.cases[0]!.saw!.length], [600, 600, 300, 300, 600]);
   });

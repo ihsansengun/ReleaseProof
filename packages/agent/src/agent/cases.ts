@@ -72,6 +72,8 @@ const wasTried = ({ result }: Case): boolean => result === "as expected" || resu
 export const isTried = ({ cases }: Pick<Rule, "cases">): boolean => cases.some(wasTried);
 /** A case that is still to be tried, or whose problem no finding records. */
 const isOpen = ({ result, findings }: Case): boolean => result === "to try" || (result === "problem" && !findings?.length);
+/** The id of the nth case of a rule, counted from 0: c2.1a, and after c2.1z comes c2.1aa. */
+const caseId = (rule: string, nth: number): string => `${rule}${nth < 26 ? "" : String.fromCharCode(96 + Math.floor(nth / 26))}${String.fromCharCode(97 + (nth % 26))}`;
 /** A rule nobody has tried, and nobody has said why. */
 const isUntouched = ({ cases, why }: Rule): boolean => why === undefined && cases.every(({ result }) => result === "to try");
 
@@ -136,7 +138,7 @@ export class Cases {
     if (!entry.expect || !entry.from) return { not: `${rule.id}: say what should then happen, and what says so` };
     if (rule.cases.length >= MOST_CASES) return { not: `${rule.id} has its ${MOST_CASES} cases` };
     if (rule.cases.length > 0 && this.rules.reduce((sum, { cases }) => sum + cases.length, 0) >= MOST_CASES_IN_ALL) return { not: `this test has its ${MOST_CASES_IN_ALL} cases: only a rule with none yet is given one` };
-    const one: Case = { id: `${rule.id}${String.fromCharCode(97 + rule.cases.length)}`, tried: entry.try, expected: entry.expect, from: entry.from, ...(entry.sends ? { sends: true as const } : {}), result: "to try" };
+    const one: Case = { id: caseId(rule.id, rule.cases.length), tried: entry.try, expected: entry.expect, from: entry.from, ...(entry.sends ? { sends: true as const } : {}), result: "to try" };
     rule.cases.push(one);
     this.writtenAt.set(one.id, latest);
     // Something the agent has already seen is written down with its result: any view it had may show it.
@@ -249,6 +251,6 @@ export function joinedRules(checks: Brief["checks"], parts: readonly (readonly R
       delete same.why;
       if (why !== "" && !isTried(same)) same.why = why;
     }
-    return rules.map((rule, index) => ({ ...rule, id: `${checkId}.${index + 1}`, cases: rule.cases.map((one, at) => ({ ...one, id: `${checkId}.${index + 1}${String.fromCharCode(97 + at)}` })) }));
+    return rules.map((rule, index) => ({ ...rule, id: `${checkId}.${index + 1}`, cases: rule.cases.map((one, at) => ({ ...one, id: caseId(`${checkId}.${index + 1}`, at) })) }));
   });
 }
