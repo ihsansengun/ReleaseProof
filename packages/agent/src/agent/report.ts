@@ -11,7 +11,7 @@ import { WRITE_LIMITS, type RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, MOST_CHECKS, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
-import { isTried, NO_WHY, notTriedWords, shortened, triedWords, type Case, type Rule } from "./cases.ts";
+import { isTried, NO_WHY, notTriedWords, placeOf, shortened, triedWords, type Case, type Rule } from "./cases.ts";
 import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken } from "./changed.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, cutShortWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
@@ -399,7 +399,7 @@ function ruleLines({ id, text, from, cases, why, noWhy, notOn = [] }: Rule, { de
       return `  - ${id}, ${result === "problem" ? `a problem (${findings.length > 0 ? `finding ${findings.join(", ")}` : "no finding was recorded for it"})` : noWhy ? NO_WHY[noWhy] : result}${on ? `, on ${on}` : ""}: ${end(line(tried, 300))} Expected, ${FROM[from]}: ${end(line(expected, 300))}${saw === undefined ? "" : ` ${result === "not tried" ? "Why not" : "Seen"}: ${end(line(saw, 600))}`}`;
     }),
     ...(why !== undefined ? [`  - ${isTried({ cases }) ? "No other case" : "Not tried"}: ${end(line(why, 600))}`] : noWhy ? ["  - No try is written down."] : []),
-    ...notOn.map(({ device, why, noWhy = "nothing written" }) => `  - Not recorded as tried on ${namedIn(devices)(device)}: ${end(line(why ?? NO_WHY[noWhy], 600))}`),
+    ...notOn.map((one) => `  - Not recorded as tried on ${placeOf(one, namedIn(devices))}: ${end(line(one.why ?? NO_WHY[one.noWhy ?? "nothing written"], 600))}`),
   ];
 }
 
@@ -446,7 +446,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} ${agent.sessions === 0 ? "No browser was opened and nothing" : "Nothing"} was looked at, so this report says nothing about the website.`, "");
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
   if (agent.reachCutShort) lines.push(`The agent had answered every item when finish was held for that look. It was then asked to look over the rest of the site within reach, and the test ended before that look was done: ${line(agent.reachCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
-  if (agent.casesCutShort) lines.push(`The agent had answered every item when finish was held for what it had not tried yet, and the test ended before it was done with that: ${line(agent.casesCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
+  if (agent.casesCutShort) lines.push(`The agent had answered every item when finish was held for its list of what was tried, and the test ended before it was done with that: ${line(agent.casesCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
   if (agent.askedToEnd && !report.stopped) lines.push(askedToEndWords(agent), "");
   const saidNo = agent.siteRefused ?? 0;
   const functional = report.safeguards?.scope === "functional";

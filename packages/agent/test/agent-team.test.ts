@@ -1021,6 +1021,23 @@ describe("the report of a test that several browsers shared", () => {
     assert.equal(rowOf(alone, "c1").endsWith("| The agent did not get to this. |"), true, rowOf(alone, "c1"));
   });
 
+  test("why a part did not try a rule that another did is said of the devices the item is asked for on, and of the part where the two are on one device", () => {
+    const rulesOf = (lane: Lane, tried: boolean) => [{ id: "c1.1", checkId: "c1", text: "It opens.", from: "instructions" as const, cases: tried ? [{ id: "c1.1a", tried: "Opened it.", expected: "It opens.", from: "instructions" as const, result: "as expected" as const, saw: "It did.", step: 1, device: lane.brief.devices[0]!.id }] : [], ...(tried ? {} : { why: "It stays shut." }) }];
+    // One part has the two devices of which the item is asked for on one alone.
+    const three = briefOf(1, 0, { on: [wide, phone, tablet] });
+    const asked: Brief = { ...three, checks: [{ ...three.checks[0]!, askedOnly: { devices: ["d1", "d3"] } }] };
+    const [both, other] = [{ brief: { ...asked, devices: asked.devices.slice(0, 2) } }, { brief: { ...asked, devices: asked.devices.slice(2) } }];
+    const shared = mergeOutcomes(asked, [{ lane: both, outcome: outcomeOf(both, { rules: rulesOf(both, false) }) }, { lane: other, outcome: outcomeOf(other, { rules: rulesOf(other, true) }) }]);
+    assert.deepEqual(shared.rules![0]!.notOn, [{ device: "d1", why: "It stays shut." }]);
+    // Two parts on one device, for the two answers to a cookie notice.
+    const answersTo = briefOf(1, 0, { cookies: [said("accept"), said("reject")] });
+    const each = lanesOf(answersTo, 2);
+    const { text } = reported(mergeOutcomes(answersTo, each.map((lane, part) => ({ lane, outcome: outcomeOf(lane, { answers: [check("c1", "holds", "Fine.")], rules: rulesOf(lane, part === 0) }) }))));
+    assert.match(text, /\n  - Not recorded as tried on [^:\n]*, in the part told to (?:refuse|reject)[^:\n]*: It stays shut\.\n/);
+    assert.match(rowOf(text, "c1"), /Rules recorded as tried: 1 of 1\. Not recorded as tried on [^:]*, in the part told to [^:]*: "It opens\." \(It stays shut\.\)\. \|$/);
+    assert.doesNotMatch(text, /No other case/);
+  });
+
   test("where words have to be cut they are the agents': the run's own sentences stand whole", () => {
     const long = `Looked. ${"It led where it said. ".repeat(89)}`.trim();
     assert.equal(long.length > 1_900, true);
@@ -1631,6 +1648,8 @@ describe("a test in several browsers at the same time", () => {
     const few = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(9), "for c4, c5, c6": [() => [answered("c4"), answered("c5"), answered("c6"), finish()]] }, { browsers: 2, maxTurns: 7 });
     assert.deepEqual(toldIn(few.driver.of("for c1, c2, c3")), { times: 1, after: 3 });
     assert.match(lastWords(few.driver.of("for c1, c2, c3")[4]!), /\[This part of the test has to end now: few turns are left\. Look at nothing more\. In your next reply give every item of yours its answer[^]*for one you have not, could_not_tell[^]*What you expect of an item is no answer\.[^]*call finish in that same reply\.\]/);
+    // A reply that is cut off loses all of it, so no more is asked for than what the report cannot do without.
+    assert.doesNotMatch(lastWords(few.driver.of("for c1, c2, c3")[4]!), /update_cases/);
     assert.deepEqual(toldIn(few.driver.of("for c4, c5, c6")), { times: 0, after: 0 });
 
     const late = await ran({ checks: checksOf(6) }, { "for c1, c2, c3": looks(200), "for c4, c5, c6": looks(200) }, { browsers: 2, maxTurns: 200, budget: new Budget({ ...DEFAULT_LIMITS, maxMinutes: 0.2 }, DEFAULT_PRICES) });

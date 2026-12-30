@@ -35,7 +35,7 @@ import { accessSecrets } from "../target-access.ts";
 import { accountWords, handTo, madeUpAccounts } from "./accounts.ts";
 import { answersOn, askedAfter, casesOn, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
-import { Cases, SOURCES, type Rule } from "./cases.ts";
+import { Cases, firstOf, SOURCES, type Rule } from "./cases.ts";
 import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from "./changed.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
@@ -1085,6 +1085,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   /** How often finish waited for what was not tried, how much of it was settled by the last time, the items it named as at odds with a case of theirs, and what finish last waited for. */
   let casesHeld = 0;
   const namedAtOdds = new Set<string>();
+  /** What of the list was not taken, in words for the agent, and in which turn: a finish of the same reply does not leave it behind. */
+  let notTaken = { turn: 0, words: "" };
+  const leftOut = (words: string): void => void (notTaken = { turn: outcome.turns, words: notTaken.turn === outcome.turns ? `${notTaken.words}; ${words}` : words });
   let settledThen = -1;
   let heldFor = { reach: false, cases: false };
   let warnedFew = false;
@@ -1467,7 +1470,10 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     }
     if (name === "update_cases") {
       const parsed = CasesInput.safeParse(input);
-      if (!parsed.success) return { parts: [said(`Invalid input for update_cases: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
+      if (!parsed.success) {
+        leftOut("the list as a whole, for it could not be read");
+        return { parts: [said(`Invalid input for update_cases: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
+      }
       const latest = views.latest()?.number ?? 0;
       const kept = (words: string | null | undefined): string | undefined => modelsWords((words ?? "").trim()) || undefined;
       const taken = parsed.data.cases.map((given, index): ReturnType<Cases["take"]> => {
@@ -1475,10 +1481,12 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         if (!read.success) return { not: `entry ${index + 1}: ${[...read.error.issues[0]!.path, read.error.issues[0]!.message].join(": ")}` };
         const one = read.data;
         const view = views.named(one.view);
-        return cases.take({ rule: one.rule ?? "", newRule: kept(one.new_rule), case: one.case?.trim() || undefined, try: kept(one.try), expect: kept(one.expect), from: one.from ?? undefined, result: one.result ?? undefined, saw: kept(one.saw), view, noSuchView: view === undefined && (one.view ?? "") !== "", findings: (one.finding_ids ?? []).filter((id) => findings.some((finding) => finding.id === id)) }, latest);
+        return cases.take({ rule: one.rule ?? "", newRule: kept(one.new_rule), case: one.case?.trim() || undefined, try: kept(one.try), expect: kept(one.expect), from: one.from ?? undefined, result: one.result ?? undefined, saw: kept(one.saw), view, noSuchView: view === undefined && (one.view ?? "") !== "", findings: (one.finding_ids ?? []).filter((id) => findings.some((finding) => finding.id === id)), on: device.id }, latest);
       });
       const [ids, not] = [[...new Set(taken.flatMap(({ id }) => id ?? []))], taken.flatMap((one) => one.not ?? [])];
-      const told = [ids.length > 0 ? `Recorded: ${ids.join(", ")}.` : "", not.length > 0 ? `Not recorded: ${clean(not.join("; "))}.` : ""].filter(Boolean).join(" ");
+      const words = clean(firstOf(not));
+      if (not.length > 0) leftOut(words);
+      const told = [ids.length > 0 ? `Recorded: ${ids.join(", ")}.` : "", not.length > 0 ? `Not recorded: ${words}.` : ""].filter(Boolean).join(" ");
       return { parts: [said(told)], error: ids.length === 0, ...(ids.length === 0 ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
@@ -1668,6 +1676,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       // Code does not choose between an answer and a case that say different things. It names them, once.
       const atOdds = waits ? checks.filter((check) => check.status === "holds" && !namedAtOdds.has(check.id) && cases.problems(check.id).length > 0).map(({ id }) => id) : [];
       const open = [
+        !toEnd && casesHeld < MOST_CASES_HELD && notTaken.turn === outcome.turns ? `Not taken in this reply: ${notTaken.words}. Give it again as it should be, or leave it out.` : "",
         (waits && cases.open((words, most) => quoted(browser.takenOut(words), most))) || "",
         atOdds.length > 0 ? `Said to hold, though a case of it is a problem: ${atOdds.map((id) => `${id} (${cases.problems(id).join(", ")})`).join(", ")}. Correct the answer, or the case.` : "",
       ].filter(Boolean).join(" ");

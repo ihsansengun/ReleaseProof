@@ -261,7 +261,7 @@ describe("what a test tries of each item", () => {
     assert.equal(outcome.turns, 6);
     // It may have been tried all the same: that no result was written down is all there is to say.
     assert.deepEqual(outcome.rules![0]!.cases.map((one) => [one.result, "saw" in one, one.noWhy]), [["to try", false, "no reason"]]);
-    assert.match(report.results[0]!.reason, / For 1 of 1 rule the agent wrote down no try\.$/);
+    assert.match(report.results[0]!.reason, / For 1 of 1 rule the agent wrote down no result\.$/);
     assert.doesNotMatch(report.results[0]!.reason, /not tried/);
     assert.match(text, /  - c1\.1a, no result is written down, and no reason: Reserve 7 seats, one more than the page allows\. Expected, from what the site says: It is as the page says\.\n/);
   });
@@ -288,7 +288,7 @@ describe("what a test tries of each item", () => {
     assert.equal(often.outcome.summary, "Without c1.3.");
     assert.equal(often.driver.turns.length, 4, "not a fourth time");
     // Of three of them it said why, and of two it said nothing: neither is said of the others.
-    assert.match(often.report.results[0]!.reason, / 3 of 5 rules were not tried, as far as the agent recorded\. For 2 of 5 rules the agent wrote down no try\.$/);
+    assert.match(often.report.results[0]!.reason, / 3 of 5 rules were not tried, as far as the agent recorded\. For 2 of 5 rules the agent wrote down no result\.$/);
     assert.match(often.text, /Rules recorded as tried: 0 of 5\. The others: "One\." \(No reason to\.\); "Two\." \(No reason to\.\); "Three\." \(No reason to\.\); "Four\." \(no try is written down\); "Five\." \(no try is written down\)\. \|/);
     // A model that never writes a case down, whatever it is told, ends its test with the next finish.
     const never = await play([five], [() => [answer("c1"), finish("As it was.")]]);
@@ -297,7 +297,7 @@ describe("what a test tries of each item", () => {
     assert.equal(never.outcome.stopped, undefined);
     assert.equal(never.outcome.rules!.every((rule) => rule.cases.length === 0 && !("why" in rule) && rule.noWhy === "nothing written"), true, "no sentence of the code's stands for the agent's words");
     // What it did of them nobody knows then: it is not said that they were not tried.
-    assert.match(never.report.results[0]!.reason, / For 5 of 5 rules the agent wrote down no try\.$/);
+    assert.match(never.report.results[0]!.reason, / For 5 of 5 rules the agent wrote down no result\.$/);
     assert.doesNotMatch(never.report.results[0]!.reason, /not tried/);
     assert.doesNotMatch(never.text, /not tried/i);
     assert.match(never.text, /- \*\*c1\.5\*\* Five\.\n  - No try is written down\.\n/);
@@ -343,7 +343,7 @@ describe("what a test tries of each item", () => {
       assert.match(report.results[0]!.reason, new RegExp(`^${ended} What it reports are AI observations, not independently verified\\. `));
       const last = liveText().trim().split("\n").map((line) => JSON.parse(line) as { kind: string; state?: string; reason?: string }).filter(({ kind, state }) => kind === "scenario" && state === "ended");
       assert.match(last[0]!.reason!, new RegExp(`^${ended} Before the end\\.$`));
-      assert.match(text, new RegExp(`The agent had answered every item when finish was held for what it had not tried yet, and the test ended before it was done with that: ${why}`));
+      assert.match(text, new RegExp(`The agent had answered every item when finish was held for its list of what was tried, and the test ended before it was done with that: ${why}`));
       assert.match(text, /^- Ended before the agent was done, after \d+ turns/m);
       assert.doesNotMatch(`${text}\n${report.results[0]!.reason}`, /The agent finished|look over the rest of the site/);
     });
@@ -386,9 +386,35 @@ describe("what a test tries of each item", () => {
     assert.match(after(1), /Not recorded: there is no rule or item by the id you gave\./);
     assert.match(after(1), /Recorded: c1\.2a\. Not recorded: entry 1: result: [^;]*; entry 3: [^;]*\./);
     assert.equal(outcome.checks[0]!.status, "holds");
-    assert.match(after(1), /Not finished\. /, "finish was reached");
+    assert.match(after(1), /Not finished\. Not taken in this reply: there is no rule or item by the id you gave; entry 1: result: [^;]*; entry 3: [^;]*\. Give it again/, "finish was reached, and names what neither of the two calls was taken with");
     assert.deepEqual(outcome.steps.filter(({ tool }) => tool === "update_cases").map(({ ok }) => ok), [false, true]);
     assert.equal(report.agent.rules![1]!.cases[0]!.tried, long.slice(0, 300));
+  });
+
+  test("a finish in the same reply as an entry that was not taken comes back with what was not, and a problem in it is not lost", async () => {
+    const wrong = (more: Record<string, unknown>) => cases({ rule: "c1.1", case: "c1.1a", result: "problem", saw: "It says 5.", ...more });
+    const { outcome, after } = await play([{ text: "The limit is right." }], [
+      () => [cases(toTry("c1", "Read the limit.")), answer("c1", "could_not_tell"), finish()],
+      () => [wrong({ view: 99 }), finish("Before it was taken.")],
+      (turn) => [use("report_finding", { title: "Wrong limit", what_was_seen: "It says 5.", kind: "other", view: view(turn), check_id: "c1" }), wrong({ view: view(turn), finding_ids: [1] }), cases({ rule: "c1", result: "no_more_needed", saw: "It is only a text." }), finish("And after.")],
+    ]);
+    assert.match(after(2), /Not finished\. Not taken in this reply: the result of c1\.1a: there is no view by the number you gave\. Name the one that shows it\. Give it again as it should be, or leave it out\. At most 58 turns/);
+    assert.deepEqual([outcome.turns, outcome.summary], [3, "And after."]);
+    assert.deepEqual(outcome.rules![0]!.cases.map(({ result, saw }) => [result, saw]), [["problem", "It says 5."]]);
+    // It is one of the three times that finish waits for the list, so that this too comes to an end.
+    const always = await play([{ text: "The limit is right." }], [() => [cases(toTry("c1", "Read the limit.")), answer("c1"), finish()], ...Array.from({ length: 8 }, () => () => [wrong({ view: 99 }), finish("Again.")])]);
+    assert.deepEqual([always.outcome.turns, always.outcome.summary], [4, "Again."]);
+    // And a test that was told to end is held for nothing.
+    const ending: Line = (turn) => (LAST_CALL.test(words(turn.messages.at(-1)!)) ? [answer("c1"), wrong({ view: 99 }), finish("At the end.")] : [turn.messages.length === 1 ? cases(toTry("c1", "Read the limit.")) : use("screenshot")]);
+    const ended = await play([{ text: "The limit is right." }], Array.from({ length: 9 }, () => ending), { maxTurns: 7 });
+    assert.deepEqual([ended.outcome.summary, ended.outcome.stopped, "casesCutShort" in ended.outcome], ["At the end.", undefined, false]);
+  });
+
+  test("however many entries are not taken, the reply names the first and counts the others", async () => {
+    const { after } = await play([TWO], [() => [cases(...Array.from({ length: 4_000 }, () => ({})))]]);
+    const told = after(1).split("\n")[0]!;
+    assert.match(told, /^Not recorded: there is no rule or item by the id you gave; [^]*; and 3988 more\.$/);
+    assert.equal(told.split("; ").length, 13);
   });
 
   test("the rules as they were read are held to what every other word of the reader's is", async () => {
@@ -452,6 +478,34 @@ describe("what a test tries of each item", () => {
     assert.equal(one.outcome.turns, 2, "nothing is left to wait for");
     assert.deepEqual(one.outcome.rules![0]!.cases.map(({ device }) => device), ["d1", "d2"]);
     assert.match(one.text, /  - c1\.1a, as expected, on desktop, 1280×800: Looked at it on desktop\.[^\n]*\n  - c1\.1b, as expected, on phone, 412×839: /);
+  });
+
+  test("a rule that was tried is said not to be on each device that no result of it names, with one browser too, and finish does not wait for that", async () => {
+    const { outcome, report, text } = await play([{ ...TWO, rules: [...TWO.rules, "It says whom to ask."] }], [
+      (turn) => [cases(...["c1.1", "c1.2", "c1.3"].flatMap((rule) => seenAlready(rule, turn))), use("fresh_session", { reason: "The phone.", device: "d2" })],
+      (turn) => [cases(toTry("c1.2", "Look for it on the phone.", { result: "not_tried", saw: "The page is empty there." }), toTry("c1.3", "Look on the phone.")), answer("c1", "holds", { views: [1, view(turn)] }), finish()],
+      () => [finish("As it is.")],
+    ], { reads: true, brief: BOTH });
+    // It waits for the case that is open, and for that alone.
+    assert.equal(outcome.turns, 3);
+    assert.deepEqual(outcome.rules!.map(({ notOn }) => notOn), [[{ device: "d2", noWhy: "nothing written" }], [{ device: "d2", why: "The page is empty there." }], [{ device: "d2", noWhy: "no reason" }]]);
+    assert.deepEqual(report.agent.rules!.map(({ notOn }) => notOn), outcome.rules!.map(({ notOn }) => notOn));
+    assert.match(text, /Seen on: desktop, 1280×800; phone, 412×839\. Rules recorded as tried: 3 of 3\. Not recorded as tried on phone, 412×839: "The limit on seats is right\." \(no try is written down\); "The time a reservation is kept is right\." \(The page is empty there\.\); "It says whom to ask\." \(no result is written down, and no reason\)\. \|/);
+    assert.match(text, /  - c1\.2b, not tried, on phone, 412×839: Look for it on the phone\. /);
+  });
+
+  test("the live log of a shared test ends with what ended a part of it", async () => {
+    const { outcome, report, liveText } = await play([TWO], Array.from({ length: 30 }, () => (turn: Turn) => {
+      if (turn.messages.length > 1) return looks(turn);
+      const phone = /Your part of it is the one on phone/.test(words(turn.messages[0]!));
+      return [...(phone ? [] : [cases({ rule: "c1.1", result: "not_tried", saw: "No way in." }, { rule: "c1.2", result: "not_tried", saw: "No way in." })]), answer("c1", "holds", { views: [view(turn)] }), finish(phone ? "On the phone." : "On desktop.")];
+    }), { reads: true, brief: BOTH, browsers: 2, maxTurns: 9 });
+    assert.equal(outcome.stopped, undefined);
+    const ended = /^A part of the test had an answer to every item of its own, and then ended before it was done: [^]*limit of 9 turns[^]* \(This was the part on phone, 412×839\.\) Its summary is from before that\. /;
+    assert.match(report.results[0]!.reason, ended);
+    const last = liveText().trim().split("\n").map((line) => JSON.parse(line) as { kind: string; state?: string; reason?: string }).filter(({ kind, state }) => kind === "scenario" && state === "ended");
+    assert.equal(last.length, 1);
+    assert.match(last[0]!.reason!, ended);
   });
 
   test("the parts of a shared test each try the rules of their items, and the test has one list, with ids that stay apart", async () => {
@@ -615,9 +669,13 @@ describe("what a test tries of each item", () => {
     assert.equal(two!.why, "No way in.");
     list.take(fresh("c1.2", { result: "as_expected", saw: "It works.", view }), 0);
     assert.equal("why" in two!, false);
-    // And a case that was not tried after all has nothing left of its result.
+    // One that is written down after a rule was closed is to be tried: it is closed no more.
+    list.take(entry("c2", { result: "not_tried", saw: "No way in." }), 0);
+    list.take(fresh("c2"), 0);
+    assert.equal("why" in list.of("c2")[0]!, false);
+    // And a case that was not tried after all has nothing left of its result, but the device it was on.
     list.take(entry("c1.2", { case: "c1.2a", result: "not_tried", saw: "It was another page." }), 0);
-    assert.deepEqual(two!.cases, [{ id: "c1.2a", tried: "Try it.", expected: "It works.", from: "normal use", result: "not tried", saw: "It was another page." }]);
+    assert.deepEqual(two!.cases, [{ id: "c1.2a", tried: "Try it.", expected: "It works.", from: "normal use", result: "not tried", saw: "It was another page.", device: "d1" }]);
   });
 
   test("one case is asked to be more on the first device alone, and what the site says is named as that", () => {
@@ -648,14 +706,23 @@ describe("what a test tries of each item", () => {
     assert.equal(said([rule("c1.1", { why: "No way in." })]), "Rules recorded as tried: 0 of 1 (No way in.).");
     assert.equal(said([rule("c1.1", { noWhy: "nothing written" })]), "Rules recorded as tried: 0 of 1 (no try is written down).");
     const open = { ...done, result: "to try", saw: undefined, noWhy: "test ended" } as const;
-    assert.equal(said([rule("c1.1", { cases: [done] }), rule("c1.2", { cases: [{ ...done, result: "not tried", saw: "No way in." }, open] }), rule("c1.3", { cases: [open] })]), 'Rules recorded as tried: 1 of 3. The others: "Rule c1.2." (No way in.); "Rule c1.3." (no result was written down before the test ended).');
+    const closed = { ...done, result: "not tried", saw: "No way in." } as const;
+    assert.equal(said([rule("c1.1", { cases: [done] }), rule("c1.2", { cases: [closed] }), rule("c1.3", { cases: [open] })]), 'Rules recorded as tried: 1 of 3. The others: "Rule c1.2." (No way in.); "Rule c1.3." (no result was written down before the test ended).');
+    // While a case of it has no result, nobody knows that it was not tried, whatever is said of another case.
+    for (const cases of [[open, closed], [closed, open]]) {
+      assert.equal(said([rule("c1.1", { cases })]), "Rules recorded as tried: 0 of 1 (no result was written down before the test ended).");
+      assert.equal(notTriedWords([rule("c1.1", { cases })]), "For 1 of 1 rule the agent wrote down no result.");
+    }
+    assert.equal(notTriedWords([rule("c1.1", { cases: [closed] })]), "1 of 1 rule was not tried, as far as the agent recorded.");
     assert.equal(said([rule("c1.1", { cases: [done], notOn: [{ device: "d2", why: "It does not open." }] })]), 'Rules recorded as tried: 1 of 1. Not recorded as tried on device d2: "Rule c1.1." (It does not open.).');
+    assert.equal(said([rule("c1.1", { cases: [done], notOn: [{ device: "d2", why: "Shut." }, { device: "d1", part: "told to refuse cookies", why: "Hidden." }] }), rule("c1.2", { cases: [done], notOn: [{ device: "d2", noWhy: "nothing written" }] })]), 'Rules recorded as tried: 2 of 2. Not recorded as tried on device d2: "Rule c1.1." (Shut.); "Rule c1.2." (no try is written down). Not recorded as tried on device d1, in the part told to refuse cookies: "Rule c1.1." (Hidden.).');
     assert.equal(notTriedWords([rule("c1.1", { cases: [done] })]), "");
     // One list of what the parts tried. `on`: the devices a part had an item on.
-    const parts = (...some: [string[], ...Rule[]][]) => joinedRules([{ id: "c1", text: "", kind: "verify" }, { id: "c2", text: "", kind: "verify" }], some.map(([on, ...rules]) => ({ rules, on: () => on })));
+    const parts = (...some: [string[], ...Rule[]][]) => joinedRules([{ id: "c1", text: "", kind: "verify" }, { id: "c2", text: "", kind: "verify" }], some.map(([on, ...rules], index) => ({ rules, on: () => on, part: `part ${index + 1}` })));
+    const on = (device: string) => ({ ...done, device });
     const joined = parts(
-      [["d1"], rule("c2.1", { cases: [{ ...done, id: "c2.1a" }] }), rule("c1.1", { why: "Not here." }), rule("c1.2", { why: "Not here." }), rule("c1.4", { why: "Once is enough.", cases: [done] })],
-      [["d2"], rule("c1.1", { cases: [{ ...done, device: "d2" }] }), rule("c1.2", { why: "Not there." }), rule("c1.4"), rule("c1.3", { from: "site", cases: [{ ...done, id: "c1.3a" }] })],
+      [["d1"], rule("c2.1", { cases: [{ ...on("d1"), id: "c2.1a" }] }), rule("c1.1", { why: "Not here." }), rule("c1.2", { why: "Not here." }), rule("c1.4", { why: "Once is enough.", cases: [on("d1")] })],
+      [["d2"], rule("c1.1", { cases: [on("d2")] }), rule("c1.2", { why: "Not there." }), rule("c1.4"), rule("c1.3", { from: "site", cases: [{ ...on("d2"), id: "c1.3a" }] })],
     );
     assert.deepEqual(joined.map(({ id, why, notOn, cases }) => [id, why, notOn, cases.map((one) => one.id)]), [
       ["c1.1", undefined, [{ device: "d1", why: "Not here." }], ["c1.1a"]],
@@ -667,11 +734,16 @@ describe("what a test tries of each item", () => {
     // What code knows of why nothing is said is kept apart from the agent's words, for the whole as for a part.
     const written = { ...done, result: "to try", saw: undefined, noWhy: "test ended" } as const;
     assert.deepEqual(parts([["d1"], rule("c1.1", { noWhy: "nothing written" })], [["d2"], rule("c1.1", { noWhy: "nothing written" })]).map(({ why, noWhy, notOn }) => [why, noWhy, notOn]), [[undefined, "nothing written", undefined]]);
-    assert.deepEqual(parts([["d1"], rule("c1.1", { cases: [done] })], [["d2"], rule("c1.1", { cases: [written] })]).map(({ why, noWhy, notOn }) => [why, noWhy, notOn]), [[undefined, undefined, [{ device: "d2", noWhy: "test ended" }]]]);
-    // Two parts on one device, for two answers to a cookie notice: it was tried on that device, and the reason of the other is kept all the same.
-    assert.deepEqual(parts([["d1"], rule("c1.1", { cases: [{ ...done, device: "d1" }] })], [["d1"], rule("c1.1", { why: "Not after refusing." })]).map(({ why, notOn }) => [why, notOn]), [["Not after refusing.", undefined]]);
+    assert.deepEqual(parts([["d1"], rule("c1.1", { cases: [on("d1")] })], [["d2"], rule("c1.1", { cases: [written] })]).map(({ why, noWhy, notOn }) => [why, noWhy, notOn]), [[undefined, undefined, [{ device: "d2", noWhy: "test ended" }]]]);
+    // Two parts on one device, for two answers to a cookie notice: it was tried on that device, so the part is named that did not.
+    assert.deepEqual(parts([["d1"], rule("c1.1", { cases: [on("d1")] })], [["d1"], rule("c1.1", { why: "Not after refusing." })]).map(({ why, notOn }) => [why, notOn]), [[undefined, [{ device: "d1", part: "part 2", why: "Not after refusing." }]]]);
+    // A part that tried it on one of its two devices alone, and the reason of one part where another has a case with no result.
+    assert.deepEqual(parts([["d1", "d2"], rule("c1.1", { cases: [on("d1")] })], [["d3"], rule("c1.1", { cases: [on("d3")] })]).map(({ notOn }) => notOn), [[{ device: "d2", noWhy: "nothing written" }]]);
+    const half = parts([["d1"], rule("c1.1", { why: "Not here." })], [["d2"], rule("c1.1", { cases: [{ ...written, device: "d2" }] })]);
+    assert.deepEqual([half[0]!.why, half[0]!.notOn], [undefined, [{ device: "d1", why: "Not here." }, { device: "d2", noWhy: "test ended" }]]);
+    assert.equal(notTriedWords(half), "For 1 of 1 rule the agent wrote down no result.");
     // However many parts tried it, no two cases have one id.
-    const many = joinedRules([{ id: "c1", text: "", kind: "verify" }], Array.from({ length: 8 }, () => ({ rules: [rule("c1.1", { cases: [done, done, done, done] })], on: () => ["d1"] })))[0]!.cases.map(({ id }) => id);
+    const many = joinedRules([{ id: "c1", text: "", kind: "verify" }], Array.from({ length: 8 }, () => ({ rules: [rule("c1.1", { cases: [done, done, done, done] })], on: () => ["d1"], part: "" })))[0]!.cases.map(({ id }) => id);
     assert.deepEqual([new Set(many).size, many[25], many[26], many[31]], [32, "c1.1z", "c1.1aa", "c1.1af"]);
     const [short] = shortened([rule("c1.1", { text: "x".repeat(900), why: "x".repeat(900), notOn: [{ device: "d2", why: "x".repeat(900) }], cases: [{ ...done, tried: "x".repeat(900), expected: "x".repeat(900), saw: "x".repeat(900) }] })]);
     assert.deepEqual([short!.text.length, short!.why!.length, short!.cases[0]!.tried.length, short!.cases[0]!.expected.length, short!.cases[0]!.saw!.length, short!.notOn![0]!.why!.length], [600, 600, 300, 300, 600, 600]);

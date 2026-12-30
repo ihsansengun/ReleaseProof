@@ -11,7 +11,7 @@ import { BudgetExceeded, type Budget } from "../budget.ts";
 import { Safeguards, type RunSafeguards } from "../execute/safeguards.ts";
 import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
-import { answersOn, askedAfter, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
+import { answersOn, askedAfter, askedOn, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
 import { Cases, joinedRules, type Rule } from "./cases.ts";
 import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, endedWords, FOUND_THERE, MOST_FRESH, MOST_FRESH_EVER, NOT_SEEN, notSeenOn, OWN_DOING, ownWordsOnly, runsOwnIn, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
@@ -387,9 +387,10 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   const stopped = whyStopped(parts, names);
   const reachCutShort = outcomes.flatMap((outcome, part) => (outcome.reachCutShort === undefined ? [] : [`${sentence(outcome.reachCutShort)} (This was the part ${names[part]}.)`])).join(" ");
   const casesCutShort = outcomes.flatMap((outcome, part) => (outcome.casesCutShort === undefined ? [] : [`${sentence(outcome.casesCutShort)} (This was the part ${names[part]}.)`])).join(" ");
-  // What each part tried, with its findings and its steps by the numbers they have in the whole, and the devices it had each item on. A part that never took a turn wrote nothing down.
+  // What each part tried, with its findings and its steps by the numbers they have in the whole, the devices it had each item on, and what sets it apart. A part that never took a turn wrote nothing down.
   const tried = parts.map(({ lane, outcome }, part) => ({
-    on: (checkId: string) => lane.brief.devices.map(({ id }) => id).filter((id) => lane.brief.checks.some((check) => check.id === checkId && askedAfter(check, lane.brief.cookies, id).length > 0)),
+    on: (checkId: string) => askedOn(lane.brief, checkId),
+    part: cookiesInWords(lane) || names[part]!,
     rules: (outcome.rules ?? new Cases(lane.brief).ended("test ended")).map((rule): Rule => ({
       ...rule,
       ...(rule.why === undefined ? {} : { why: retold(part, rule.why) }),

@@ -5,7 +5,7 @@
 // what shows the rest: finish waits for it (`agent/core.ts`), and the report says what was not tried. The agent fills
 // it. Code gives the ids, holds that a result rests on a view, and never judges whether a case was a telling one.
 // Nothing here changes an answer. No browser and no model in this file.
-import type { Brief } from "./brief.ts";
+import { askedOn, type Brief } from "./brief.ts";
 import type { View } from "./views.ts";
 
 /** The most rules an agent may add to one item: what the site states about itself, and the item rests on. */
@@ -14,8 +14,10 @@ export const MOST_ADDED = 8;
 export const MOST_CASES = 4;
 /** The most cases in all. The first of a rule is always taken, so that no rule is left untried for this. */
 export const MOST_CASES_IN_ALL = 40;
-/** The most of them that finish names at once. */
+/** The most of them that the agent is told at once. */
 const MOST_NAMED = 12;
+/** Several things in one line, and past the most how many more there are. */
+export const firstOf = (some: readonly string[]): string => `${some.slice(0, MOST_NAMED).join("; ")}${some.length > MOST_NAMED ? `; and ${some.length - MOST_NAMED} more` : ""}`;
 /** How long the words of a rule and of a case may be in the report. */
 const [RULE_MOST, TRY_MOST, SAW_MOST] = [600, 300, 600];
 /** The device the harder cases are tried on, by the id `devicesOf` gives the first of a test. On the others the ordinary case is enough. */
@@ -40,7 +42,7 @@ export type Case = {
   noWhy?: Exclude<NoWhy, "nothing written">;
   /** The findings that record the problem. */
   findings?: number[];
-  /** The step, and the device, of the view the result rests on. */
+  /** The step of the view the result rests on, and its device. Of a case with no result: the device it was written down on. */
   step?: number;
   device?: string;
 };
@@ -56,8 +58,12 @@ export type Rule = {
   why?: string;
   /** Only at the end of a test, of a rule with no case and no `why`. */
   noWhy?: "nothing written";
-  /** Of a rule that some part of a shared test tried: the devices of the parts that did not, by their ids, and why, or what code knows where its agent did not say. */
-  notOn?: { device: string; why?: string; noWhy?: NoWhy }[];
+  /**
+   * Only at the end of a test, of a rule that was tried, or that one part of a shared test says why it did not try: the
+   * devices its item is asked on that no result of it is of, by their ids, and why, or what code knows where the agent did
+   * not say. `part`: what sets apart the part of a shared test that did not try it, where another did on this same device.
+   */
+  notOn?: { device: string; part?: string; why?: string; noWhy?: NoWhy }[];
 };
 
 /** One entry as the agent sends it, its words already as a record keeps them. */
@@ -77,6 +83,8 @@ export type Entry = {
   noSuchView?: boolean;
   /** Those of the findings it names that there are. */
   findings: number[];
+  /** The device in front as it was sent. */
+  on?: string;
 };
 
 const wasTried = ({ result }: Case): boolean => result === "as expected" || result === "problem";
@@ -93,7 +101,8 @@ export class Cases {
   /** How often something was settled so far: more than before means that the agent went on. */
   settled = 0;
 
-  constructor({ checks, rules = [] }: Pick<Brief, "checks" | "rules">) {
+  constructor(private readonly brief: Pick<Brief, "checks" | "rules"> & Partial<Pick<Brief, "devices" | "cookies">>) {
+    const { checks, rules = [] } = brief;
     this.rules = checks.flatMap(({ id, text }) => {
       const own = rules.filter((rule) => rule.checkId === id).map((rule) => rule.text);
       // An item that was read as saying one thing is that one rule.
@@ -165,7 +174,9 @@ export class Cases {
     if (!entry.expect || !entry.from) return { not: `${id}: say what should then happen, and what says so` };
     if (rule.cases.length >= MOST_CASES) return { not: `${id} has its ${MOST_CASES} cases` };
     if (rule.cases.length > 0 && this.rules.reduce((sum, { cases }) => sum + cases.length, 0) >= MOST_CASES_IN_ALL) return { not: `this test has its ${MOST_CASES_IN_ALL} cases: only a rule with none yet is given one` };
-    const one: Case = { id: caseId(id, rule.cases.length), tried: entry.try, expected: entry.expect, from: entry.from, result: "to try" };
+    const one: Case = { id: caseId(id, rule.cases.length), tried: entry.try, expected: entry.expect, from: entry.from, result: "to try", ...(entry.on === undefined ? {} : { device: entry.on }) };
+    // What was said of why nobody tries it is no longer so.
+    if (!isTried(rule)) delete rule.why;
     rule.cases.push(one);
     this.writtenAt.set(one.id, latest);
     if (entry.result === undefined || entry.result === "to_try") return { id: one.id };
@@ -187,8 +198,8 @@ export class Cases {
     if (!saw) return `the result of ${id}: say ${result === "not_tried" ? "why it was not tried" : "what you saw"}`;
     const before = isTried(rule);
     if (result === "not_tried") {
-      Object.assign(one, { result: "not tried", saw });
-      for (const key of ["findings", "step", "device"] as const) delete one[key];
+      Object.assign(one, { result: "not tried", saw, ...(view ? { device: view.device } : {}) });
+      for (const key of ["findings", "step"] as const) delete one[key];
     } else {
       if (!view) return `the result of ${id}: ${noSuchView ? "there is no view by the number you gave. Name the one" : "name the view"} that shows it`;
       if (view.number < from) return `the result of ${id}: view ${view.number} is from before the case was written down. Try it, and name a view of what came of it`;
@@ -205,14 +216,13 @@ export class Cases {
   /** What finish waits for, in words for the agent, or undefined for nothing. `quoted`: puts words of a rule or a case in quotes, cut to a length. */
   open(quoted: (words: string, most: number) => string): string | undefined {
     const named = ({ id, text, from }: Rule): string => `${id}${from === "site" ? " (the site says)" : ""} ${quoted(text, 80)}`;
-    const list = (some: readonly string[]): string => `${some.slice(0, MOST_NAMED).join("; ")}${some.length > MOST_NAMED ? `; and ${some.length - MOST_NAMED} more` : ""}`;
     const cases = this.rules.flatMap((rule) => rule.cases);
     const toTry = [...this.rules.filter((rule) => rule.cases.length === 0 && rule.why === undefined).map(named), ...cases.filter(({ result }) => result === "to try").map(({ id, tried }) => `${id} ${quoted(tried, 80)}`)];
     const once = this.rules.filter((rule) => rule.cases.length === 1 && rule.why === undefined && wasTried(rule.cases[0]!) && rule.cases[0]!.device === FIRST_DEVICE).map(named);
     const unnamed = cases.filter(({ result, findings }) => result === "problem" && !findings?.length).map(({ id }) => id);
     const parts = [
-      toTry.length > 0 ? `Not tried yet: ${list(toTry)}. Try each, or close it as not_tried and say why. Begin with rules that nobody has tried at all.` : "",
-      once.length > 0 ? `Tried in one case only: ${list(once)}. Try the case most likely to show a fault, or give the rule no_more_needed, and say why no other makes sense.` : "",
+      toTry.length > 0 ? `Not tried yet: ${firstOf(toTry)}. Try each, or close it as not_tried and say why. Begin with rules that nobody has tried at all.` : "",
+      once.length > 0 ? `Tried in one case only: ${firstOf(once)}. Try the case most likely to show a fault, or give the rule no_more_needed, and say why no other makes sense.` : "",
       unnamed.length > 0 ? `A problem that no finding is named for: ${unnamed.join(", ")}. Record it with report_finding and give the case its number, or correct the result if it was no problem.` : "",
     ].filter(Boolean);
     // The words may be the site's own: said here by the run, they are to be read as no more than a name.
@@ -221,7 +231,12 @@ export class Cases {
 
   /** The list once the test is over, with what code knows where the agent said nothing: whether a case was tried after all is not among it. */
   ended(noWhy: NonNullable<Case["noWhy"]>): Rule[] {
-    return this.rules.map((rule) => ({ ...rule, cases: rule.cases.map((one) => (one.result === "to try" ? { ...one, noWhy } : one)), ...(rule.cases.length === 0 && rule.why === undefined ? { noWhy: "nothing written" as const } : {}) }));
+    const { checks, devices = [], cookies } = this.brief;
+    return this.rules.map((rule) => {
+      const cases = rule.cases.map((one) => (one.result === "to try" ? { ...one, noWhy } : one));
+      const notOn = isTried(rule) ? withoutResult(cases, askedOn({ checks, devices, cookies }, rule.checkId)) : [];
+      return { ...rule, cases, ...(cases.length === 0 && rule.why === undefined ? { noWhy: "nothing written" as const } : {}), ...(notOn.length > 0 ? { notOn } : {}) };
+    });
   }
 }
 
@@ -235,15 +250,28 @@ export const shortened = (rules: readonly Rule[]): Rule[] =>
     ...(rule.notOn === undefined ? {} : { notOn: rule.notOn.map((one) => ({ ...one, ...(one.why === undefined ? {} : { why: one.why.slice(0, SAW_MOST) }) })) }),
   }));
 
-/** Why a rule was not tried, as far as anything says: of the rule itself, or of its last case that was not. Undefined where nothing does: it may then have been tried all the same. */
-const whyNot = ({ why, cases }: Rule): string | undefined => why ?? cases.filter(({ result }) => result === "not tried").at(-1)?.saw;
-/** And what code knows of it then: of the rule, or of its last case. */
-const noWhyOf = ({ noWhy, cases }: Rule): NoWhy => noWhy ?? cases.at(-1)?.noWhy ?? "nothing written";
+type Said = Pick<Rule, "why" | "noWhy" | "cases">;
+/** Why a rule was not tried, as far as anything says: of the rule itself, or of its last case that was not. Undefined where nothing does, and while a case of it has no result: it may then have been tried all the same. */
+const whyNot = ({ why, cases }: Said): string | undefined => (cases.some(({ result }) => result === "to try") ? undefined : (why ?? cases.filter(({ result }) => result === "not tried").at(-1)?.saw));
+/** And what code knows of it then: of the rule, or of its last case with no result. */
+const noWhyOf = ({ noWhy, cases }: Said): NoWhy => noWhy ?? cases.flatMap((one) => one.noWhy ?? []).at(-1) ?? "nothing written";
+const reasonOf = (rule: Said): { why: string } | { noWhy: NoWhy } => {
+  const why = whyNot(rule);
+  return why === undefined ? { noWhy: noWhyOf(rule) } : { why };
+};
+/** Those of some devices that none of a rule's cases has a result of, each with what is said of it there. */
+const withoutResult = (cases: readonly Case[], devices: readonly string[]): NonNullable<Rule["notOn"]> =>
+  devices.filter((device) => !cases.some((one) => wasTried(one) && one.device === device)).map((device) => ({ device, ...reasonOf({ cases: cases.filter((one) => one.device === device) }) }));
+/** Where a rule is not recorded as tried, with `on` for a device by its id. */
+export const placeOf = ({ device, part }: NonNullable<Rule["notOn"]>[number], on: (device: string) => string): string => `${on(device)}${part === undefined ? "" : `, in the part ${part}`}`;
 
 /** What is said beside an item of the rules it holds, with `shown` for words of the agent's and `on` for a device by its id: "" where all there is to say is that its one rule was tried. */
 export function triedWords(rules: readonly Rule[], shown: (words: string) => string, on: (device: string) => string): string {
   const not = rules.filter((rule) => !isTried(rule));
-  const elsewhere = rules.flatMap(({ text, notOn = [] }) => notOn.map(({ device, why, noWhy = "nothing written" }) => ` Not recorded as tried on ${on(device)}: "${shown(text)}" (${shown(why ?? NO_WHY[noWhy])}).`)).join("");
+  const places = new Map<string, string[]>();
+  for (const { text, notOn = [] } of rules)
+    for (const one of notOn) places.set(placeOf(one, on), [...(places.get(placeOf(one, on)) ?? []), `"${shown(text)}" (${shown(one.why ?? NO_WHY[one.noWhy ?? "nothing written"])})`]);
+  const elsewhere = [...places].map(([place, what]) => ` Not recorded as tried on ${place}: ${what.join("; ")}.`).join("");
   if (rules.length === 0 || (rules.length === 1 && not.length === 0 && elsewhere === "")) return "";
   const because = (rule: Rule): string => ` (${shown(whyNot(rule) ?? NO_WHY[noWhyOf(rule)])})`;
   return `Rules recorded as tried: ${rules.length - not.length} of ${rules.length}${rules.length === 1 && not.length === 1 ? because(not[0]!) : ""}.${rules.length > 1 && not.length > 0 ? ` The others: ${not.map((rule) => `"${shown(rule.text)}"${because(rule)}`).join("; ")}.` : ""}${elsewhere}`;
@@ -255,17 +283,18 @@ export function notTriedWords(rules: readonly Rule[]): string {
   const silent = not.filter((rule) => whyNot(rule) === undefined).length;
   const said = not.length - silent;
   const of = (count: number): string => `${count} of ${rules.length} ${rules.length === 1 ? "rule" : "rules"}`;
-  return [said > 0 ? `${of(said)} ${said === 1 ? "was" : "were"} not tried, as far as the agent recorded.` : "", silent > 0 ? `For ${of(silent)} the agent wrote down no try.` : ""].filter(Boolean).join(" ");
+  return [said > 0 ? `${of(said)} ${said === 1 ? "was" : "were"} not tried, as far as the agent recorded.` : "", silent > 0 ? `For ${of(silent)} the agent wrote down no result.` : ""].filter(Boolean).join(" ");
 }
 
 /**
  * One list of what the parts of a shared test tried. A rule that several parts had is one, with the cases of each: it
- * counts as not tried only where no part tried it. Where one did, why another did not is kept with that one's devices
- * (`notOn`). `on`: the devices a part had an item on. Ids are given anew, for two parts may have used the same.
+ * counts as not tried only where every part says that it did not try it. Else why one did not is kept with that one's
+ * devices (`notOn`). `on`: the devices a part had an item on. `part`: what sets it apart from the others, in words that
+ * follow "the part". Ids are given anew, for two parts may have used the same.
  */
-export function joinedRules(checks: Brief["checks"], parts: readonly { rules: readonly Rule[]; on: (checkId: string) => string[] }[]): Rule[] {
+export function joinedRules(checks: Brief["checks"], parts: readonly { rules: readonly Rule[]; on: (checkId: string) => string[]; part: string }[]): Rule[] {
   return checks.flatMap(({ id: checkId }) => {
-    const all = parts.flatMap(({ rules, on }) => rules.filter((rule) => rule.checkId === checkId).map((rule) => ({ rule, on: on(checkId) })));
+    const all = parts.flatMap(({ rules, on, part }) => rules.filter((rule) => rule.checkId === checkId).map((rule) => ({ rule, on: on(checkId), part })));
     const groups: (typeof all)[] = [];
     for (const one of all) {
       const same = groups.find(([first]) => first!.rule.text === one.rule.text && first!.rule.from === one.rule.from);
@@ -276,15 +305,12 @@ export function joinedRules(checks: Brief["checks"], parts: readonly { rules: re
       const { text, from } = group[0]!.rule;
       const [id, cases] = [`${checkId}.${index + 1}`, group.flatMap(({ rule }) => rule.cases)];
       const triedOn = cases.filter(wasTried).map(({ device }) => device);
-      const whys = new Set<string>();
-      const notOn: NonNullable<Rule["notOn"]> = [];
-      for (const { rule, on } of group) {
-        const why = isTried(rule) || triedOn.length === 0 ? rule.why : whyNot(rule);
-        const without = isTried(rule) || triedOn.length === 0 ? [] : on.filter((device) => !triedOn.includes(device));
-        for (const device of without) notOn.push({ device, ...(why === undefined ? { noWhy: noWhyOf(rule) } : { why }) });
-        // One that another part tried on this same device is not said to be untried there. Its reason is kept all the same.
-        if (without.length === 0 && why !== undefined) whys.add(why);
-      }
+      const nobody = group.every(({ rule }) => !isTried(rule) && whyNot(rule) !== undefined);
+      const something = !nobody && group.some(({ rule }) => isTried(rule) || whyNot(rule) !== undefined);
+      const whys = new Set(group.flatMap(({ rule }) => ((nobody || isTried(rule)) && rule.why) || []));
+      const notOn = group.flatMap(({ rule, on, part }) =>
+        (!something ? [] : isTried(rule) ? withoutResult(rule.cases, on) : on.map((device) => ({ device, ...reasonOf(rule) }))).map(({ device, ...reason }) => ({ device, ...(triedOn.includes(device) ? { part } : {}), ...reason })),
+      );
       return { id, checkId, text, from, cases: cases.map((one, at) => ({ ...one, id: caseId(id, at) })), ...(whys.size > 0 ? { why: [...whys].join(" ") } : cases.length === 0 ? { noWhy: "nothing written" as const } : {}), ...(notOn.length > 0 ? { notOn } : {}) };
     });
   });

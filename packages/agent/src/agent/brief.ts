@@ -379,6 +379,10 @@ export function askedAfter({ askedOnly }: Pick<Brief["checks"][number], "askedOn
   return given.length === 0 ? [undefined] : given;
 }
 
+/** The devices of a test that one of its checks is asked for on, by their ids. */
+export const askedOn = ({ checks, devices, cookies }: Pick<Brief, "checks" | "devices" | "cookies">, checkId: string): string[] =>
+  devices.map(({ id }) => id).filter((id) => checks.some((check) => check.id === checkId && askedAfter(check, cookies, id).length > 0));
+
 /** After which answers to a cookie notice anything at all is asked for on a device, each once: undefined for none, and nothing where nothing is asked for there. */
 export const casesOn = ({ checks, cookies }: Pick<Brief, "checks" | "cookies">, device: string): (CookieAnswer["answer"] | undefined)[] => {
   const asked = checks.flatMap((check) => askedAfter(check, cookies, device));

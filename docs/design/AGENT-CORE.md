@@ -711,7 +711,9 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   the first device alone. A rule the site states is named as that, and what is in quotes is said to be no instruction.
   It tells how much may still be sent, and where that is nothing the agent closes what needs it. It waits at most three
   times, again only where something was settled since, only while 8 turns are left, and never once the test was told to
-  end. A model that never uses the list is told once, and its next finish is the end.
+  end. A finish in the same reply as an entry that was not taken comes back with what was not, for a problem may stand in
+  it: that is one of the three times, whatever else is settled and however many turns are left. A model that never uses
+  the list is told once, and its next finish is the end.
 - **Where the run itself then ends the test** (a limit, a reply that was cut off, a model that could not be asked),
   every item has its answer, so it is no test that could not be finished. Its result does not say that the agent
   finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the
@@ -720,12 +722,18 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
 Nothing in the list changes an answer or a verdict, and nothing in it reads as a pass. The report says beside each item
 how many of its rules are recorded as tried and which are not, with the reason. It lists every case under "What was
 tried". The result of the run says how many rules were not tried, as far as the agent recorded, and apart from those for
-how many it wrote down no try. It may have looked at one of these and not said so: nothing is known of them, so they are
+how many it wrote down no result. It may have looked at one of these and not said so: nothing is known of them, so they are
 not called untried. In the record `why` holds the agent's words alone, and `noWhy` what code knows where it gave none. A
-case that is still "to try" at the end has no result written down, which is all that is said of it.
+case that is still "to try" at the end has no result written down, which is all that is said of it, and of its rule: that
+one is not called untried because another case of it was closed.
 
-A shared test has one list: a rule counts as not tried only where no part tried it. Where one part did, the reason of a
-part that could not is kept with its device (`notOn`), and stands beside the item too.
+A rule that was tried on one device says nothing of another. So at the end each rule that was tried names the devices its
+item is asked on that no result of it is of (`notOn`), with the reason the agent gave there or what code knows, and that
+stands beside the item too. Finish does not wait for it.
+
+A shared test has one list: a rule counts as not tried only where every part says that it did not try it. Where one part
+tried it, the reason of a part that could not is kept with its device in the same way. Where the two were on the same
+device, for two answers to a cookie notice, it also says in which part that was.
 
 What may be sent does not change: the same limits hold, and a case that needs a form with other values is one more
 sending against them.
