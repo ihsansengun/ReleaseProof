@@ -158,9 +158,10 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    rule, and is told as that. A picture cut to its frame on purpose, one marked as decoration, an icon, a stand-in
    for a picture to come and a difference of a few pixels are not listed. The bytes are those the browser was sent,
    from the run's own record, so a picture of another website is weighed too. What was not judged is counted, with
-   why: not loaded, drawn from lines (SVG), of a size or with bytes that are not known. The measuring looks at the
-   first 2,000 pictures and takes 0.4 seconds at most, and says so where that was not all. A picture's address is
-   never cut where that may split a secret: one that is too long goes without its query, or is not told. A place given as
+   why: not loaded, drawn from lines (SVG), of a size or with bytes that are not known, small enough to be an icon.
+   The measuring ends after 2,000 pictures or 0.4 seconds, and says so where that was not all of them. A picture's
+   address is never cut where that may split a secret: one that is too long goes without its query, or is not told.
+   A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries the page and
    the picture of the view it was seen in. Code numbers every view of the window the agent is told something of,
    and ends each such result with the number (`[View 7.]`). A view is taken before the next step that may change
