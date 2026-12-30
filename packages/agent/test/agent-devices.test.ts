@@ -103,6 +103,8 @@ const wide = (width: number | null = null, height: number | null = null) => ({ k
 const phone = (width: number | null = null, height: number | null = null, model: string | null = null) => ({ kind: "phone" as const, width, height, model });
 const answered = (status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id: "c1", status, note: "Seen in the menu.", ...more }] });
 const finish = () => use("finish", { summary: "Done." });
+/** Writes down one look at the item, and why no more is tried of it: finish then waits for nothing of that, and the result says nothing of it. */
+const lookedAt = () => use("update_cases", { cases: [{ rule: "c1", try: "Looked at the menu.", expect: "It has the link.", from: "instructions", result: "as_expected", saw: "It has.", view: 1 }, { rule: "c1", result: "not_tried", saw: "One look is all there is to it." }] });
 
 const place = (left: number, top: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
 const html = (title: string, body: string, head = `<meta name="viewport" content="width=device-width, initial-scale=1">`) => `<!doctype html><html><head><title>${title}</title>${head}<style>body{margin:0}</style></head><body>${body}</body></html>`;
@@ -1173,13 +1175,13 @@ describe("a test on the devices its brief names", () => {
 
   test("the result itself says of a device never looked at, one not opened as asked and one left out, for whoever reads only that", async () => {
     const reasonOf = async (devices: BriefDraft["devices"], script: Line[]) => (await run({ devices }, script)).report.results[0]!.reason;
-    const unseen = await reasonOf([wide(1440), phone()], [() => [answered(), finish()], () => [finish()]]);
+    const unseen = await reasonOf([wide(1440), phone()], [() => [lookedAt(), answered(), finish()], () => [finish()]]);
     assert.match(unseen, /^The agent finished\. What it reports are AI observations, not independently verified\. Not looked at on phone, 412×839\. The instructions name it, and the test ended without looking at the website on it\.$/);
     const cut = await reasonOf([wide(3840), wide(1000), wide(1100), wide(1200), wide(1300)], [() => [answered(), finish()], () => [finish()]]);
     assert.match(cut, /The instructions name a window 3840 wide\. /);
     assert.match(cut, /The instructions name 1 more device or window size than one test takes \(4\); it was not looked at\./);
     // One device, looked at as it was asked for: nothing is added.
-    assert.match(await reasonOf([wide(1440)], [() => [answered(), finish()]]), /not independently verified\.$/);
+    assert.match(await reasonOf([wide(1440)], [() => [lookedAt(), answered(), finish()]]), /not independently verified\.$/);
   });
 
   test("a device counts as looked at only once the agent was shown the website on it", async () => {

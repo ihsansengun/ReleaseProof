@@ -95,7 +95,9 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
 });
 /** Two items to verify and nothing to look for, so finish is held for nothing but unanswered items. */
 const VERIFY_ONLY: Partial<BriefDraft> = { checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The heading is visible.", kind: "verify" }] };
-const answered = () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
+/** Writes down one look at each item, and why no more is tried of it: finish then waits for nothing of that. These tests are of what else it waits for, and of how a test ends. */
+const lookedAt = () => use("update_cases", { cases: ["c1", "c2"].flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "not_tried", saw: "One look is all there is to it." }]) });
+const answered = () => [lookedAt(), use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
 /** Everything the model was given as text in the whole conversation. */
 const allText = (driver: Scripted): string => JSON.stringify(driver.turns[driver.turns.length - 1]!.messages.map((message) => (Array.isArray(message.content) ? message.content.filter((block) => (block as unknown as Block).type !== "image") : message.content)));
 
@@ -909,6 +911,8 @@ describe("the agent's limits, held where they take effect", () => {
     ], { site: menus, live: true });
     const steps = (await liveText()).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>).filter((event) => event.kind === "step" && (event.tool === "finish" || event.tool === "checklist"));
     assert.deepEqual(steps.map((event) => [event.tool, event.ok, event.failure ?? null, event.note ?? null]), [
+      // What it tried, its answers, and the finish that was sent back.
+      ["checklist", true, null, null],
       ["checklist", true, null, null],
       ["checklist", true, null, null],
       ["finish", true, null, null],
@@ -1297,7 +1301,7 @@ describe("the agent's limits, held where they take effect", () => {
     let warned = "";
     const looks: Line[] = Array.from({ length: 30 }, () => (turn: Turn) => {
       const words = wordsOf(turn);
-      if (/turns are left/.test(words)) warned = words;
+      if (/turns are left in this test/.test(words)) warned = words;
       return [use("find", { query: "Heading" })];
     });
     const { outcome, text } = await run(briefOf(), [() => answered(), ...looks], { site: menus, maxTurns: 22 });

@@ -1137,6 +1137,7 @@ const use = (name: string, input: unknown = {}): Block => ({ type: "tool_use", i
 const at = (x: number, y: number) => ({ type: "coordinate", x, y });
 const answered = (id: string, status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id, status, note: `Words on ${id}.`, ...more }] });
 const finish = (summary = "Done.") => use("finish", { summary });
+const lookedAt = (items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "not_tried", saw: "One look is all there is to it." }]) });
 /** The words of one message to the model. */
 const wordsIn = (message: Turn["messages"][number]): string => {
   const texts: string[] = [];
@@ -1193,7 +1194,10 @@ class Team implements Driver {
     this.turns.push({ part, at: Date.now(), turn: { ...turn, messages: [...turn.messages] } });
     const script = this.scripts[part] ?? (this.scripts["any part"] ? (this.scripts[part] = [...this.scripts["any part"]]) : undefined);
     if (!script) throw new Error(`no script for the part "${part}"`);
-    const content = (await script.shift()?.(turn)) ?? [finish()];
+    const given = (await script.shift()?.(turn)) ?? [finish()];
+    // An agent writes down what it tried before it ends. One look at each of its items is all there is here, and finish then waits for nothing of that.
+    const items = turn.messages.some((message) => JSON.stringify(message).includes('"update_cases"')) ? [] : [...wordsIn(turn.messages[0]!).matchAll(/^- (c\d+) \[/gm)].map(([, id]) => id!);
+    const content = given.flatMap((one) => (one.name === "finish" && items.length > 0 ? [lookedAt(items), one] : [one]));
     return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
   }
   async close(): Promise<void> {}
@@ -1421,7 +1425,7 @@ describe("a test in several browsers at the same time", () => {
       assert.equal(one.browser, step.browser, `step ${one.step}`);
       assert.equal(["/", `/own-${step.browser}`].includes(String(one.path ?? "/")), true, `step ${one.step} of browser ${step.browser} is told on ${one.path}`);
     }
-    for (const { part } of parts) assert.deepEqual(outcome.steps.filter((one) => one.browser === part).map((one) => one.tool), ["navigate", "navigate", "report_finding", "scroll", "update_checklist", "update_checklist", "update_checklist", "finish"]);
+    for (const { part } of parts) assert.deepEqual(outcome.steps.filter((one) => one.browser === part).map((one) => one.tool), ["navigate", "navigate", "report_finding", "scroll", "update_checklist", "update_checklist", "update_checklist", "update_cases", "finish"]);
   });
 
   test("the parts share what the pictures of one test may take of memory", async (t) => {
@@ -1442,7 +1446,7 @@ describe("a test in several browsers at the same time", () => {
 
   test("with no live log the report has the same form", async () => {
     const { outcome } = await ran({ checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] }, { [ON_DESKTOP]: [() => [answered("c1"), finish()]], [ON_PHONE]: [() => [answered("c1"), finish()]] }, { browsers: 2, live: false });
-    assert.deepEqual([outcome.checks[0]!.status, outcome.checks[0]!.devices, outcome.steps.length, outcome.steps.every((step) => step !== undefined)], ["holds", ["d1", "d2"], 6, true]);
+    assert.deepEqual([outcome.checks[0]!.status, outcome.checks[0]!.devices, outcome.steps.length, outcome.steps.every((step) => step !== undefined)], ["holds", ["d1", "d2"], 8, true]);
   });
 
   test("a part that fails ends no other: what it had is kept, what it did not get to is not checked, and why is said", async () => {

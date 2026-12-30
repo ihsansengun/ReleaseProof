@@ -2337,7 +2337,7 @@ type Turn = Parameters<NonNullable<Driver["converse"]>>[0];
 type Block = { type: string; text?: string; content?: unknown; is_error?: boolean };
 type Line = (turn: Turn) => Anthropic.Beta.BetaContentBlockParam[] | Promise<Anthropic.Beta.BetaContentBlockParam[]>;
 let calls = 0;
-const OWN = new Set(["inspect", "update_checklist", "report_finding", "fresh_session", "recheck_finding", "finish"]);
+const OWN = new Set(["inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "recheck_finding", "finish"]);
 const use = (name: string, input: unknown = {}): Anthropic.Beta.BetaToolUseBlock => ({ type: "tool_use", id: `toolu_${++calls}`, name, input, ...(OWN.has(name) ? {} : { toolset_name: "browser" }) }) as unknown as Anthropic.Beta.BetaToolUseBlock;
 /** Everything the last message tells the model, as text. */
 const told = (turn: Turn): string => {
@@ -2366,7 +2366,7 @@ class Scripted implements Driver {
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
     this.turns.push({ ...turn, messages: [...turn.messages] });
     const next = this.script.shift();
-    const content = next ? await next(turn) : [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "The script ended." }] }), use("finish", { summary: "Done." })];
+    const content = next ? await next(turn) : [lookedAt(), use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "The script ended." }] }), use("finish", { summary: "Done." })];
     return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 100 } } as unknown as Anthropic.Beta.BetaMessage;
   }
   async close(): Promise<void> {}
@@ -2405,7 +2405,9 @@ const refIn = (turn: Turn, line: RegExp): string => {
 };
 const at = (ref: string) => ({ target: { type: "ref", ref } });
 const look = (): Anthropic.Beta.BetaContentBlockParam[] => [use("read_page", { filter: "interactive" })];
-const end = (note = "Seen.") => [use("update_checklist", { items: [{ id: "c1", status: "holds", note }] }), use("finish", { summary: "Done." })];
+/** Writes down one look at the item, and why no more is tried of it: finish then waits for nothing of that. */
+const lookedAt = () => use("update_cases", { cases: [{ rule: "c1", try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule: "c1", result: "not_tried", saw: "One look is all there is to it." }] });
+const end = (note = "Seen.") => [lookedAt(), use("update_checklist", { items: [{ id: "c1", status: "holds", note }] }), use("finish", { summary: "Done." })];
 const enter = (turn: Turn, field: RegExp, text: string) => [use("left_click", at(refIn(turn, field))), use("type", { text })];
 
 /** Fills in and sends the sign-up or sign-in form that was just read, with one of the test's accounts. */
@@ -2510,7 +2512,7 @@ test("a manifest that states no scope is still refused, and one that states a fu
     assert.equal(several.outcome.browsers, undefined);
     assert.deepEqual(several.driver.jobs, alone.driver.jobs, "the instructions are read for one browser");
     assert.match(several.text, /^- This test may change the website, so it ran in one browser, and no problem was looked at a second time from a clean one: the same steps again would have sent everything twice\.$/m);
-    assert.deepEqual(several.driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "fresh_session", "finish"]);
+    assert.deepEqual(several.driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "finish"]);
     assert.match(several.after(1), /"recheck_finding" is not a tool of this test\./);
   } finally {
     await shop.close();

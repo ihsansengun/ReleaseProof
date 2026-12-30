@@ -101,7 +101,9 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   unclear: [],
   ...overrides,
 });
-const answered = () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
+/** Writes down one look at each item, and why no more is tried of it: finish then waits for nothing of that. These tests are of what else it waits for, and of how a test ends. */
+const lookedAt = () => use("update_cases", { cases: ["c1", "c2"].flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "not_tried", saw: "One look is all there is to it." }]) });
+const answered = () => [lookedAt(), use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
 /** Everything the model was given as text in the whole conversation. */
 const allText = (driver: Scripted): string => textsIn(driver.turns[driver.turns.length - 1]?.messages.map((message) => message.content) ?? []).join("\n");
 /** Every picture the model was given, in the order given. */
@@ -1709,7 +1711,7 @@ describe("the agent's limits, second part", () => {
   test("the report draws no link from a page's words: an address, with its scheme or without, and an e-mail address are written as code", async () => {
     const { text } = await run("/links", [
       () => [use("report_finding", { title: "Odd link to http://evil.example/offer", what_was_seen: "The page says: see http://evil.example/offer and www.evil.example or mail sales@evil.example, also `www.evil.example/a`b`` and [x](https://evil.example/y).", kind: "other", check_id: "c1" })],
-      () => [use("update_checklist", { items: [{ id: "c1", status: "does_not_hold", note: "Links to www.evil.example | and more.", finding_ids: [1] }, { id: "c2", status: "could_not_tell", note: "n" }] }), use("finish", { summary: "See www.evil.example." })],
+      () => [lookedAt(), use("update_checklist", { items: [{ id: "c1", status: "does_not_hold", note: "Links to www.evil.example | and more.", finding_ids: [1] }, { id: "c2", status: "could_not_tell", note: "n" }] }), use("finish", { summary: "See www.evil.example." })],
     ]);
     // Outside code, nothing of the address is left for a renderer to link.
     const outside = text.replace(/(`+)(?:(?!\1)[^\n])*?\1(?!`)/g, "");
