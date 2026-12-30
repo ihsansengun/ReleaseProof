@@ -7,7 +7,7 @@
 // conversation may be as long as any test's. What a part may do is what any test may do, no more. A part that
 // ends early ends no other. And no answer becomes surer by being put together: a check holds only where every part that
 // was asked it saw it hold, and what one device showed is never said of another.
-import { BudgetExceeded } from "../budget.ts";
+import { BudgetExceeded, type Budget } from "../budget.ts";
 import { Safeguards, type RunSafeguards } from "../execute/safeguards.ts";
 import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
@@ -607,10 +607,40 @@ export function nearing(left: { usd: number; tokens: number; minutes: number; de
   return undefined;
 }
 
-/** What the agent of a part is told then. Nothing in it may read as leave to answer for what was not looked at. */
-function lastCall(near: Limit): string {
+/** What the agent is told then: of the whole test where it has one browser, and of its own part where several share it. Nothing in it may read as leave to answer for what was not looked at. */
+function lastCall(near: Limit, whole = false): string {
   const why = { turns: "few turns are left", cost: "what the whole test may cost is nearly used up", tokens: "what the whole test may take of tokens is nearly used up", time: "the time of the whole test is nearly up" }[near];
-  return `This part of the test has to end now: ${why}. Look at nothing more. In your next reply give every item of yours its answer with update_checklist: for one you have looked at, what you saw; for one you have not, could_not_tell, with a note that you did not get to it. What you expect of an item is no answer. Record with report_finding any problem you have seen and not recorded yet. Then call finish in that same reply.`;
+  return `This ${whole ? "test" : "part of the test"} has to end now: ${why}. Look at nothing more. In your next reply give every item${whole ? "" : " of yours"} its answer with update_checklist: for one you have looked at, what you saw; for one you have not, could_not_tell, with a note that you did not get to it. What you expect of an item is no answer. Record with report_finding any problem you have seen and not recorded yet. Then call finish in that same reply.`;
+}
+
+/** One call, as `aheadOf` goes by it. */
+const calledOf = (budget: Budget, { usage, model }: Parameters<Share["hasToEnd"]>[0]): Called => ({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model) });
+/** What the last turns of a conversation will take, at the prices of its model. */
+const aheadOn = (budget: Budget, calls: readonly Called[], model: string): Ahead =>
+  aheadOf(calls, (tokens) => budget.billOf({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: tokens }, model), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model));
+/** Which limit is near for a conversation that began at `began` and has made `calls` calls, this one included. `going`: what the last turns of every conversation that spends of the same budget will take. */
+const nearFor = (budget: Budget, turnsLeft: number, going: readonly Ahead[], began: number, calls: number): Limit | undefined =>
+  turnsLeft <= LAST_TURNS ? "turns" : nearing(budget.left(), going, (LAST_TURNS * (Date.now() - began)) / 60_000 / calls, budget.limits.maxMinutes);
+
+/**
+ * The same for a test with one browser (`Share.hasToEnd`): it is told to end by the rules that a part of a shared test is
+ * told by. An agent that keeps its answers for the end would otherwise leave none at a limit. `ended` is given the limit.
+ */
+export function endOfOne(budget: Budget, ended: (near: Limit) => void): Pick<Share, "hasToEnd"> {
+  const began = Date.now();
+  const calls: Called[] = [];
+  let told = false;
+  return {
+    hasToEnd: (response, turnsLeft) => {
+      if (told) return undefined;
+      calls.push(calledOf(budget, response));
+      const near = nearFor(budget, turnsLeft, calls.length < 2 ? [] : [aheadOn(budget, calls, response.model)], began, calls.length);
+      if (near === undefined) return undefined;
+      told = true;
+      ended(near);
+      return lastCall(near, true);
+    },
+  };
 }
 
 /** Carries out a test in several browsers at the same time, one for each part, and gives back one outcome. */
@@ -647,9 +677,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
   /** What the last turns of each part still going will take. One that has not taken two yet is counted as the others are on average. */
   const ahead = (model: string): Ahead[] => {
     const going = parts.filter(({ ended }) => !ended);
-    const known = going.flatMap(({ calls }) =>
-      calls.length < 2 ? [] : [aheadOf(calls, (tokens) => budget.billOf({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: tokens }, model), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model))],
-    );
+    const known = going.flatMap(({ calls }) => (calls.length < 2 ? [] : [aheadOn(budget, calls, model)]));
     const usual = (of: (one: Ahead) => number): number => known.reduce((sum, one) => sum + of(one), 0) / Math.max(1, known.length);
     return [...known, ...going.slice(known.length).map(() => ({ tokens: usual((one) => one.tokens), usd: usual((one) => one.usd), dearerUsd: usual((one) => one.dearerUsd) }))];
   };
@@ -676,10 +704,10 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         cleanEach: begun.brief.cleanEach === true,
         isItem: (id) => begun.brief.checks.some((check) => check.id === id),
         nextFinding: () => (findings += 1),
-        hasToEnd: ({ usage, model }, turnsLeft) => {
-          own.calls.push({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model) });
+        hasToEnd: (response, turnsLeft) => {
+          own.calls.push(calledOf(budget, response));
           if (own.near !== undefined) return undefined;
-          own.near = turnsLeft <= LAST_TURNS ? "turns" : nearing(budget.left(), ahead(model), (LAST_TURNS * (Date.now() - own.began)) / 60_000 / own.calls.length, budget.limits.maxMinutes);
+          own.near = nearFor(budget, turnsLeft, ahead(response.model), own.began, own.calls.length);
           return own.near && lastCall(own.near);
         },
         mostFresh: () => freshFor(part),

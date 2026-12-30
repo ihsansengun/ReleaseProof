@@ -66,6 +66,8 @@ export type AgentSection = {
   lookupWays?: number[];
   /** What ended a look over the rest of the site within reach that finish waited for, every item having an answer (`AgentOutcome.reachCutShort`). Absent otherwise. */
   reachCutShort?: string;
+  /** The limit that was near when the agent of a test with one browser was asked to end it: "turns", "cost", "tokens" or "time" (`AgentOutcome.askedToEnd`). Absent otherwise. */
+  askedToEnd?: AgentOutcome["askedToEnd"];
   /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
   removedFeatureErrors?: number;
   /** What a functional test changed on the website, as far as the run knows. Absent in a read-only test, and where no browser was opened. */
@@ -185,6 +187,9 @@ function unseenWords({ brief, checks, devices, turns }: { brief: Pick<AgentSecti
   return [...(missed.length > 0 ? [neverLookedAtWords(missed)] : []), ...(unasked.length > 0 ? [notAskedForWords(unasked)] : [])];
 }
 
+/** Said where the agent was asked to end the test: it may have had more to look at. Not of a test that its limit then ended all the same, for that says so itself. */
+const askedToEndWords = ({ askedToEnd }: Pick<AgentOutcome, "askedToEnd">): string => `The agent was asked to end the test because the limit on ${askedToEnd} was near.`;
+
 /** What the instructions name that the test did not do as they say, in words, a sentence or two each, and how they were read where that decided what was done where. */
 function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "browsers" | "sharedSessions" | "untried">): string[] {
   return [
@@ -207,7 +212,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
   const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
   const leftOut = outcome.brief.checksLeftOut ?? 0;
   // Whoever reads only the result reads this: what was not done as the instructions say is in it, and not in the report alone.
-  const notDone = notAsInstructed(outcome).map((words) => ` ${words}`).join("");
+  const notDone = [...notAsInstructed(outcome), ...(outcome.askedToEnd && stopped === undefined ? [askedToEndWords(outcome)] : [])].map((words) => ` ${words}`).join("");
   // What ended the test may be words with no full stop of their own.
   const ended = stopped !== undefined && notDone !== "" && !/[.!?]["')\]]*$/.test(stopped) ? `${stopped}.` : stopped;
   // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
@@ -278,6 +283,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...(outcome.lookupsHeld ? { lookupsHeld: outcome.lookupsHeld } : {}),
       ...(outcome.lookupWays ? { lookupWays: outcome.lookupWays } : {}),
       ...(outcome.reachCutShort ? { reachCutShort: outcome.reachCutShort } : {}),
+      ...(outcome.askedToEnd ? { askedToEnd: outcome.askedToEnd } : {}),
       refused: outcome.refused,
       refusedNotListed: outcome.refusedNotListed,
       refusedNotListedMay: outcome.refusedNotListedMay,
@@ -416,6 +422,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} ${agent.sessions === 0 ? "No browser was opened and nothing" : "Nothing"} was looked at, so this report says nothing about the website.`, "");
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
   if (agent.reachCutShort) lines.push(`The agent had answered every item when finish was held for that look. It was then asked to look over the rest of the site within reach, and the test ended before that look was done: ${line(agent.reachCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
+  if (agent.askedToEnd && !report.stopped) lines.push(askedToEndWords(agent), "");
   const saidNo = agent.siteRefused ?? 0;
   const functional = report.safeguards?.scope === "functional";
   // In a test that may change the website: an answer beside a check may rest on a step that was refused, which the agent alone would say.

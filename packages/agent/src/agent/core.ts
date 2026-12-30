@@ -40,7 +40,7 @@ import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PH
 import { OwnSessions, type Answer } from "./own-sessions.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 import { BANS, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords } from "./ruled-out.ts";
-import { lanesOf, ofTheWhole, runTeam } from "./team.ts";
+import { endOfOne, lanesOf, ofTheWhole, runTeam, type Limit } from "./team.ts";
 import { Views, type View } from "./views.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
@@ -157,6 +157,8 @@ export type AgentOutcome = {
    * Absent otherwise.
    */
   reachCutShort?: string;
+  /** The limit that was near when the agent of a test with one browser was asked to end it (`endOfOne`). Absent where it was not, and in a test that several browsers shared: `untried` then says it of each part. */
+  askedToEnd?: Limit;
   /**
    * The instructions ask for each check to begin in a browser of its own, and not each is reported to have had one: two
    * were looked at in the same one, or may have been, for an answer does not say which it was seen in (`OwnSessions`).
@@ -1016,8 +1018,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   /** The summary given when finish waited for a look over the rest of the site within reach. */
   let heldSummary: string | undefined;
   let warnedFew = false;
-  /** Set when this part of a test was told to end (`Share.hasToEnd`): finish waits for nothing more to be looked at then. */
+  /** Set when this test, or this part of one, was told to end (`Share.hasToEnd`): finish waits for nothing more to be looked at then. */
   let toEnd = false;
+  const { hasToEnd } = share ?? endOfOne(budget, (near) => void (outcome.askedToEnd = near));
   /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), the agent's stopping without a call, a reply cut off, or a model that could not be asked. */
   let stoppedByRun = false;
   /** The most turns this conversation may take. */
@@ -1867,7 +1870,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
             } else extra.push(said(`[${told} No picture is attached from here on: take a screenshot when you need one.]${number}`));
           } else await endView(false);
           // Said last, after the window: it is what the next turn is to go by.
-          const lastCall = share?.hasToEnd(response, turnsLeft);
+          const lastCall = hasToEnd(response, turnsLeft);
           if (lastCall !== undefined) {
             toEnd = true;
             extra.push(said(`[${lastCall}]`));
