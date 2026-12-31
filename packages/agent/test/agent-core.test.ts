@@ -3429,13 +3429,13 @@ describe("a finding, and the page its picture shows", () => {
 
 describe("the agent core's model", () => {
   test("is its own setting, checked like every other", () => {
-    assert.deepEqual(agentRoutingFromEnv({}), { model: SONNET, effort: "medium" });
+    assert.deepEqual(agentRoutingFromEnv({}), { model: SONNET, effort: "high" });
     assert.deepEqual(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: HAIKU, RELEASEPROOF_EFFORT_AGENT: "low" }), { model: HAIKU, effort: "low" });
-    assert.deepEqual(agentRoutingFromEnv({ RELEASEPROOF_MODEL: HAIKU }), { model: HAIKU, effort: "medium" });
+    assert.deepEqual(agentRoutingFromEnv({ RELEASEPROOF_MODEL: HAIKU }), { model: HAIKU, effort: "high" });
     assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: "gpt-9" }));
     assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: OPUS }));
     assert.equal(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: OPUS, RELEASEPROOF_ALLOW_OPUS: "on" }).model, OPUS);
-    assert.deepEqual(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: SONNET_NEXT }), { model: SONNET_NEXT, effort: "medium" });
+    assert.deepEqual(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: SONNET_NEXT }), { model: SONNET_NEXT, effort: "high" });
     assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_EFFORT_AGENT: "extreme" }));
   });
 

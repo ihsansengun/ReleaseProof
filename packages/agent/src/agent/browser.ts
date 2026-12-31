@@ -780,6 +780,11 @@ export class Reach {
     return this.used().map(({ ways }) => ways);
   }
 
+  /** How many pages of the site were opened so far, each counted once whatever its address asked for. */
+  pagesOpened(): number {
+    return new Set([...this.opened].map((address) => this.split(address)[0])).size;
+  }
+
   /** An address as its path, without a slash at its end, and its query. */
   private split(address: string): [string, string] {
     const at = address.indexOf("?");
@@ -2576,6 +2581,11 @@ export class AgentBrowser {
       const to = new URL(form.action).pathname;
       if (kept(to)) this.reach.sees({ to, on: here.pathname, fields: [...new Set(form.fields.filter((field) => field.kind !== "hidden" && field.name !== "").map((field) => field.name))] });
     }
+  }
+
+  /** How many pages of the site the window opened so far (`Reach.pagesOpened`). */
+  pagesOpened(): number {
+    return this.reach.pagesOpened();
   }
 
   /** What is within reach and was not looked at, or hardly (`Reach.left`), each address as the model is shown one. */

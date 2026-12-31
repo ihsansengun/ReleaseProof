@@ -15,6 +15,13 @@ whatever model ran.
 | execute | drives the browser through each scenario | `claude-haiku-5-5` | medium |
 | escalate | re-runs a scenario that gave no trustworthy verdict | `claude-sonnet-5-5` | medium |
 
+The agent that carries out a test by itself (`docs/design/AGENT-CORE.md`) is
+no stage: it runs on `claude-sonnet-5-5` at high effort. A test is a long task
+of many steps, and at medium effort this model more often ends one before all
+of it is done. What it thinks is billed as output, so a step costs more. A
+reply that is cut off at its limit of output is asked for once more, with twice
+the room.
+
 `claude-opus-5-5` is not used by any stage and is refused unless
 `RELEASEPROOF_ALLOW_OPUS` is `on`. A request cannot choose it at all.
 
@@ -34,6 +41,7 @@ Environment variables; in CI, repository variables of the same names.
 | `RELEASEPROOF_MODEL_<STAGE>` | model for one stage: `ANALYSE`, `PLAN`, `DISCOVER`, `EXECUTE`, `ESCALATE` |
 | `RELEASEPROOF_MODEL` | model for every stage not set individually |
 | `RELEASEPROOF_EFFORT_<STAGE>`, `RELEASEPROOF_EFFORT` | effort: `low`, `medium`, `high`, `xhigh`, `max` |
+| `RELEASEPROOF_MODEL_AGENT`, `RELEASEPROOF_EFFORT_AGENT` | model and effort of the agent |
 | `RELEASEPROOF_ESCALATION=off` | never re-run a scenario on the escalation model |
 | `RELEASEPROOF_ALLOW_OPUS=on` | permit `claude-opus-5-5` where a stage names it |
 | `RELEASEPROOF_MAX_USD` | cost limit of a run; default $2 |

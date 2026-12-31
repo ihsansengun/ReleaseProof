@@ -723,7 +723,14 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   end. A finish in the same reply as an entry that was not taken comes back with what was not, for a problem may stand in
   it: that is one of the three times, whatever else is settled and however many turns are left. A model that never uses
   the list is told once, and its next finish is the end.
-- **Where the run itself then ends the test** (a limit, a reply that was cut off, a model that could not be asked),
+- **A test that would end early is told so, once.** Where finish waits for nothing more and there is still room for a
+  look over the site (20 turns, half of the money and half of the time), it names the rules closed without a try and
+  those tried in one or two cases with nothing wrong found, and says what the test has used of its turns, its time and
+  its money and how many pages of the site it opened. An agent may close a rule for want of turns while most of them are
+  left, or say of all pages what it saw of two. Code does not judge its reasons and changes no answer: the next finish
+  is the end, with whatever stands then. A rule with a problem is settled and is not named, and an agent that wrote
+  nothing down of what it tried is not told, for there is nothing to go by.
+- **Where the run itself then ends the test** (a limit, a reply that was cut off twice in a row, a model that could not be asked),
   every item has its answer, so it is no test that could not be finished. Its result does not say that the agent
   finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the
   look above too (`casesCutShort`, `reachCutShort`).

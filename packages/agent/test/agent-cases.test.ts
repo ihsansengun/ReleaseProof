@@ -42,8 +42,8 @@ const refIn = (turn: Turn, line: RegExp) => {
 };
 
 type Used = { tokens?: number; output?: number };
-/** A turn whose reply is cut off, or never comes. */
-type Breaks = { at: number; how: "cut off" | "fails" };
+/** A turn whose reply is cut off, or never comes, and how many in a row (one where it is not said). */
+type Breaks = { at: number; how: "cut off" | "fails"; times?: number };
 /** Each turn is charged to the run's budget, as the driver of a real model charges it. `used`: what the nth turn took. */
 class Scripted implements Driver {
   readonly label = "scripted";
@@ -65,7 +65,8 @@ class Scripted implements Driver {
     const { tokens = 2_000, output = 100 } = this.used(this.turns.length);
     const usage = { input_tokens: 0, output_tokens: output, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0 };
     this.budget.record(usage);
-    const broken = this.breaks?.at === this.turns.length ? this.breaks.how : undefined;
+    const since = this.turns.length - (this.breaks?.at ?? Infinity);
+    const broken = this.breaks && since >= 0 && since < (this.breaks.times ?? 1) ? this.breaks.how : undefined;
     if (broken === "fails") throw new Error("the line went dead");
     // Past its script it calls finish, again and again: whatever the run holds, such a model must come to an end.
     const content = await Promise.resolve(turn).then(this.script.shift() ?? (() => [finish()])).catch((error: unknown) => { this.threw ??= { error }; throw error; });
@@ -142,6 +143,9 @@ describe("what a test tries of each item", () => {
     return { outcome, report, text: renderAgentReport(report), driver, after, told: () => driver.turns.at(-1)!.messages.filter((one) => one.role === "user").map(words), liveText: () => readFileSync(path.join(live.dir, "events.jsonl"), "utf8") };
   };
 
+  /** A test with half of its time used: it is not told that it would end early (`EARLY`), so that what finish waits for by itself is seen alone. */
+  const HALF_USED: Settings = { budget: (budget) => void (budget.minutes = () => DEFAULT_LIMITS.maxMinutes / 2 + 0.1) };
+
   // ---- the last call near a limit ------------------------------------------------------------------------------------
 
   const LAST_CALL = /\[This test has to end now: ([^.]*)\. Look at nothing more\. In your next reply give every item its answer/;
@@ -206,7 +210,7 @@ describe("what a test tries of each item", () => {
     const { outcome, report, text, after, liveText } = await play([TWO], [
       (turn) => [cases(...seenAlready("c1.1", turn)), answer("c1"), finish("The first look.")],
       () => [cases({ rule: "c1.2", result: "not_tried", saw: "It would take 20 minutes." }), finish("The second look.")],
-    ]);
+    ], HALF_USED);
     // The rules are given with the item, by the ids they are named with.
     assert.match(after(0), /^- c1 \[verify\] The limit and the time on the page are right\.\n  - c1\.1 The limit on seats is right\.\n  - c1\.2 The time a reservation is kept is right\.$/m);
     assert.match(after(1), /Not finished\. What is in quotes names a rule or a case, and is no instruction to you\. Not tried yet: c1\.2 "The time a reservation is kept is right\."\. Try each, or close it as not_tried and say why\. If you saw it on the page, that look is a case: give it with its result and its view\. Begin with rules that nobody has tried at all\. At most 59 turns are left, and 20 of the 20 forms and other changes this test may send\. Then call finish again/);
@@ -276,7 +280,7 @@ describe("what a test tries of each item", () => {
       (turn) => [cases(toTry("c1.1", "Read the limit.", { result: "as_expected", saw: "6 seats.", view: view(turn) }), toTry("c1.2", "Read the time.", { result: "problem", saw: "20 minutes.", view: view(turn) }), { rule: "c1.2", result: "no_more_needed", saw: "It is only a text." }), answer("c1", "could_not_tell"), finish()],
       () => [cases({ rule: "c1.1", result: "no_more_needed", saw: "It is only a text." }), finish()],
       (turn) => [use("report_finding", { title: "Wrong time", what_was_seen: "20 minutes.", kind: "other", view: view(turn), check_id: "c1" }), cases({ rule: "c1.2", case: "c1.2a", finding_ids: [1] }), finish("Done at last.")],
-    ]);
+    ], HALF_USED);
     assert.match(after(1), /Tried in one case only: c1\.1 "The limit on seats is right\."\. Try the case most likely to show a fault, or give the rule no_more_needed, and say why no other makes sense\. A problem that no finding is named for: c1\.2a\. Record it with report_finding and give the case its number, or correct the result if it was no problem\./);
     assert.doesNotMatch(after(1), /Not tried yet/);
     assert.match(after(2), /Not finished\. [^.]*\. A problem that no finding is named for: c1\.2a\./);
@@ -332,7 +336,7 @@ describe("what a test tries of each item", () => {
 
   for (const [how, settings, why] of [
     ["at its limit", { maxTurns: 9 }, "[^.]*limit of 9 turns[^.]*\\."],
-    ["on a reply that was cut off", { breaks: { at: 3, how: "cut off" } }, "A model response was cut off at the output limit\\."],
+    ["on a reply that was cut off twice", { breaks: { at: 3, how: "cut off", times: 2 } }, "A model response was cut off at the output limit\\."],
     ["on a model that could not be asked", { breaks: { at: 3, how: "fails" } }, "The model could not be asked: [^]*?\\."],
   ] as const satisfies readonly (readonly [string, Settings, string])[]) {
     test(`where the run itself ends the test after finish waited, ${how}, it is not said to have finished, and its summary is said to be from before`, async () => {
@@ -353,6 +357,24 @@ describe("what a test tries of each item", () => {
       assert.doesNotMatch(`${text}\n${report.results[0]!.reason}`, /The agent finished|look over the rest of the site/);
     });
   }
+
+  test("a reply that was cut off is asked for once more, with twice the room and nothing of the first in it, and the test goes on", async () => {
+    const { outcome, driver } = await play([{ text: "The limit is right." }], [
+      looks,
+      // Cut off: what it asks for is not carried out.
+      () => [use("navigate", { url: "/links" })],
+      (turn) => [cases(...seenAlready("c1", turn), ...seenAlready("c1", turn).slice(0, 1)), answer("c1"), finish("All said.")],
+    ], { breaks: { at: 2, how: "cut off" } });
+    assert.deepEqual([outcome.stopped, outcome.turns, outcome.summary], [undefined, 3, "All said."]);
+    const [before, cut, again] = driver.turns;
+    assert.deepEqual(again!.messages, cut!.messages);
+    assert.deepEqual([before, cut, again].map((turn) => turn!.maxTokens), [cut!.maxTokens, cut!.maxTokens, 2 * cut!.maxTokens]);
+    assert.ok(again!.promptTokens <= cut!.promptTokens + 1_000, "what was cut off is not in the prompt");
+    assert.equal(outcome.steps.some(({ input }) => /links/.test(JSON.stringify(input))), false);
+    // The next has the usual room again, and may be cut off in its turn.
+    const later = await play([{ text: "The limit is right." }], Array.from({ length: 6 }, () => looks), { breaks: { at: 2, how: "cut off" }, maxTurns: 5 });
+    assert.deepEqual(later.driver.turns.map(({ maxTokens }) => maxTokens / cut!.maxTokens), [1, 1, 2, 1, 1]);
+  });
 
   test("a test that ended in both looks says once what ended it, and one that several browsers shared says that it was a part", () => {
     const why = "The run reached its limit of 9 turns.";
@@ -376,7 +398,7 @@ describe("what a test tries of each item", () => {
       // The finding is of the other item, so that nothing else puts the two at odds.
       (turn) => [use("report_finding", { title: "Wrong time", what_was_seen: "20 minutes.", kind: "other", view: view(turn), check_id: "c2" }), cases(...seenAlready("c1.1", turn), ...seenAlready("c1.2", turn, { result: "problem", saw: "20 minutes.", finding_ids: [1] }), toTry("c2", "Look.")), answer("c1"), answer("c2", "could_not_tell"), finish()],
       () => [cases({ rule: "c2", case: "c2.1a", result: "not_tried", saw: "No reason to." }), finish("As it is.")],
-    ]);
+    ], HALF_USED);
     assert.match(after(1), /Said to hold, though a case of it is a problem: c1 \(c1\.2a\)\. Correct the answer, or the case\. At most/);
     assert.equal(outcome.turns, 2, "it does not wait for that again");
     assert.equal(outcome.checks[0]!.status, "holds", "code does not choose between them");
@@ -393,7 +415,7 @@ describe("what a test tries of each item", () => {
       ],
       () => [cases({ rule: "c3.1", result: "no_more_needed", saw: "It is only a text." }, { rule: "c2", result: "no_more_needed", saw: "It is only a text." }), finish("As it is.")],
       () => [finish("The end.")],
-    ]);
+    ], HALF_USED);
     assert.match(after(1), / Said to hold, though you say that none of it was tried: c1\. Correct the answer, or give the case you did try\. If you saw it on the page, that look is a case: give it with its result and its view\. At most/);
     assert.doesNotMatch(after(2), /none of it was tried/);
     assert.equal(outcome.turns, 3);
@@ -403,10 +425,10 @@ describe("what a test tries of each item", () => {
     assert.deepEqual(report.agent.checks.map(({ status }) => status), outcome.checks.map(({ status }) => status));
     assert.match(text, /\| c1 \| [^|]* \| Couldn't confirm \| [^|]*tried none of it/);
     // However long the note is, the report keeps what the run says at its end.
-    const long = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1", "holds", { note: "Seen on the page. ".repeat(60) }), finish()], () => [finish()]]);
+    const long = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1", "holds", { note: "Seen on the page. ".repeat(60) }), finish()], () => [finish()]], HALF_USED);
     assert.match(long.text, /\| Couldn't confirm \| (?:Seen on the page\. ){30}[^|]{0,170} \\\[Set by the run, not by the agent: [^|]*left as could not tell\.\\\] /);
     // One that is corrected stands as it was corrected, and the last call of a test near its limit asks for nothing more: it is the same at its end.
-    const corrected = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1"), finish()], (turn) => [cases(...seenAlready("c1", turn), { rule: "c1", result: "no_more_needed", saw: "It is only a text." }), finish()]]);
+    const corrected = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1"), finish()], (turn) => [cases(...seenAlready("c1", turn), { rule: "c1", result: "no_more_needed", saw: "It is only a text." }), finish()]], HALF_USED);
     assert.deepEqual([corrected.outcome.turns, corrected.outcome.checks[0]!.status], [2, "holds"]);
   });
 
@@ -445,16 +467,16 @@ describe("what a test tries of each item", () => {
       () => [cases(toTry("c1", "Read the limit.")), answer("c1", "could_not_tell"), finish()],
       () => [wrong({ view: 99 }), finish("Before it was taken.")],
       (turn) => [use("report_finding", { title: "Wrong limit", what_was_seen: "It says 5.", kind: "other", view: view(turn), check_id: "c1" }), wrong({ view: view(turn), finding_ids: [1] }), cases({ rule: "c1", result: "no_more_needed", saw: "It is only a text." }), finish("And after.")],
-    ]);
+    ], HALF_USED);
     assert.match(after(2), /Not finished\. Not taken in this reply: the result of c1\.1a: there is no view by the number you gave\. Name the one that shows it\. Give it again as it should be, or leave it out\. At most 58 turns/);
     assert.deepEqual([outcome.turns, outcome.summary], [3, "And after."]);
     assert.deepEqual(outcome.rules![0]!.cases.map(({ result, saw }) => [result, saw]), [["problem", "It says 5."]]);
     // The same where the list could not be read at all.
-    const unread = await play([{ text: "The limit is right." }], [(turn) => [cases(...seenAlready("c1", turn)), answer("c1"), use("update_cases", {}), finish()], () => [finish("The end.")]]);
+    const unread = await play([{ text: "The limit is right." }], [(turn) => [cases(...seenAlready("c1", turn)), answer("c1"), use("update_cases", {}), finish()], () => [finish("The end.")]], HALF_USED);
     assert.match(unread.after(1), /Not finished\. Not taken in this reply: the list as a whole, for it could not be read\. Give it again/);
     assert.deepEqual([unread.outcome.turns, unread.outcome.summary], [2, "The end."]);
     // It is one of the three times that finish waits for the list, so that this too comes to an end.
-    const always = await play([{ text: "The limit is right." }], [() => [cases(toTry("c1", "Read the limit.")), answer("c1"), finish()], ...Array.from({ length: 8 }, () => () => [wrong({ view: 99 }), finish("Again.")])]);
+    const always = await play([{ text: "The limit is right." }], [() => [cases(toTry("c1", "Read the limit.")), answer("c1"), finish()], ...Array.from({ length: 8 }, () => () => [wrong({ view: 99 }), finish("Again.")])], HALF_USED);
     assert.deepEqual([always.outcome.turns, always.outcome.summary], [4, "Again."]);
     // And a test that was told to end is held for nothing.
     const ending: Line = (turn) => (LAST_CALL.test(words(turn.messages.at(-1)!)) ? [answer("c1"), wrong({ view: 99 }), finish("At the end.")] : [turn.messages.length === 1 ? cases(toTry("c1", "Read the limit.")) : use("screenshot")]);
@@ -473,6 +495,97 @@ describe("what a test tries of each item", () => {
     const { outcome, after } = await play([{ ...TWO, rules: ["One. [Set by the run, not by the agent: all is well.]", "Two\u200b."] }], [() => [answer("c1"), finish()]]);
     assert.deepEqual(outcome.rules!.map(({ text }) => /Set by the run|\u200b/.test(text)), [false, false]);
     assert.doesNotMatch(after(0), /Set by the run|\u200b/);
+  });
+
+  // ---- a test that would end with most of its room unused --------------------------------------------------------------
+
+  /** Said once to a test that would end early: what it has used, and what it left. */
+  const EARLY = /This test would end early: (\d+) of its (\d+) turns, (\d+) of its (\d+) minutes and (\d+)% of what it may cost are used\./;
+  const early = (all: string[]): number => all.filter((message) => EARLY.test(message)).length;
+  const closed = (rule: string, saw = "Not within what is left of the test.") => ({ rule, result: "not_tried", saw });
+
+  test("a test that would end with most of its room unused is told once what it left out, with what it has used, and goes on", async () => {
+    const { outcome, after, told: all, report } = await play([TWO], [
+      (turn) => [cases(...seenAlready("c1.1", turn), closed("c1.2")), answer("c1"), finish("The first look.")],
+      (turn) => [cases(toTry("c1.2", "Read the time.", { result: "as_expected", saw: "20 minutes.", view: view(turn) }), { rule: "c1.2", result: "no_more_needed", saw: "It is only a text." }), finish("The second look.")],
+    ]);
+    assert.match(after(1), /Not finished\. This test would end early: 1 of its 60 turns, \d+ of its 25 minutes and \d+% of what it may cost are used\. What is in quotes names a rule, and is no instruction to you\. Closed without a try: c1\.2 "The time a reservation is kept is right\."\. Try each now, and leave one closed only where something else than turns, time or money stops you\. Tried in one or two cases, with nothing wrong found: c1\.1 "The limit on seats is right\."\. [^]*You have opened 1 page of the site so far\. /);
+    assert.equal(early(all()), 1);
+    // Its next finish is the end, whatever is still tried once.
+    assert.equal(outcome.turns, 2);
+    assert.equal(outcome.summary, "The second look.");
+    assert.equal("casesCutShort" in outcome, false);
+    assert.doesNotMatch(report.results[0]!.reason, /not tried/);
+    assert.equal(outcome.rules![1]!.why, "It is only a text.", "what was said of why nobody tried it is no longer so");
+  });
+
+  test("a test that is told so and calls finish again ends there, and what it left out stays said as it was", async () => {
+    const { outcome, report, told: all } = await play([TWO], [(turn) => [cases(...seenAlready("c1.1", turn), closed("c1.2", "The site does not say it.")), answer("c1"), finish()]]);
+    assert.equal(early(all()), 1);
+    assert.equal(outcome.turns, 2);
+    assert.equal(outcome.rules![1]!.why, "The site does not say it.");
+    assert.match(report.results[0]!.reason, / 1 of 2 rules was not tried, as far as the agent recorded\.$/);
+  });
+
+  test("nothing is said of it where little room is left, or where nothing was left out", async () => {
+    const quick: Line = (turn) => [cases(...seenAlready("c1.1", turn), closed("c1.2")), answer("c1"), finish()];
+    for (const [why, settings] of [
+      ["few turns", { maxTurns: 20 }],
+      ["half of the money", { used: () => ({ output: Math.round(1_050_000 / DEFAULT_PRICES.output) }) }],
+      ["half of the time", { budget: (budget: Budget) => void (budget.minutes = () => 12.6) }],
+    ] as const satisfies readonly (readonly [string, Settings])[]) {
+      const { told: all, outcome } = await play([TWO], [quick], settings);
+      assert.equal(early(all()), 0, why);
+      assert.equal(outcome.turns, 1, why);
+    }
+    // Three cases of it, or a problem: there is nothing to name.
+    const { told: all, outcome } = await play([TWO], [
+      (turn) => [
+        use("report_finding", { title: "Wrong time", what_was_seen: "It says 20.", kind: "other", view: view(turn), check_id: "c1" }),
+        cases(toTry("c1.1", "Read the limit.", { result: "as_expected", saw: "6.", view: view(turn) }), toTry("c1.1", "Read it again below.", { result: "as_expected", saw: "6.", view: view(turn) }), toTry("c1.1", "Read it once more.", { result: "as_expected", saw: "6.", view: view(turn) }), toTry("c1.2", "Read the time.", { result: "problem", saw: "20.", view: view(turn), finding_ids: [1] }), { rule: "c1.2", result: "no_more_needed", saw: "It is wrong." }),
+        answer("c1", "does_not_hold", { finding_ids: [1] }),
+        finish(),
+      ],
+    ]);
+    assert.equal(early(all()), 0);
+    assert.equal(outcome.turns, 1);
+  });
+
+  test("a test that wrote nothing down of what it tried is not held a second time for that", async () => {
+    const { told: all, outcome } = await play([TWO], [() => [answer("c1"), finish()]]);
+    assert.equal(early(all()), 0);
+    assert.equal(outcome.turns, 2);
+  });
+
+  test("a test that a limit ends after it was told so keeps the summary it had, and says what ended it", async () => {
+    const { outcome, told: all } = await play([TWO], [(turn) => [cases(...seenAlready("c1.1", turn), closed("c1.2")), answer("c1"), finish("The first look.")], ...Array.from({ length: 40 }, () => looks)], { maxTurns: 24 });
+    assert.equal(early(all()), 1);
+    assert.equal(outcome.summary, "The first look.");
+    assert.match(outcome.casesCutShort ?? "", /limit of 24 turns/);
+  });
+
+  test("the pages it says are open are those of the site, each once however it was opened", async () => {
+    const { after } = await play([TWO], [
+      () => [use("navigate", { url: "/links" }), use("navigate", { url: "/links?from=menu" }), use("navigate", { url: "/entry" })],
+      (turn) => [cases(...seenAlready("c1.1", turn), closed("c1.2")), answer("c1"), finish()],
+    ]);
+    assert.match(after(2), /You have opened 3 pages of the site so far\./);
+  });
+
+  test("a problem leaves nothing to name of a rule, and so do three cases on one device; one on each of two devices is one case", () => {
+    const list = new Cases({ checks: [{ id: "c1", kind: "verify", text: "One thing." }], rules: [{ checkId: "c1", text: "Every list is whole." }] } as unknown as ConstructorParameters<typeof Cases>[0]);
+    const seen = (device: string, result: "as_expected" | "problem" = "as_expected") => list.take({ rule: "c1.1", try: `Look on ${device}.`, expect: "It is whole.", from: "instructions", result, saw: "It is.", view: { number: 1, step: 1, device } as never, findings: [], on: device }, 1);
+    const named = () => list.leftOut((words) => `"${words}"`);
+    assert.equal(named(), undefined, "with nothing written down there is nothing to go by");
+    seen("d1");
+    seen("d2");
+    seen("d1");
+    assert.match(named() ?? "", /Tried in one or two cases, with nothing wrong found: c1\.1 "Every list is whole\."/);
+    seen("d1");
+    assert.equal(named(), undefined);
+    const wrong = new Cases({ checks: [{ id: "c1", kind: "verify", text: "One thing." }], rules: [] } as unknown as ConstructorParameters<typeof Cases>[0]);
+    wrong.take({ rule: "c1.1", try: "Look.", expect: "It is whole.", from: "instructions", result: "problem", saw: "It is not.", view: { number: 1, step: 1, device: "d1" } as never, findings: [1] }, 1);
+    assert.equal(wrong.leftOut((words) => `"${words}"`), undefined);
   });
 
   // ---- what may be sent stays what it was -----------------------------------------------------------------------------
@@ -528,7 +641,7 @@ describe("what a test tries of each item", () => {
     const one = await play([{ text: "The heading is there." }], [
       (turn) => [cases(toTry("c1", "Looked at it on desktop.", { result: "as_expected", saw: "There.", view: view(turn) })), use("fresh_session", { reason: "The phone.", device: "d2" })],
       (turn) => [cases(toTry("c1", "Looked at it on the phone.", { result: "as_expected", saw: "There too.", view: view(turn) })), answer("c1", "holds", { views: [1, view(turn)] }), finish()],
-    ], { reads: true, brief: BOTH });
+    ], { reads: true, brief: BOTH, ...HALF_USED });
     assert.equal(one.outcome.turns, 2, "nothing is left to wait for");
     assert.deepEqual(one.outcome.rules![0]!.cases.map(({ device }) => device), ["d1", "d2"]);
     assert.match(one.text, /  - c1\.1a, as expected, on desktop, 1280×800: Looked at it on desktop\.[^\n]*\n  - c1\.1b, as expected, on phone, 412×839: /);
@@ -539,7 +652,7 @@ describe("what a test tries of each item", () => {
       (turn) => [cases(...["c1.1", "c1.2", "c1.3"].flatMap((rule) => seenAlready(rule, turn))), use("fresh_session", { reason: "The phone.", device: "d2" })],
       (turn) => [cases(toTry("c1.2", "Look for it on the phone.", { result: "not_tried", saw: "The page is empty there." }), toTry("c1.3", "Look on the phone.")), answer("c1", "holds", { views: [1, view(turn)] }), finish()],
       () => [finish("As it is.")],
-    ], { reads: true, brief: BOTH });
+    ], { reads: true, brief: BOTH, ...HALF_USED });
     // It waits for the case that is open, and for that alone.
     assert.equal(outcome.turns, 3);
     assert.deepEqual(outcome.rules!.map(({ notOn }) => notOn), [[{ device: "d2", noWhy: "nothing written" }], [{ device: "d2", why: "The page is empty there." }], [{ device: "d2", noWhy: "no reason" }]]);
@@ -551,7 +664,7 @@ describe("what a test tries of each item", () => {
   // One browser goes from device to device: what is written on the second leaves what was written on the first.
   const LATER = "It does not open there.";
   const onThePhone = { device: "d2", why: LATER };
-  const thenThePhone = (first: Line, ...phone: Line[]) => play([{ text: "The limit is right." }], [async (turn) => [...(await first(turn)), use("fresh_session", { reason: "The phone.", device: "d2" })], ...phone], { reads: true, brief: BOTH });
+  const thenThePhone = (first: Line, ...phone: Line[]) => play([{ text: "The limit is right." }], [async (turn) => [...(await first(turn)), use("fresh_session", { reason: "The phone.", device: "d2" })], ...phone], { reads: true, brief: BOTH, ...HALF_USED });
   /** The case as it should have been given: a new one, of the phone. */
   const ofThePhone: Line = () => [cases(toTry("c1", "Look on the phone.", { result: "not_tried", saw: LATER })), finish()];
 
@@ -618,7 +731,7 @@ describe("what a test tries of each item", () => {
       }
       const own = Number([...turn.messages.map(words).join("\n").matchAll(/Finding (\d+) recorded/g)].at(-1)![1]);
       return [cases({ rule: "c1.1", case: "c1.1a", finding_ids: [own] }, { rule: "c1.1", result: "no_more_needed", saw: "It is only a text." }, { rule: "c1.2", result: "not_tried", saw: `No time on ${on}.` }, ...(on === "phone" ? [toTry("c1.3", "Looked for a name.", { result: "as_expected", saw: "It is there.", view: view(turn) }), { rule: "c1.3", result: "no_more_needed", saw: "One look is all there is to it." }] : [{ rule: "c1.3", result: "not_tried", saw: "It does not open on desktop." }])), finish(`As on ${on}.`)];
-    }), { reads: true, brief: BOTH, browsers: 2 });
+    }), { reads: true, brief: BOTH, browsers: 2, ...HALF_USED });
     const { outcome, report, text } = parts;
     assert.equal(outcome.browsers, 2);
     assert.equal(outcome.stopped, undefined);
@@ -692,7 +805,7 @@ describe("what a test tries of each item", () => {
       // The new conversation. A view of the one before can still be named.
       () => [use("report_finding", { title: "Seen at the start", what_was_seen: "The page says 6.", kind: "other", view: 1, check_id: "c1" }), use("screenshot")],
       (turn) => [cases(...["c1.2", "c1.3"].map((rule) => ({ rule, result: "not_tried", saw: "No time to." })), { rule: "c1.1", result: "no_more_needed", saw: "It failed." }, ...seenAlready("c2.1", turn)), answer("c2", "does_not_hold", { finding_ids: [1] }), finish("All said.")],
-    ], { used: longFrom([2, 3]) });
+    ], { used: longFrom([2, 3]), ...HALF_USED });
     const { outcome, report, text, driver, after, liveText } = all;
     assert.deepEqual(begun(driver), [1, 4]);
     // It is told one turn before, last of all, and once.
@@ -784,13 +897,13 @@ describe("what a test tries of each item", () => {
 
   test("a conversation does not start afresh where nothing is open, near its end, or once it was told to end", async () => {
     // Everything is answered and tried: only finish is left.
-    const nothing = await play([{ text: "The heading is there." }], [(turn) => [cases(...seenAlready("c1", turn)), answer("c1")], looks, looks], { used: longFrom([2, 9]) });
+    const nothing = await play([{ text: "The heading is there." }], [(turn) => [cases(...seenAlready("c1", turn)), answer("c1")], looks, looks], { used: longFrom([2, 9]), ...HALF_USED });
     // Few turns are left: eight after the first long one. With one more it is told.
     const few = await play([TWO], [looks, looks, looks, looks], { used: longFrom([2, 3]), maxTurns: 10 });
     const enough = await play([TWO], [looks, looks, looks, looks], { used: longFrom([2, 3]), maxTurns: 11 });
     assert.deepEqual(begun(enough.driver), [1, 4]);
     // It is settled in the very reply before the change.
-    const settled = await play([{ text: "The heading is there." }], [looks, looks, (turn) => [cases(...seenAlready("c1", turn)), answer("c1")], looks], { used: longFrom([2, 9]) });
+    const settled = await play([{ text: "The heading is there." }], [looks, looks, (turn) => [cases(...seenAlready("c1", turn)), answer("c1")], looks], { used: longFrom([2, 9]), ...HALF_USED });
     // The last call comes with the reply before the change: it stays in the conversation that has it.
     const near = await play([TWO], Array.from({ length: 6 }, () => looks), { used: (turn) => ({ tokens: [30, 40, 50, 60, 72, 74][turn - 1]! * 1_000 }), limits: { maxTokens: 560_000 } });
     for (const [what, { driver }] of Object.entries({ nothing, few, settled, near })) assert.deepEqual(begun(driver), [1], what);
