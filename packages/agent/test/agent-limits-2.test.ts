@@ -101,8 +101,8 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   unclear: [],
   ...overrides,
 });
-/** Writes down one look at each item, and why no more is tried of it: finish then waits for nothing of that. These tests are of what else it waits for, and of how a test ends. */
-const lookedAt = () => use("update_cases", { cases: ["c1", "c2"].flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "no_more_needed", saw: "One look is all there is to it." }]) });
+/** Writes down three looks at each item, and why no more is tried of it: finish then waits for nothing of that. These tests are of what else it waits for, and of how a test ends. */
+const lookedAt = () => use("update_cases", { cases: ["c1", "c2"].flatMap((rule) => [...["Looked at the page.", "Looked again further down.", "Looked once more at the end."].map((what) => ({ rule, try: what, expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 })), { rule, result: "no_more_needed", saw: "One look is all there is to it." }]) });
 const answered = () => [lookedAt(), use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
 /** Everything the model was given as text in the whole conversation. */
 const allText = (driver: Scripted): string => textsIn(driver.turns[driver.turns.length - 1]?.messages.map((message) => message.content) ?? []).join("\n");

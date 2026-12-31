@@ -1127,7 +1127,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   const { hasToEnd } = share ?? alone!;
   /** The agent's own notes for when its conversation begins anew, and the turn it gave them in. Kept whole, for what is a secret may be learned later: they are cut as they are told. */
   let ownNotes = { turn: 0, words: "" };
-  /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), the agent's stopping without a call, a reply cut off, or a model that could not be asked. */
+  /** The run itself ended the test, nothing of the page's (or anything did but a safeguard, once the test was told that it would end early): a limit of the run (its turns, its cost, its time), the agent's stopping without a call, a reply cut off, or a model that could not be asked. */
   let stoppedByRun = false;
   /** The most turns this conversation may take. */
   const mostTurns = options.maxTurns ?? MAX_TURNS;
@@ -1731,8 +1731,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           settledThen = cases.settled;
           for (const id of atOdds) namedAtOdds.add(id);
           for (const id of untried) namedUntried.add(id);
-          const sendings = functional && !brief.noFormSubmission && safeguards ? Math.max(0, safeguards.submissionsLeft) : undefined;
-          told.push(`${unseenWithin ? "" : "Not finished. "}${open} At most ${turnsLeft} turns are left${sendings === undefined ? "" : `, and ${sendings || "none"} of the ${WRITE_LIMITS.submissions} forms and other changes this test may send${sendings === 0 ? ": close a case that needs one as not_tried" : ""}`}. Then call finish again, with your summary brought up to date.`);
+          told.push(`${unseenWithin ? "" : "Not finished. "}${open} ${leftWords(turnsLeft)} Then call finish again, with your summary brought up to date.`);
         }
         return { parts: [said(told.join(" "))], error: true, held: "noted" };
       }
@@ -1744,8 +1743,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         heldFor = { reach: false, cases: true };
         heldSummary = modelsWords(parsed.data.summary.trim());
         const pages = browser.pagesOpened();
-        const used = `${outcome.turns} of its ${mostTurns} turns, ${Math.ceil(budget.minutes())} of its ${budget.limits.maxMinutes} minutes and ${Math.ceil((100 * budget.costUsd()) / budget.limits.maxUsd)}% of what it may cost are used`;
-        return { parts: [said(`Not finished. This ${share ? "part of the test" : "test"} would end early: ${used}. ${early} You have opened ${pages} page${pages === 1 ? "" : "s"} of the site so far. Where a rule is settled, leave it as it is. Then call finish again, with your answers and your summary brought up to date.`)], error: true, held: "noted" };
+        const [minutes, cost] = [`${Math.ceil(budget.minutes())} of ${share ? "" : "its "}${budget.limits.maxMinutes} minutes`, `${Math.ceil((100 * budget.costUsd()) / budget.limits.maxUsd)}% of what it may cost`];
+        const used = share ? `${outcome.turns} of its ${mostTurns} turns are used, and of the whole test ${minutes} and ${cost}` : `${outcome.turns} of its ${mostTurns} turns, ${minutes} and ${cost} are used`;
+        return { parts: [said(`Not finished. This ${share ? "part of the test" : "test"} would end early: ${used}. ${early} You have opened ${pages} page${pages === 1 ? "" : "s"} of the site so far. Where a rule is settled, leave it as it is. Do only what the instructions do not rule out. ${leftWords(turnsLeft)} Then call finish again, with your answers and your summary brought up to date.`)], error: true, held: "noted" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
@@ -1840,6 +1840,11 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     ...(brief.cookies ? ["", "How the instructions say to answer a cookie notice:", ...brief.cookies.map(({ answer, words, devices }) => `- ${COOKIE_WORDS[answer]}${words === "" ? "" : `: ${words}`}${onlyWhere({ askedOnly: { ...(devices ? { devices } : {}) } }, brief)}`)] : []),
     ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
   ];
+  /** How many turns are left, and how much may still be sent, in words for the agent. */
+  const leftWords = (turnsLeft: number): string => {
+    const sendings = functional && !brief.noFormSubmission && safeguards ? Math.max(0, safeguards.submissionsLeft) : undefined;
+    return `At most ${turnsLeft} turns are left${sendings === undefined ? "" : `, and ${sendings || "none"} of the ${WRITE_LIMITS.submissions} forms and other changes this test may send${sendings === 0 ? ": close a case that needs one as not_tried" : ""}`}.`;
+  };
   /** What was left out so far, for a test that would end early. */
   const leftOutWords = (): string | undefined => cases.leftOut((words, most) => quoted(browser.takenOut(words), most));
   /** Whether anything is left to do but to finish: an item with no answer, or something that finish would wait for, or was told of. */
@@ -1962,7 +1967,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       /** What this conversation took with its first reply, and whether the agent was told that it starts afresh, or that once more. */
       let began: number | undefined;
       let afresh: "no" | "soon" | "asked again" = "no";
-      /** The last reply was cut off, and is asked for once more with twice the room: what the model thinks is counted in it, and is long now and then. */
+      /** The last reply was cut off, and is asked for once more: what the model thinks is counted in it, and is long now and then. */
       let cutOff = false;
       while (!finished && outcome.stopped === undefined) {
         if (outcome.turns >= mostTurns) {
@@ -1981,7 +1986,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         lookedAtEnd = false;
         try {
           // The cost limit is asked with what the prompt has grown to: by what was actually added, where that is more than a turn usually adds.
-          response = await driver.converse({ system, tools, messages, promptTokens: promptTokens + Math.max(TURN_GROWTH_TOKENS, added + 1_000), maxTokens: cutOff ? 2 * TURN_MAX_TOKENS : TURN_MAX_TOKENS });
+          response = await driver.converse({ system, tools, messages, promptTokens: promptTokens + Math.max(TURN_GROWTH_TOKENS, added + 1_000), maxTokens: TURN_MAX_TOKENS });
         } catch (error) {
           if (error instanceof BudgetExceeded) {
             outcome.stopped = `${error.message}.`;
@@ -2000,12 +2005,15 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         const had = views.latest()?.number ?? 0;
         if (response.stop_reason === "refusal") {
           outcome.stopped = "The model declined to continue.";
+          stoppedByRun = toldEarly;
           break;
         }
         if (response.stop_reason === "max_tokens" && !cutOff) {
-          // Nothing of it was carried out, for its last call may be half a call, and nothing of it is kept in the conversation.
+          // Nothing of it was carried out, for its last call may be half a call, and nothing of it is kept in the
+          // conversation. It gets no more room than before: a longer reply may take longer than whoever hands it on waits.
           cutOff = true;
           promptTokens -= response.usage.output_tokens;
+          tell([said("[Your last reply was cut off at its limit of output, and nothing of it was carried out. What you were told before it still holds. Answer again, shorter: fewer calls in one reply, and fewer words.]")]);
           continue;
         }
         if (response.stop_reason === "max_tokens") {
@@ -2189,7 +2197,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     abandoned = true;
     if (outcome.stopped === undefined) {
       outcome.stopped = error.message;
-      stoppedByRun = error.byLimit;
+      // A test that was told it would end early had all it needed: what it met as it looked further costs it none of that.
+      stoppedByRun = error.byLimit || toldEarly;
     }
   } finally {
     // A safeguard may have stopped the test after the last turn asked for it: the page goes on while the model is

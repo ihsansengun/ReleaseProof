@@ -19,8 +19,8 @@ The agent that carries out a test by itself (`docs/design/AGENT-CORE.md`) is
 no stage: it runs on `claude-sonnet-5-5` at high effort. A test is a long task
 of many steps, and at medium effort this model more often ends one before all
 of it is done. What it thinks is billed as output, so a step costs more. A
-reply that is cut off at its limit of output is asked for once more, with twice
-the room.
+reply that is cut off at its limit of output is asked for once more, shorter.
+A second one in a row ends the test.
 
 `claude-opus-5-5` is not used by any stage and is refused unless
 `RELEASEPROOF_ALLOW_OPUS` is `on`. A request cannot choose it at all.

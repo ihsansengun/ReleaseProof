@@ -103,8 +103,8 @@ const wide = (width: number | null = null, height: number | null = null) => ({ k
 const phone = (width: number | null = null, height: number | null = null, model: string | null = null) => ({ kind: "phone" as const, width, height, model });
 const answered = (status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id: "c1", status, note: "Seen in the menu.", ...more }] });
 const finish = () => use("finish", { summary: "Done." });
-/** Writes down one look at the item, and why no more is tried of it: finish then waits for nothing of that, and the result says nothing of it. */
-const lookedAt = () => use("update_cases", { cases: [{ rule: "c1", try: "Looked at the menu.", expect: "It has the link.", from: "instructions", result: "as_expected", saw: "It has.", view: 1 }, { rule: "c1", result: "no_more_needed", saw: "One look is all there is to it." }] });
+/** Writes down three looks at the item, and why no more is tried of it: finish then waits for nothing of that, and the result says nothing of it. */
+const lookedAt = () => use("update_cases", { cases: [...["Looked at the menu.", "Looked again further down.", "Looked once more at the end."].map((what) => ({ rule: "c1", try: what, expect: "It has the link.", from: "instructions", result: "as_expected", saw: "It has.", view: 1 })), { rule: "c1", result: "no_more_needed", saw: "One look is all there is to it." }] });
 
 const place = (left: number, top: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
 const html = (title: string, body: string, head = `<meta name="viewport" content="width=device-width, initial-scale=1">`) => `<!doctype html><html><head><title>${title}</title>${head}<style>body{margin:0}</style></head><body>${body}</body></html>`;
