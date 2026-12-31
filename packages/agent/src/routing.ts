@@ -100,7 +100,11 @@ export function describeRouting(routing: Routing): string {
 /** The model and effort of the agent that tests a site in one browser session (`agent/core.ts`). */
 export type AgentRouting = { model: string; effort: Effort };
 
-export const DEFAULT_AGENT_ROUTING: AgentRouting = { model: SONNET, effort: "medium" };
+/**
+ * High effort: a test is a long task of many steps, and at medium effort this model more often ends one before all of it
+ * is done (platform.claude.com, "Prompting Claude Sonnet 5.5", "Calibrate effort").
+ */
+export const DEFAULT_AGENT_ROUTING: AgentRouting = { model: SONNET, effort: "high" };
 
 /**
  * The agent core's model and effort: `RELEASEPROOF_MODEL_AGENT` and `RELEASEPROOF_EFFORT_AGENT`, then the run-wide

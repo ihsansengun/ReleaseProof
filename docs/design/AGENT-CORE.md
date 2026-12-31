@@ -723,7 +723,17 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   end. A finish in the same reply as an entry that was not taken comes back with what was not, for a problem may stand in
   it: that is one of the three times, whatever else is settled and however many turns are left. A model that never uses
   the list is told once, and its next finish is the end.
-- **Where the run itself then ends the test** (a limit, a reply that was cut off, a model that could not be asked),
+- **A test that would end early is told so, once.** Where finish waits for nothing more and there is still room for a
+  look over the site (20 turns, half of the money and half of the time), it names the rules closed without a try and
+  those tried in one or two cases with nothing wrong found, and says what the test has used of its turns, its time and
+  its money, how many pages of the site it opened, and how much may still be sent. A rule that can take no other case is
+  not named, and it is told to do only what the instructions do not rule out. An agent may close a rule for want of turns while most of them are
+  left, or say of all pages what it saw of two. Code does not judge its reasons and changes no answer: the next finish
+  is the end, with whatever stands then. A rule with a problem is settled and is not named, and an agent that wrote
+  nothing down is not told, for there is nothing to go by. A test that was told so had all it needed to end: where a page
+  then stops answering, or the model declines, its answers and its summary stand, as after a limit below. What a
+  safeguard stops stays stopped, and a fresh browser that does not open ends the test as before. A small test that is really done takes one turn more for this.
+- **Where the run itself then ends the test** (a limit, a reply that was cut off twice in a row, a model that could not be asked),
   every item has its answer, so it is no test that could not be finished. Its result does not say that the agent
   finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the
   look above too (`casesCutShort`, `reachCutShort`).
@@ -777,8 +787,8 @@ Every turn sends the whole conversation again. A long one makes each further tur
 limits for what is still open (`agent/afresh.ts`).
 
 - *When.* The conversation takes 70,000 tokens or more and at least twice what it took at its first reply, something is
-  open (an item with no answer, or a rule that finish would wait for), more than eight turns are left, and the agent was
-  not told to end.
+  open (an item with no answer, a rule that finish would wait for, or one that a test which would end early was told of),
+  more than eight turns are left, and the agent was not told to end.
 - *What is asked.* The agent is told one reply before. It is to record what it has not, and to write what it needs to go
   on (`notes`, a field of `update_cases`; it is given at most 2,000 characters of them again). Where something of that
   reply was not taken, it is asked once more, and no more than once. Notes of both replies are kept.

@@ -2405,8 +2405,8 @@ const refIn = (turn: Turn, line: RegExp): string => {
 };
 const at = (ref: string) => ({ target: { type: "ref", ref } });
 const look = (): Anthropic.Beta.BetaContentBlockParam[] => [use("read_page", { filter: "interactive" })];
-/** Writes down one look at the item, and why no more is tried of it: finish then waits for nothing of that. */
-const lookedAt = () => use("update_cases", { cases: [{ rule: "c1", try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule: "c1", result: "no_more_needed", saw: "One look is all there is to it." }] });
+/** Writes down three looks at the item, and why no more is tried of it: finish then waits for nothing of that. */
+const lookedAt = () => use("update_cases", { cases: [...["Looked at the page.", "Looked again further down.", "Looked once more at the end."].map((what) => ({ rule: "c1", try: what, expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 })), { rule: "c1", result: "no_more_needed", saw: "One look is all there is to it." }] });
 const end = (note = "Seen.") => [lookedAt(), use("update_checklist", { items: [{ id: "c1", status: "holds", note }] }), use("finish", { summary: "Done." })];
 const enter = (turn: Turn, field: RegExp, text: string) => [use("left_click", at(refIn(turn, field))), use("type", { text })];
 
