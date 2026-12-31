@@ -2013,7 +2013,10 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           // conversation. It gets no more room than before: a longer reply may take longer than whoever hands it on waits.
           cutOff = true;
           promptTokens -= response.usage.output_tokens;
-          tell([said("[Your last reply was cut off at its limit of output, and nothing of it was carried out. What you were told before it still holds. Answer again, shorter: fewer calls in one reply, and fewer words.]")]);
+          tell([said(`[Your last reply was cut off at its limit of output, and nothing of it was carried out. What you were told before it still holds. Answer again, ${toEnd ? "with every call you were asked for and fewer words in each" : "shorter: fewer calls in one reply, and fewer words"}.]`)]);
+          // The prompt it answered held what the last step added. And it was no reply to a word that the conversation starts afresh: that is said again first.
+          added = 100;
+          afresh = "no";
           continue;
         }
         if (response.stop_reason === "max_tokens") {

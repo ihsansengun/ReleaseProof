@@ -730,9 +730,9 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   not named, and it is told to do only what the instructions do not rule out. An agent may close a rule for want of turns while most of them are
   left, or say of all pages what it saw of two. Code does not judge its reasons and changes no answer: the next finish
   is the end, with whatever stands then. A rule with a problem is settled and is not named, and an agent that wrote
-  nothing down is not told, for there is nothing to go by. A test that was told so had all it needed to end: where
-  anything but a safeguard then ends it, a page that stops answering included, its answers and its summary stand, as
-  after a limit below. A small test that is really done takes one turn more for this.
+  nothing down is not told, for there is nothing to go by. A test that was told so had all it needed to end: where a page
+  then stops answering, or the model declines, its answers and its summary stand, as after a limit below. What a
+  safeguard stops stays stopped, and a fresh browser that does not open ends the test as before. A small test that is really done takes one turn more for this.
 - **Where the run itself then ends the test** (a limit, a reply that was cut off twice in a row, a model that could not be asked),
   every item has its answer, so it is no test that could not be finished. Its result does not say that the agent
   finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the

@@ -42,8 +42,8 @@ const refIn = (turn: Turn, line: RegExp) => {
 };
 
 type Used = { tokens?: number; output?: number };
-/** A turn whose reply is cut off, or never comes, how many in a row (one where it is not said), and after how many turns again. */
-type Breaks = { at: number; how: "cut off" | "fails"; times?: number; every?: number };
+/** A turn whose reply is cut off, is a refusal, or never comes, how many in a row (one where it is not said), and after how many turns again. */
+type Breaks = { at: number; how: "cut off" | "declines" | "fails"; times?: number; every?: number };
 /** Each turn is charged to the run's budget, as the driver of a real model charges it. `used`: what the nth turn took. */
 class Scripted implements Driver {
   readonly label = "scripted";
@@ -70,7 +70,7 @@ class Scripted implements Driver {
     if (broken === "fails") throw new Error("the line went dead");
     // Past its script it calls finish, again and again: whatever the run holds, such a model must come to an end.
     const content = await Promise.resolve(turn).then(this.script.shift() ?? (() => [finish()])).catch((error: unknown) => { this.threw ??= { error }; throw error; });
-    return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: broken ? "max_tokens" : "tool_use", stop_sequence: null, usage } as unknown as Anthropic.Beta.BetaMessage;
+    return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: broken === "declines" ? "refusal" : broken ? "max_tokens" : "tool_use", stop_sequence: null, usage } as unknown as Anthropic.Beta.BetaMessage;
   }
   async close(): Promise<void> {}
 }
@@ -92,6 +92,9 @@ const PAGES: Record<string, string> = {
   "/entry": html("Entry", `<h1>Entry</h1><label>Code <input type="password" value="heron-lantern-42"></label>`),
   // It answers nothing any more a moment after it was opened.
   "/stuck": html("Stuck", `<h1>Stuck</h1><script>setTimeout(() => { for (;;); }, 300)</script>`),
+  "/long": html("Long", `<h1>Long</h1><p>${"A line of the long list of what is kept here. ".repeat(1_500)}</p>`),
+  // It sends far more than a page may by itself, and answers nothing after that.
+  "/floods": html("Floods", `<h1>Floods</h1><script>for (let n = 1; n <= 400; n += 1) fetch("/floods/" + n, { method: "POST" }); setTimeout(() => { for (;;); }, 300)</script>`),
   // Ten writes from one button, each to an address of its own, and one more from another.
   "/lists": html("Lists", `<h1>Lists</h1><button onclick="for (let n = 1; n <= 10; n += 1) fetch('/lists/' + n, { method: 'POST' })">Keep all ten</button> <button onclick="fetch('/lists/last', { method: 'POST' })">Keep the last</button> <button onclick="for (let n = 1; n <= 205; n += 1) fetch('/lists/' + n, { method: 'POST' })">Keep very many</button>`),
   // The site itself says no, 22 times, to what the page asks for by itself once it is there.
@@ -375,11 +378,25 @@ describe("what a test tries of each item", () => {
     assert.deepEqual([cut, again].map((turn) => turn!.maxTokens), [before!.maxTokens, before!.maxTokens]);
     assert.ok(again!.promptTokens < cut!.promptTokens + 2_000, "what was cut off is not counted as a part of the prompt");
     assert.equal(outcome.steps.some(({ input }) => /links/.test(JSON.stringify(input))), false);
+    // What the last step added is in the prompt by then: it is not counted a second time.
+    const long = await play([{ text: "The limit is right." }], [() => [use("navigate", { url: "/long" }), use("get_page_text")], looks, looks], { breaks: { at: 2, how: "cut off" }, used: (turn) => ({ tokens: turn === 1 ? 10_000 : 30_000 }) });
+    const [first, second, third] = long.driver.turns.map(({ promptTokens }) => promptTokens);
+    assert.ok(second! - 10_000 > 12_000, `${first}, ${second}: the page's words were added`);
+    assert.ok(third! < 30_000 + 10_000, `${third}`);
     // Two in a row end it. Two with a good one between them do not.
     const twice = await play([{ text: "The limit is right." }], Array.from({ length: 9 }, () => looks), { breaks: { at: 2, how: "cut off", times: 2 } });
     assert.deepEqual([twice.outcome.turns, twice.outcome.stopped], [3, "A model response was cut off at the output limit."]);
     const apart = await play([{ text: "The limit is right." }], Array.from({ length: 9 }, () => looks), { breaks: { at: 2, how: "cut off", every: 2 }, maxTurns: 7 });
     assert.match(apart.outcome.stopped ?? "", /limit of 7 turns/);
+  });
+
+  test("a reply cut off when it was to give every answer is asked to give them all, in fewer words", async () => {
+    const lines = (): Line[] => Array.from({ length: 9 }, () => looks);
+    const whole = await play([{ text: "The limit is right." }], lines(), { maxTurns: 7 });
+    const at = whole.driver.turns.findIndex((turn) => LAST_CALL.test(words(turn.messages.at(-1)!))) + 1;
+    assert.ok(at > 1);
+    const { driver } = await play([{ text: "The limit is right." }], lines(), { maxTurns: 7, breaks: { at, how: "cut off" } });
+    assert.match(words(driver.turns[at]!.messages.at(-1)!), /What you were told before it still holds\. Answer again, with every call you were asked for and fewer words in each\.\]$/);
   });
 
   test("a test that ended in both looks says once what ended it, and one that several browsers shared says that it was a part", () => {
@@ -617,6 +634,16 @@ describe("what a test tries of each item", () => {
     assert.equal(outcome.summary, "The first look.");
     assert.match(outcome.casesCutShort ?? "", /./);
     assert.equal(report.results[0]!.verdict, "unverified");
+    // So does a reply that is a refusal.
+    const quick: Line = (turn) => [cases(...seenAlready("c1.1", turn), closed("c1.2")), answer("c1"), finish("The first look.")];
+    const declined = await play([TWO], [quick, looks], { breaks: { at: 2, how: "declines" } });
+    assert.deepEqual([declined.outcome.stopped, declined.outcome.summary, declined.outcome.casesCutShort], [undefined, "The first look.", "The model declined to continue."]);
+    // What a safeguard stopped stays stopped, whatever the page does next.
+    const flooded = await play([TWO], [quick, () => [use("navigate", { url: "/floods" })], looks, looks], { stepDeadlineMs: 4_000 });
+    assert.equal(early(flooded.told()), 1);
+    assert.notEqual(flooded.outcome.stopped, undefined);
+    assert.equal(flooded.outcome.casesCutShort, undefined);
+    assert.equal(flooded.report.results[0]!.verdict, "blocked");
     // Before it was told, such a page ends the test as one that could not be finished.
     const before = await play([TWO], [(turn) => [cases(...seenAlready("c1.1", turn)), answer("c1"), use("navigate", { url: "/stuck" })], looks, looks], { stepDeadlineMs: 4_000 });
     assert.notEqual(before.outcome.stopped, undefined);
@@ -987,6 +1014,15 @@ describe("what a test tries of each item", () => {
     assert.equal(near.outcome.askedToEnd, "tokens");
     for (const [what, { told: all }] of Object.entries({ settled, near })) assert.equal(all().filter((message) => AFRESH.test(message)).length, 1, what);
     assert.ok(near.told().findIndex((message) => AFRESH.test(message)) < near.told().findIndex((message) => LAST_CALL.test(message)));
+  });
+
+  test("a reply cut off after the agent was told that its conversation starts afresh is no reply to that: it is told again first", async () => {
+    const lines = (): Line[] => Array.from({ length: 8 }, () => looks);
+    const whole = await play([TWO], lines(), { used: longFrom([2, 4]) });
+    assert.deepEqual(begun(whole.driver), [1, 4]);
+    const { driver } = await play([TWO], lines(), { used: longFrom([2, 5]), breaks: { at: 3, how: "cut off" } });
+    assert.equal(driver.turns.filter((turn) => AFRESH.test(words(turn.messages.at(-1)!))).length, 2);
+    assert.deepEqual(begun(driver), [1, 6]);
   });
 
   test("it starts afresh again once it has grown long again, and never twice in a row", async () => {
