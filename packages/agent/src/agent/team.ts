@@ -7,7 +7,8 @@
 // conversation may be as long as any test's. What a part may do is what any test may do, no more. A part that
 // ends early ends no other. And no answer becomes surer by being put together: a check holds only where every part that
 // was asked it saw it hold, and what one device showed is never said of another.
-import { BudgetExceeded, type Budget } from "../budget.ts";
+import { Budget, BudgetExceeded } from "../budget.ts";
+import { supportsFallbacks } from "../routing.ts";
 import { Safeguards, type RunSafeguards } from "../execute/safeguards.ts";
 import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
@@ -633,7 +634,7 @@ function lastCall(near: Limit, whole = false): string {
 const calledOf = (budget: Budget, { usage, model }: Parameters<Share["hasToEnd"]>[0]): Called => ({ tokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens, usd: budget.billOf(usage, model) });
 /** What the last turns of a conversation will take, at the prices of its model. */
 const aheadOn = (budget: Budget, calls: readonly Called[], model: string): Ahead =>
-  aheadOf(calls, (tokens) => budget.billOf({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: tokens }, model), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model));
+  aheadOf(calls, (tokens) => Budget.worstTurn(model, tokens, 0, supportsFallbacks(model) ? 2 : 1), (tokens) => budget.billOf({ input_tokens: 0, output_tokens: tokens }, model));
 /** Which limit is near for a conversation that began at `began` and has made `calls` calls, this one included. `going`: what the last turns of every conversation that spends of the same budget will take. */
 const nearFor = (budget: Budget, turnsLeft: number, going: readonly Ahead[], began: number, calls: number): Limit | undefined =>
   turnsLeft <= LAST_TURNS ? "turns" : nearing(budget.left(), going, (LAST_TURNS * (Date.now() - began)) / 60_000 / calls, budget.limits.maxMinutes);
@@ -641,16 +642,21 @@ const nearFor = (budget: Budget, turnsLeft: number, going: readonly Ahead[], beg
 /**
  * The same for a test with one browser (`Share.hasToEnd`): it is told to end by the rules that a part of a shared test is
  * told by. An agent that keeps its answers for the end would otherwise leave none at a limit. `ended` is given the limit.
+ * `anew`: its conversation began anew. How long the old one was, and what its turns took, says nothing of the new one.
  */
-export function endOfOne(budget: Budget, ended: (near: Limit) => void): Pick<Share, "hasToEnd"> {
+export function endOfOne(budget: Budget, ended: (near: Limit) => void): Pick<Share, "hasToEnd"> & { anew: () => void } {
   const began = Date.now();
   const calls: Called[] = [];
-  let told = false;
+  let [told, before] = [false, 0];
   return {
+    anew: () => {
+      before += calls.splice(0).length;
+      budget.forgetDearest();
+    },
     hasToEnd: (response, turnsLeft) => {
       if (told) return undefined;
       calls.push(calledOf(budget, response));
-      const near = nearFor(budget, turnsLeft, calls.length < 2 ? [] : [aheadOn(budget, calls, response.model)], began, calls.length);
+      const near = nearFor(budget, turnsLeft, calls.length < 2 ? [] : [aheadOn(budget, calls, response.model)], began, before + calls.length);
       if (near === undefined) return undefined;
       told = true;
       ended(near);

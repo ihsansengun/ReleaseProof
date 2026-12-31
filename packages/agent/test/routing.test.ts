@@ -122,6 +122,13 @@ test("a call that could pass the limit is refused before it is made, for the run
   assert.deepEqual(stageLimitsFromEnv({ RELEASEPROOF_MAX_USD_ESCALATE: "0.25", RELEASEPROOF_MAX_USD_EXECUTE: "9", RELEASEPROOF_MAX_USD_PLAN: "x" }, 2), { escalate: 0.25, execute: 2 });
 });
 
+test("the most a turn can cost has both attempts in it where the API may make two", () => {
+  // 100,000 tokens with a margin of 5% and 1,000, as a cache write, and 8,000 of an answer.
+  const once = (106_000 * 2.5 + 8_000 * 10) / 1e6;
+  assert.ok(Math.abs(Budget.worstTurn(SONNET, 100_000, 8_000, 1) - once) < 1e-9);
+  assert.ok(Math.abs(Budget.worstTurn(SONNET, 100_000, 8_000, 2) - 2 * once) < 1e-9);
+});
+
 // ---- the driver, against a local stand-in for the model API
 
 type Seen = { body: { model?: string; max_tokens?: number; output_config?: { effort?: string }; fallbacks?: unknown; betas?: unknown } };

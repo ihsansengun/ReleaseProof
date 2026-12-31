@@ -225,6 +225,15 @@ export class Budget {
   }
 
   /**
+   * The most one turn of a conversation can cost. `attempts`: 2 where the API may have another model answer a request
+   * the first declined, because both are billed. The prompt has a margin: its size is an estimate, and a service in
+   * front of the model that sets the most a call can cost aside estimates it too.
+   */
+  static worstTurn(model: string, promptTokens: number, maxOutputTokens: number, attempts: number): number {
+    return attempts * Budget.worstCase(model, promptTokens * 1.05 + 1_000, maxOutputTokens);
+  }
+
+  /**
    * Whether a call of at most this cost may be made. Asked before every model
    * call, so that the run stops before a limit and not one call after it.
    * Returns the reason it may not, or undefined if it may. A call that is open
@@ -322,6 +331,11 @@ export class Budget {
     const cap = this.limits.stageUsd?.[this.stage];
     const usd = this.limits.maxUsd - this.costUsd();
     return { usd: cap === undefined ? usd : Math.min(usd, cap - this.current().usd), tokens: this.limits.maxTokens - this.tokens(), minutes: this.limits.maxMinutes - this.minutes(), dearest: this.dearest };
+  }
+
+  /** The only conversation of the run begins anew: what a call of the old one could have cost says nothing of the next. */
+  forgetDearest() {
+    this.dearest = 0;
   }
 
   /** The limit that has been reached, in words, or undefined if none has. */

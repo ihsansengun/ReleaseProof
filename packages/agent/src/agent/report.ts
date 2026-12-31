@@ -73,6 +73,8 @@ export type AgentSection = {
   rules?: Rule[];
   /** The limit that was near when the agent of a test with one browser was asked to end it: "turns", "cost", "tokens" or "time" (`AgentOutcome.askedToEnd`). Absent otherwise. */
   askedToEnd?: AgentOutcome["askedToEnd"];
+  /** How often the agent's conversation began anew (`AgentOutcome.startedAfresh`). Nothing in the report a person reads says it. */
+  startedAfresh?: number;
   /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
   removedFeatureErrors?: number;
   /** What a functional test changed on the website, as far as the run knows. Absent in a read-only test, and where no browser was opened. */
@@ -290,6 +292,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...(outcome.reachCutShort ? { reachCutShort: outcome.reachCutShort } : {}),
       ...(outcome.casesCutShort ? { casesCutShort: outcome.casesCutShort } : {}),
       ...(outcome.askedToEnd ? { askedToEnd: outcome.askedToEnd } : {}),
+      ...(outcome.startedAfresh ? { startedAfresh: outcome.startedAfresh } : {}),
       ...(outcome.rules ? { rules: shortened(outcome.rules) } : {}),
       refused: outcome.refused,
       refusedNotListed: outcome.refusedNotListed,

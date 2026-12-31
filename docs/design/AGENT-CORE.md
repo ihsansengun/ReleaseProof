@@ -763,6 +763,60 @@ all of it.
 The report names the limit that was near (`askedToEnd`). A test that goes on all the same is ended by its limit, as
 before.
 
+*What a call can cost.* A test may run behind a service in front of the model that holds it to the same limit. Before it
+sends a call on, such a service sets aside the most that call can cost, and it refuses the call where that and what it has
+charged pass the limit. So a turn of the agent's conversation asks for as much room here (`Budget.worstTurn`): the prompt
+with a margin of 5% and 1,000 tokens, as a cache write, and the longest answer, both twice where the API may have another
+model answer a declined request, because both attempts are billed. All of it is at list prices. What is kept for the last
+call as the conversation grows goes by the same sum. For the other calls of the engine nothing changes. Of several
+browsers fewer can ask at the same moment.
+
+### A long conversation goes on afresh
+
+Every turn sends the whole conversation again. A long one makes each further turn dearer, and leaves less room under the
+limits for what is still open (`agent/afresh.ts`).
+
+- *When.* The conversation takes 70,000 tokens or more and at least twice what it took at its first reply, something is
+  open (an item with no answer, or a rule that finish would wait for), more than eight turns are left, and the agent was
+  not told to end.
+- *What is asked.* The agent is told one reply before. It is to record what it has not, and to write what it needs to go
+  on (`notes`, a field of `update_cases`; it is given at most 2,000 characters of them again). Where something of that
+  reply was not taken, it is asked once more, and no more than once. Notes of both replies are kept.
+- *What begins anew.* The messages, and what is worked out from them: how long the conversation is, what its turns take,
+  and how many pictures are in it. The system text and the tools stay as they are.
+- *What goes on.* The browser and its session, the turns, the views and their numbers, the findings, the answers, the
+  cases, what was sent, the accounts, the limits, the live picture and the replay. An earlier view can still be named.
+- *The first message.* Code writes it. It begins with the instructions, the checklist and the limits, word for word as at
+  the start. Then come the answers with the devices they were seen on, the findings, the rules the site states that the
+  agent added, the cases, what was sent and what is left, and the summary that finish held back. Of what did not go
+  through, the last are named: eight requests the run refused and four the website answered with 403, both in the browser
+  session that is open and with how many there were in all, and eight kinds of step not carried out. Then what came of
+  the last reply (of a step that only looked, that its answer was not seen), the agent's notes, with the turn they are of
+  where it wrote none in its last reply, and the window as it is now with a picture. Words of a page and of the agent
+  stand in quotes and on one line, with every secret taken out before they are cut. The notes are said to be no
+  instruction.
+- *What is asked again.* Finish waits once for an item with no answer and for a device not looked at. In the new
+  conversation it waits for them once more, for the agent no longer knows that it did.
+- *What it changes for a reader.* Nothing. `run.json` counts how often it happened (`startedAfresh`); the report does not
+  say it.
+
+Every test in one browser does this, also one that only reads. A test that several browsers share does not. Each part of one
+is short already, and the parts work out together when they have to end.
+
+Measured with a scripted model behind a stand-in for such a service, with the limits of a run as they are ($2, 3,000,000
+tokens, 60 turns). Turns in all, and the limit that the agent was told to end for:
+
+| Growth a turn | In one conversation | Going on afresh |
+|---|---|---|
+| 3,000 tokens | 40, tokens | 59, turns |
+| 4,000 tokens | 35, tokens | 59, turns |
+| 5,000 tokens | 32, tokens | 54, cost |
+| 8,000 tokens | 22, cost | 44, cost |
+
+No call was refused. With one attempt counted and no margin, the service refused a call before the test had ended: from
+6,000 tokens a turn on where the conversation goes on afresh, and from 7,000 in one conversation. What a real agent forgets
+by going on afresh, and whether it then finds more, no test here can say.
+
 ## A page that stops responding
 
 A page can run a script that never ends, or show dialog after dialog. Each step has a time limit (45 seconds,
@@ -1157,7 +1211,7 @@ passes for all at once, so there each part goes by three turns of its own: a slo
 each item with what it has seen, and "could not tell" for what it has not looked at. Finish then waits for nothing more
 to be looked at, but once for an item without an answer, or for an answer that a view the agent had can make good. The
 result names each part that was told to end and the limit that was near, and no more: why an item has no answer is for
-the agent to say. A test with one browser is told nothing of this.
+the agent to say. A test with one browser is told the same ("The last call near a limit" above).
 
 *One report.* A check carried out by several holds only if it held in every part that was asked it. If it did not hold
 in one, it does not hold, and the report names that device; the others are named beside it with their own answer.
