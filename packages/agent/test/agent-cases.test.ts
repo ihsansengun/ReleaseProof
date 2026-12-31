@@ -293,7 +293,7 @@ describe("what a test tries of each item", () => {
   test("finish waits three times at most, and again only where something was settled since", async () => {
     const five = { text: "All five hold.", rules: ["One.", "Two.", "Three.", "Four.", "Five."] };
     const close = (rule: string) => [cases({ rule, result: "not_tried", saw: "No reason to." }), finish(`Without ${rule}.`)];
-    const often = await play([five], [() => [answer("c1"), finish()], () => close("c1.1"), () => close("c1.2"), () => close("c1.3")]);
+    const often = await play([five], [() => [answer("c1"), finish()], () => close("c1.1"), () => close("c1.2"), () => close("c1.3")], HALF_USED);
     assert.equal(often.told().filter((words) => HELD.test(words)).length, 3);
     assert.equal(often.outcome.turns, 4);
     assert.equal(often.outcome.summary, "Without c1.3.");
