@@ -1202,7 +1202,8 @@ const use = (name: string, input: unknown = {}): Block => ({ type: "tool_use", i
 const at = (x: number, y: number) => ({ type: "coordinate", x, y });
 const answered = (id: string, status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id, status, note: `Words on ${id}.`, ...more }] });
 const finish = (summary = "Done.") => use("finish", { summary });
-const lookedAt = (items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [{ rule, try: "Looked at the page.", expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 }, { rule, result: "no_more_needed", saw: "One look is all there is to it." }]) });
+// In three cases, so that a test that ends early is told of nothing it left out.
+const lookedAt = (items: string[]) => use("update_cases", { cases: items.flatMap((rule) => [...["Looked at the page.", "Looked again further down.", "Looked once more at the end."].map((what) => ({ rule, try: what, expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: 1 })), { rule, result: "no_more_needed", saw: "One look is all there is to it." }]) });
 /** The words of one message to the model. */
 const wordsIn = (message: Turn["messages"][number]): string => {
   const texts: string[] = [];
