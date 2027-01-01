@@ -1282,13 +1282,13 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   between; the page hears that a key was pressed, and not which. A password that stands in the instructions is not
   entered, for it may be a real person's, unless its own sentence has it tried and refused ("check that abc is
   refused"). That one is refused is not enough: people report that of their own.
-- *Limits.* 3 accounts and 20 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
+- *Limits.* 3 accounts and 50 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
   the agent is told in one sentence, and the test goes on. So is a request too large to be read. The bound on what a page sends by itself (200) still ends
   the run. An account is one the website was given, by a made-up address or by a user name with a password, and counts
   once something was sent. A GraphQL query sent with POST is a read and counts for nothing. What one that is sent by a
   number asks for cannot be read, and it is told of as not known. A form sent so counts each time. Any other counts once
   for each number where an action set it off, and not where the page asks it by itself; the same number goes out on no
-  more than 20 presses, and the record says how often it went (`times`). A form the website sends on to a second address is one
+  more than 20 presses, a bound of its own (`UNREAD_PRESS_LIMIT`), and the record says how often it went (`times`). A form the website sends on to a second address is one
   form, and both addresses are in the record.
 - *What is refused.* Deleting, removing, cancelling, sending to other people, a payment outside a provider's test
   mode, a card number no provider publishes and a foreign e-mail address, by the code that always refused them. In

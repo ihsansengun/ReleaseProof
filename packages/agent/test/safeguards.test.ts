@@ -612,7 +612,7 @@ test("challenges are found by general markers and words, and a page that only me
 // ---- write limits of a functional run ---------------------------------------------------------------------------
 
 test("functional: at most 3 test accounts in a run, each recorded by its synthetic address; then a scenario that needs one is not started", async () => {
-  assert.deepEqual(WRITE_LIMITS, { accounts: 3, submissions: 20 });
+  assert.deepEqual(WRITE_LIMITS, { accounts: 3, submissions: 50 });
   const app = await site((hit, response) => {
     if (hit.method === "POST") return page(response, "<title>Welcome</title><h1>Welcome</h1>");
     page(response, `<title>Sign up</title><h1>Sign up</h1><form method="post" action="/sign-up"><label>Email <input type="email" name="email"></label><label>Password <input type="password" name="password"></label><button>Create account</button></form>`);
@@ -675,7 +675,7 @@ test("functional: at most 3 test accounts in a run, each recorded by its synthet
   }
 });
 
-test("functional: at most 20 writes in a run, a form submission counting once, each recorded by form and page path, never with its body", async () => {
+test("functional: at most 50 writes in a run, a form submission counting once, each recorded by form and page path, never with its body", async () => {
   const app = await site((hit, response) => {
     if (hit.method === "POST" && hit.path === "/contact/send") return page(response, `<title>Thanks</title><h1>Thanks</h1><a href="/contact">Again</a>`);
     if (hit.method !== "GET") return void response.writeHead(204).end();
@@ -708,22 +708,27 @@ test("functional: at most 20 writes in a run, a form submission counting once, e
     while (safeguards.submissionsLeft > 0) {
       assert.equal((await s.run("api_request", { method: "POST", path: "/contact/send", body: { message: `n${safeguards.submissionsLeft}` } })).ok, true);
     }
-    assert.equal(safeguards.record.created.submissions.length + safeguards.record.created.writes.length, 20);
+    assert.equal(safeguards.record.created.submissions.length + safeguards.record.created.writes.length, 50, "the 50th was sent");
     const sent = app.hits.filter((h) => h.method !== "GET").length;
     await s.run("navigate", { path: "/contact" });
     const over = await s.run("click", { element: button("Send") });
     assert.equal(over.ok, false);
-    assert.match(over.output, /the run reached its limit of 20 writes \(19 form submissions and 1 other writes\)/);
-    assert.equal(app.hits.filter((h) => h.method !== "GET").length, sent, "the 21st was not sent");
+    assert.match(over.output, /the run reached its limit of 50 writes \(49 form submissions and 1 other writes\)/);
+    assert.equal(app.hits.filter((h) => h.method !== "GET").length, sent, "the 51st was not sent");
     const result = await s.close();
     assert.equal(result.verdict, "blocked");
-    assert.match(result.reason, unplanned("the run reached its limit of 20 writes (19 form submissions and 1 other writes)"));
+    assert.match(result.reason, unplanned("the run reached its limit of 50 writes (49 form submissions and 1 other writes)"));
+    // It ends the scenario that needed one more, and not the run: one that sends nothing is still carried out.
+    assert.equal(result.safeguards?.stop?.run, false);
+    const next = await open(app.baseUrl, safeguards, FUNCTIONAL);
+    assert.equal((await next.run("navigate", { path: "/contact" })).ok, true);
+    assert.equal((await next.close()).safeguards?.stop, undefined);
   } finally {
     app.close();
   }
 });
 
-test("functional: the writes the run's actions set off stop at 20, in the words of the limit; what the pages send by themselves as they load is not among them", async () => {
+test("functional: the writes the run's actions set off stop at 50, in the words of the limit; what the pages send by themselves as they load is not among them", async () => {
   const app = await site((hit, response) => {
     if (hit.method !== "GET") return void response.writeHead(204).end();
     page(response, `<title>Items</title><h1>Items</h1>
@@ -742,16 +747,16 @@ test("functional: the writes the run's actions set off stop at 20, in the words 
     assert.equal(stopOf(safeguards), undefined);
     // A page's own write as it loads is not stopped by the run's limit, and is not counted.
     assert.equal((await s.run("navigate", { path: "/items/last" })).ok, true);
-    assert.equal(posts("/collect"), 5);
-    assert.equal(safeguards.pageWritesSent, 5);
+    assert.equal(posts("/collect"), 11);
+    assert.equal(safeguards.pageWritesSent, 11);
     // One more write of the run's is past the limit: it is refused at the request, and the scenario ends.
     const over = await s.run("click", { element: button("Like") });
     assert.equal(over.ok, false);
-    assert.match(over.output, /the run reached its limit of 20 writes \(0 form submissions and 20 other writes\)/);
-    assert.equal(posts("/likes"), WRITE_LIMITS.submissions, "the 21st was not sent");
+    assert.match(over.output, /the run reached its limit of 50 writes \(0 form submissions and 50 other writes\)/);
+    assert.equal(posts("/likes"), WRITE_LIMITS.submissions, "the 51st was not sent");
     const result = await s.close();
     assert.equal(result.verdict, "blocked");
-    assert.match(result.reason, unplanned("the run reached its limit of 20 writes (0 form submissions and 20 other writes)"));
+    assert.match(result.reason, unplanned("the run reached its limit of 50 writes (0 form submissions and 50 other writes)"));
     assert.equal(result.safeguards?.stop?.kind, "submission-limit");
   } finally {
     app.close();
@@ -845,7 +850,7 @@ test("a submission past the limit that the page's script sends, as the run submi
     await s.run("navigate", { path: "/" });
     const saved = await s.run("click", { element: button("Save") });
     assert.equal(saved.ok, false);
-    assert.match(saved.output, /the run reached its limit of 20 writes \(20 form submissions and 0 other writes\)/);
+    assert.match(saved.output, /the run reached its limit of 50 writes \(50 form submissions and 0 other writes\)/);
     assert.equal(app.hits.filter((h) => h.method === "POST").length, 0);
     assert.equal((await s.close()).verdict, "blocked");
   } finally {
@@ -2743,13 +2748,13 @@ test("functional: a save after typing, one after a click and one a page the run 
     // The run's report names them as the page's own, not counted.
     const report = renderRunReport(runReportOf([result], safeguards));
     assert.match(report, /\| S1 \| first \| \d \| Write the page sent by itself \(not counted\): POST \/autosave 204 \| \|/);
-    assert.match(report, /at most 3 test accounts and 20 writes the run's actions send \(a form submission counts once, and so does every other write an action sets off\); what pages write by themselves is recorded and not counted, and the run ends past 200 of those/);
+    assert.match(report, /at most 3 test accounts and 50 writes the run's actions send \(a form submission counts once, and so does every other write an action sets off\); what pages write by themselves is recorded and not counted, and the run ends past 200 of those/);
   } finally {
     app.close();
   }
 });
 
-test("functional: a website's own analytics, a write every page sends as it loads, are recorded and never use up the run's 20 writes", async () => {
+test("functional: a website's own analytics, a write every page sends as it loads, are recorded and never use up the run's 50 writes", async () => {
   const app = await site((hit, response) => {
     if (hit.method !== "GET") return void response.writeHead(204).end();
     page(response, `<title>Page</title><h1>Page</h1>
@@ -3213,7 +3218,7 @@ test("functional: a link whose page script sends a write is followed without mak
     // One more is past the limit: it is refused at the request, and the scenario ends.
     const over = await s.run("click", { element: link("Next") });
     assert.equal(over.ok, false);
-    assert.match(over.output, /the run reached its limit of 20 writes \(17 form submissions and 3 other writes\)/);
+    assert.match(over.output, /the run reached its limit of 50 writes \(47 form submissions and 3 other writes\)/);
     const result = await s.close();
     assert.equal(result.safeguards?.stop?.kind, "submission-limit");
     assert.deepEqual(result.safeguards?.created?.writes.map((w) => [w.tool, w.method, w.path]), Array.from({ length: 3 }, () => ["click", "POST", "/ingest/e"]));
