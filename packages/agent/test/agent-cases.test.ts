@@ -11,7 +11,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { MOST_RULES, readBrief, type Brief, type BriefDraft } from "../src/agent/brief.ts";
 import { Cases, joinedRules, MOST_ADDED, MOST_CASES, MOST_CASES_IN_ALL, noneTried, notTriedWords, shortened, triedWords, type Entry, type Rule } from "../src/agent/cases.ts";
-import { cutShortWords, NONE_TRIED, runAgent, type AgentOptions } from "../src/agent/core.ts";
+import { cutShortWords, NONE_TRIED, runAgent, todayWords, type AgentOptions } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES, type Limits } from "../src/budget.ts";
 import type { Driver, TaskJob } from "../src/drivers/driver.ts";
@@ -715,6 +715,47 @@ describe("what a test tries of each item", () => {
     const wrong = new Cases({ checks: [{ id: "c1", kind: "verify", text: "One thing." }], rules: [] } as unknown as ConstructorParameters<typeof Cases>[0]);
     wrong.take({ rule: "c1.1", try: "Look.", expect: "It is whole.", from: "instructions", result: "problem", saw: "It is not.", view: { number: 1, step: 1, device: "d1" } as never, findings: [1] }, 1);
     assert.equal(wrong.leftOut((words) => `"${words}"`), undefined);
+  });
+
+  // ---- the day of the test --------------------------------------------------------------------------------------------
+
+  const TODAY = /^Today is ([A-Z][a-z]+ \d{1,2} [A-Z][a-z]+ \d{4}), as this test began \(at \d\d:\d\d UTC\)\. /m;
+  const dayOf = (moment: string) => new Date(moment).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).replace(",", "");
+
+  test("the agent is told which day it is, by the day the test began in UTC, and to judge what has a date by that", async () => {
+    assert.match(todayWords(new Date("2026-11-30T23:59:59Z")), /^Today is Monday 30 November 2026, as this test began \(at 23:59 UTC\)\. /);
+    assert.match(todayWords(new Date("2026-12-01T00:00:00Z")), /^Today is Tuesday 1 December 2026, as this test began \(at 00:00 UTC\)\. /);
+    for (const settings of [{}, { reads: true }] satisfies Settings[]) {
+      const { after, outcome, driver } = await play([TWO], [() => [finish()], () => [finish()]], settings);
+      assert.equal(TODAY.exec(after(0))?.[1], dayOf(outcome.startedAt));
+      assert.match(after(0), /judge it by this day/);
+      // The system text is the same for every test of a kind, whatever the day.
+      assert.doesNotMatch(driver.turns[0]!.system, TODAY);
+    }
+  });
+
+  test("it stays the same day all through a test, in a conversation that begins anew and in each part of a shared one, also once midnight has passed", async () => {
+    const Real = globalThis.Date;
+    /** From now on it is two days later for whoever asks which moment it is. */
+    const later: Line = () => {
+      globalThis.Date = class extends Real {
+        constructor(...given: unknown[]) {
+          if (given.length === 0) super(Real.now() + 2 * 86_400_000);
+          else super(...(given as [string]));
+        }
+      } as DateConstructor;
+      return [use("screenshot")];
+    };
+    try {
+      const { driver, outcome } = await play([TWO], [later, looks, looks, () => [answer("c1"), finish()], () => [finish()]], { used: longFrom([2, 3]) });
+      assert.deepEqual(begun(driver), [1, 4]);
+      assert.deepEqual([1, 4].map((turn) => TODAY.exec(opening(driver, turn))?.[1]), Array.from({ length: 2 }, () => dayOf(outcome.startedAt)));
+    } finally {
+      globalThis.Date = Real;
+    }
+    const shared = await play([TWO], Array.from({ length: 8 }, () => () => [answer("c1", "could_not_tell"), finish()]), { reads: true, brief: BOTH, browsers: 2 });
+    const openings = shared.driver.turns.filter(({ messages }) => messages.length === 1).map(({ messages }) => TODAY.exec(words(messages[0]!))?.[1]);
+    assert.deepEqual(openings, Array.from({ length: 2 }, () => dayOf(shared.outcome.startedAt)));
   });
 
   // ---- what may be sent stays what it was -----------------------------------------------------------------------------

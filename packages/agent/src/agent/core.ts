@@ -673,6 +673,15 @@ function onlyWhere(item: Pick<Check, "askedOnly">, { devices, cookies }: Brief):
   return places.length === 0 ? "" : ` (asked for only ${places.join(", and only ")})`;
 }
 
+/**
+ * Which day it is, for the agent, which cannot know it: the day its test began, in UTC. It is told at the start of every
+ * conversation of the test and never changes in it, also past midnight, so what the model has read before stays as it was.
+ */
+export const todayWords = (began: Date): string => {
+  const day = began.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).replace(",", "");
+  return `Today is ${day}, as this test began (at ${began.toISOString().slice(11, 16)} UTC). Where the website or the instructions name a date, a weekday or a deadline, judge it by this day and by no other: whether it has passed or is still to come, and which weekday a date falls on. Where it may be the next day already at the website, or still the day before, say so in what you record.`;
+};
+
 /** The devices of a test, for its first message: what the window is, and what others there are to look at. */
 function windowWords(brief: Brief, mostFresh: number, now: Device, sessions: number): string[] {
   const phones = brief.devices.some((device) => device.kind === "phone") ? " On a phone a click is a tap, a drag is a swipe, and nothing hovers. A website's menu there is often behind a button." : "";
@@ -1852,6 +1861,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     ...(brief.ruledOutPerhaps ?? []).map((one) => `- Perhaps ruled out as well, in a case or in part, and not held by code: ${ruledOutWords(one)}. Keep to what the instructions say of it.`),
     "",
     ...(functional ? [...accountWords(accounts), ""] : []),
+    todayWords(startedAt),
+    "",
     ...windowWords(brief, mostFresh(), device, outcome.sessions),
     ...(brief.cookies ? ["", "How the instructions say to answer a cookie notice:", ...brief.cookies.map(({ answer, words, devices }) => `- ${COOKIE_WORDS[answer]}${words === "" ? "" : `: ${words}`}${onlyWhere({ askedOnly: { ...(devices ? { devices } : {}) } }, brief)}`)] : []),
     ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),

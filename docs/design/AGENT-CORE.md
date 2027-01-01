@@ -124,6 +124,10 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    and where it lies), for the visible text, and for a closer picture of a region. Fields that hold secrets
    are covered in every picture, as they are in evidence pictures today, and what they hold is left out of
    every listing of the page (see "Secrets"). It is never given the page's source, and cannot run script in it.
+   The first message also says which day it is, with its weekday: the day the test began, in UTC (`todayWords`). A
+   model cannot know that, and without it can judge nothing that has a date. It stays the same all through a test,
+   past midnight, in a conversation that begins anew and in each part of a shared test, so what the model service
+   keeps of a conversation stays of use.
 3. **It acts as a person does.** Click (by reference or at a point), type, press keys, scroll, hover, drag,
    wait, go back, open an address within scope: the actions of the model API's own browser toolset, which the
    models are trained to use. An action that fails says why, and the agent may try another way.
