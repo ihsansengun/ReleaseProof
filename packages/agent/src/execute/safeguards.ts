@@ -3730,7 +3730,7 @@ export class SessionGuard {
     const stopped = this.halted();
     if (stopped) this.raise(stopped);
     if (!ACTIONS.has(tool)) return;
-    const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; landsOn?: Parameters<typeof locate>[1]; text?: unknown; key?: unknown; option?: unknown };
+    const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; landsOn?: Parameters<typeof locate>[1]; names?: Parameters<typeof locate>[1][]; text?: unknown; key?: unknown; option?: unknown };
     this.tool = tool;
     this.action += 1;
     this.press = {};
@@ -3771,7 +3771,7 @@ export class SessionGuard {
       if (this.mayChange) this.typed = [...this.typed, given.text].slice(-200);
     }
     if (tool === "select" && given.element && typeof given.option === "string") await this.checkChoice(given.element, given.option);
-    if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControls([given.element, ...(given.landsOn ? [given.landsOn] : [])], tool === "press");
+    if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControls([given.element, ...(given.landsOn ? [given.landsOn] : []), ...(given.names ?? [])], tool === "press");
     if (PAGE_ACTIONS.has(tool)) this.unlooked = true;
     await this.pace();
   }
@@ -4109,6 +4109,7 @@ export class SessionGuard {
   /**
    * What an action would set off, read of each of what it is made on: what was named and, where that is another, what the
    * press lands on (`landsOn`): a button in the middle of an item, or the one a component draws around words given to it.
+   * Of a file field an agent's test puts a file into, what names it on the page as well (`names`).
    * And of what the browser presses for it: what a label is for, at a click on the label, and the button that sends a
    * form, at Enter in one of its fields.
    */
@@ -4206,8 +4207,10 @@ export class SessionGuard {
     const signs = facts.fields.some(({ type }) => type === "password") && !facts.fields.some(({ type, text, value }) => value.trim() !== "" && (type === "textarea" || (type !== "hidden" && MESSAGE_FIELD.test(words(text)))));
     const toBasket = facts.submits && facts.action !== null && this.basket?.fills(facts.action, "") === true;
     // To sign in, to open a page, to close what is open and to put a thing into the basket write to nobody.
-    if (this.mayChange && !plainLink && !(toBasket && !message) && !signs && (facts.submits || !says.every((name) => name === "" || CLOSES.test(name)))) {
-      const headed = await ask(located, new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], facts.submits);
+    // A page may send a file as soon as its field holds it: such a field is read as what sends its form.
+    const sends = facts.submits || this.tool === "upload";
+    if (this.mayChange && !plainLink && !(toBasket && !message) && !signs && (sends || !says.every((name) => name === "" || CLOSES.test(name)))) {
+      const headed = await ask(located, new Function("el", "submits", HEADED) as (el: Element, submits: boolean) => string[], sends);
       if (headed.some((line) => writesToOne(line, host))) this.refuse("sends-to-others", `by its heading or its name this form is there for writing to somebody, and code cannot tell ${WHO}. This run writes to no person.`, TO_WHOM);
     }
     if (facts.submits) {

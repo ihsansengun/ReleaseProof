@@ -1329,10 +1329,15 @@ holds for it, and a read-only test is told and does exactly what it did before. 
     words speak of any of this or of what the instructions rule out: the agent is told to scroll there.
 - *Files* (`agent/files.ts`). `attach_file` puts one small file into a file field: a picture of plain shapes, a text of one
   line or a document of one page. Code makes them, the same in every test. The model chooses the kind and nothing else, and
-  nothing is read from the machine the test runs on. It goes into a real file field of the website under test, which may
-  be hidden behind a label or a button, and not into one that is switched off, that takes a folder, or that is in a part
-  of the page of another website. The page's own window for choosing a file stays closed. The request filter reads what
-  the page then sends with every field in it, as it reads any other write, and it counts as one. Where no form may be sent, the
+  nothing is read from the machine the test runs on. The model names what a visitor presses for it, and the run presses
+  that by the way of a click, with every check of one: what a click may not press gets no file either, and is refused in
+  the same words. The browser says which field the page opens by that press, and only that field gets the file. Where none
+  opens, no file is put anywhere. A field that is there without being drawn is pressed where its label is. Then the field
+  is judged as what sends its form, by its own name, its labels and what it is in, for a page may send a file as soon as
+  the field holds it. One that is switched off, that takes a folder, or that is in a part of the page of another website
+  gets none. The page's own window for choosing a file is never shown, and at an ordinary click no field is given
+  anything. The request filter reads what the page then sends with every field in it, as it reads any other write, and it
+  counts as one. A file is told of where the field holds it or may hold it. Where no form may be sent, the
   tool is not offered. The report lists each file and its step (`agent.attached`).
 - *Nothing is sent twice by the run.* One browser, whatever `--browsers` says. No second look from a clean browser,
   so `recheck_finding` is not offered. One press for each step, on anything that may send. A page that answered a form is

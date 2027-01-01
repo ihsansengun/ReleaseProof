@@ -4,7 +4,6 @@
 import { crc32, deflateSync } from "node:zlib";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { NATIVE } from "../execute/apart.ts";
 
 /** The name of the tool, and of its step in a record. */
 export const ATTACH = "attach_file";
@@ -12,18 +11,18 @@ export const ATTACH = "attach_file";
 const KINDS = ["picture", "text", "pdf"] as const;
 export type FileKind = (typeof KINDS)[number];
 
-/** Nothing but the field and a kind: a call that also gives a name, a path or contents is not carried out. */
+/** Nothing but what is pressed and a kind: a call that also gives a name, a path or contents is not carried out. */
 export const AttachInput = z.strictObject({ ref: z.string().min(1).max(40), kind: z.enum(KINDS) });
 export type AttachInput = z.infer<typeof AttachInput>;
 
 /** Offered only in a test that may send forms. */
 export const ATTACH_TOOL: Anthropic.Beta.BetaTool = {
   name: ATTACH,
-  description: "Puts one small made-up file into a file field of the page, as a visitor would who chooses a file there. Clicking such a field opens nothing in this browser, so use this. Name the field, or the label or the button that stands for it, by its reference. You choose the kind of file and nothing else: what is in it is fixed. Send a file of another kind than the field asks for only to see that it is turned down. The page may send the file at once, or with its form.",
+  description: "Presses a control of the page that opens a file field, and puts one small made-up file into that field, as a visitor would who chooses a file there. left_click opens nothing in this browser, so use this in its place. Name what a visitor presses for it, by its reference: the field itself, or the button or the label that is shown for it. It is a click like any other, and what a click may not press this may not either. Where the press opens no file field, no file is put anywhere. You choose the kind of file and nothing else: what is in it is fixed. Send a file of another kind than the field asks for only to see that it is turned down. The page may send the file at once, or with its form.",
   input_schema: {
     type: "object",
     properties: {
-      ref: { type: "string", description: "The reference of the file field, of its label or of its button, as read_page or find gave it." },
+      ref: { type: "string", description: "The reference of what opens the file field: the field itself, its button or its label, as read_page or find gave it." },
       kind: { type: "string", enum: [...KINDS], description: "picture: a PNG of plain shapes, 1200 by 900 pixels. text: a plain text file of one line. pdf: a document of one page with one line on it." },
     },
     required: ["ref", "kind"],
@@ -96,25 +95,29 @@ export function madeFile(kind: FileKind): { name: string; mimeType: string; buff
 /** A file in the run's own words: what it is called, and what it is. */
 export const fileWords = (kind: FileKind): string => `${MADE[kind].name}, ${MADE[kind].what}`;
 
-/**
- * The file field an element is, or that it stands for: that of its label, or the only one in the nearest part of the page
- * around it that has any, for a page may hide the field and show a button. Null where there is none, or no single one. Run in the page.
- */
-export const FILE_FIELD = new Function(
-  "node",
-  `${NATIVE}
-  const isOne = (one) => one instanceof HTMLInputElement && one.type === "file";
-  if (isOne(node)) return node;
-  for (let at = node; at; at = holder(at)) {
-    if (at instanceof HTMLLabelElement && isOne(at.control)) return at.control;
-    const within = Array.from(native(at, "querySelectorAll")("input")).filter(isOne);
-    if (within.length > 0) return within.length === 1 ? within[0] : null;
-  }
-  return null;`,
-) as (node: Element) => Element | null;
+/** Whether nothing comes of pressing it, for the page has switched it off. Run in the page. */
+export const SWITCHED_OFF = (element: Element): boolean => element.matches(":disabled");
+
+/** Whether an element is a file field itself, and not what opens one. Run in the page. */
+export const FILE_FIELD = (element: Element): boolean => element instanceof HTMLInputElement && element.type === "file";
+
+/** Whether two are one and the same element. Run in the page. */
+export const SAME = (element: Element, _given: undefined, beside?: Element): boolean => element === beside;
+
+/** One of the labels of a file field: a press on it opens the field. Null past the last. Run in the page. */
+export const LABEL_OF = (field: Element, at: number): Element | null => (field as HTMLInputElement).labels?.[at] ?? null;
+
+/** How many names of one field are looked at. */
+export const MOST_NAMES = 20;
+/** One of what names a file field on the page, wherever it stands: its labels, and what the field says it is labelled by. Null past the last. Run in the page. */
+export const NAMES_FIELD = (field: Element, at: number): Element | null => {
+  const by = (field.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+  const root = field.getRootNode() as Document | ShadowRoot;
+  return [...((field as HTMLInputElement).labels ?? []), ...by.flatMap((id) => root.getElementById(id) ?? [])][at] ?? null;
+};
 
 /** What a file field says of itself, and whether the page it is in is of the website under test. Run in the page. */
-export const FIELD_SAYS = (field: Element, origin: string): { ours: boolean; off: boolean; folder: boolean; takes: string } => {
+export const FIELD_SAYS = (field: Element, origin: string): { ours: boolean; folder: boolean; takes: string } => {
   const one = field as HTMLInputElement;
-  return { ours: window.origin === origin, off: one.matches(":disabled"), folder: one.webkitdirectory, takes: one.accept.trim() };
+  return { ours: window.origin === origin, folder: one.webkitdirectory, takes: one.accept.trim() };
 };
