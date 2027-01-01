@@ -254,15 +254,20 @@ export function cutShortWords({ reachCutShort, casesCutShort, browsers }: Pick<A
 /** How a test ended, for its live log. */
 export const endedWords = (outcome: AgentOutcome): string => (outcome.stopped ?? [cutShortWords(outcome), outcome.summary].filter(Boolean).join(" ")).slice(0, 300);
 
-const MAX_TURNS = 60;
 /**
- * Finish waits for a look over the rest of the site within reach only while this many turns are left, and no more
- * than half of the run's money and time is spent: a look the run's limits would cut short is not asked for.
+ * A backstop against a test that goes round and round. What ends a long test is meant to be its money, its tokens or its
+ * time: at about $0.013 a turn, as real tests took, this many take most of $2. A test that is done ends as early as ever.
+ */
+const MAX_TURNS = 150;
+/**
+ * Finish waits for a look over the rest of the site within reach only while there is room for this many turns
+ * (`turnsToGo`), and no more than half of the run's money and time is spent: a look the run's limits would cut short is
+ * not asked for.
  */
 const REACH_TURNS_LEFT = 20;
 /** Turns left at which an agent that finish waited for is told to finish soon. */
 const FEW_TURNS_LEFT = 5;
-/** Finish waits for what was not tried at most this often, and only while this many turns are left. */
+/** Finish waits for what was not tried at most this often, and only while there is room for this many turns. */
 const MOST_CASES_HELD = 3;
 const CASES_TURNS_LEFT = 8;
 const TURN_MAX_TOKENS = 8_000;
@@ -817,13 +822,13 @@ function keptInput(name: string, input: unknown, kept: (words: string) => string
  * come from the page (its links and forms) and are given as the page's words. `again`: finish waits a second time.
  * `takenOut`: words with every secret known to the run taken out, before they are cut.
  */
-function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsLeft: number, again: boolean, takenOut: (words: string) => TakenOut): string {
+function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsLeft: string, again: boolean, takenOut: (words: string) => TakenOut): string {
   const items = brief.checks.filter((check) => check.kind === "report").map((check) => check.id).join(", ");
   const pages = left.pages.length > 0 ? ` Pages the site's menu links to that you have not opened: ${left.pages.map((page) => quoted(takenOut(page), 200)).join(", ")}.` : "";
   const listed = (ways: 0 | 1) => left.forms.filter((form) => form.ways === ways).map((form) => `a form on ${quoted(takenOut(form.on), 200)} that sends to ${quoted(takenOut(form.to), 200)}${form.fields.length > 0 ? ` (what a visitor fills in or chooses there: ${form.fields.slice(0, 6).map((name) => quoted(takenOut(name), 40)).join(", ")}${form.fields.length > 6 ? " and more" : ""})` : ""}`).join("; ");
   const [unused, once] = [listed(0), listed(1)];
   const forms = `${unused ? ` Forms that only look something up (a search, a sort, a filter) that you have not used: ${unused}.` : ""}${once ? ` Forms that only look something up that, as far as this run can tell, you have used in one way at most: ${once}. One answer says little of whether it works.` : ""}`;
-  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at closely enough. What is in quotes below is the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. At most ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.${again ? " If you have already said why, or have used it in a second way this run did not see, call finish again with the same summary: it is not held for this a third time." : ""}`;
+  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at closely enough. What is in quotes below is the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. ${turnsLeft} in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.${again ? " If you have already said why, or have used it in a second way this run did not see, call finish again with the same summary: it is not held for this a third time." : ""}`;
 }
 
 /** Runs one test and gives back what the agent recorded. The browser is closed when this returns, whatever happened. */
@@ -1131,8 +1136,20 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   let stoppedByRun = false;
   /** The most turns this conversation may take. */
   const mostTurns = options.maxTurns ?? MAX_TURNS;
+  /**
+   * How many more turns there is room for, and the same in words for the agent: those left of its own, or as many as what
+   * is left of the tokens holds, by what a turn took so far. Every turn sends the whole conversation again, so the tokens
+   * of a long test run out well before its turns.
+   */
+  const turnsToGo = (): { most: number; words: string } => {
+    const own = mostTurns - outcome.turns;
+    const left = budget.left().tokens;
+    const spent = budget.limits.maxTokens - left;
+    const held = spent > 0 ? Math.max(0, Math.floor((outcome.turns * left) / spent)) : own;
+    return held < own ? { most: held, words: `About ${held} turns are left` } : { most: own, words: `At most ${own} turns are left` };
+  };
   /** Whether there is room left for a look over the rest of the site: turns, and half of the money and of the time. */
-  const roomToLookOver = (): boolean => mostTurns - outcome.turns >= REACH_TURNS_LEFT && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
+  const roomToLookOver = (): boolean => turnsToGo().most >= REACH_TURNS_LEFT && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
   let pictures = 0;
   let toldRefused = 0;
   let toldSiteRefused = 0;
@@ -1707,8 +1724,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const unseenWithin = unseen !== undefined && (unseen.pages.length > 0 || unseen.forms.length > 0);
       // And for what was not tried: once, and again only where the agent went on with it since. One that never writes a
       // case down is told once, and its next finish is the end.
-      const turnsLeft = mostTurns - outcome.turns;
-      const waits = left.length === 0 && !toEnd && casesHeld < MOST_CASES_HELD && turnsLeft >= CASES_TURNS_LEFT && cases.settled > settledThen;
+      const waits = left.length === 0 && !toEnd && casesHeld < MOST_CASES_HELD && turnsToGo().most >= CASES_TURNS_LEFT && cases.settled > settledThen;
       // Code does not choose between an answer and a case that say different things. It names them, once.
       const atOdds = waits ? checks.filter((check) => check.status === "holds" && !namedAtOdds.has(check.id) && cases.problems(check.id).length > 0).map(({ id }) => id) : [];
       const untried = waits ? checks.filter((check) => check.status === "holds" && !namedUntried.has(check.id) && noneTried(cases.of(check.id))).map(({ id }) => id) : [];
@@ -1724,14 +1740,14 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         const told: string[] = [];
         if (unseenWithin) {
           reachHeld += 1;
-          told.push(reachWords(brief, unseen, turnsLeft, reachHeld > 1, (words) => browser.takenOut(words)));
+          told.push(reachWords(brief, unseen, turnsToGo().words, reachHeld > 1, (words) => browser.takenOut(words)));
         }
         if (open !== "") {
           casesHeld += 1;
           settledThen = cases.settled;
           for (const id of atOdds) namedAtOdds.add(id);
           for (const id of untried) namedUntried.add(id);
-          told.push(`${unseenWithin ? "" : "Not finished. "}${open} ${leftWords(turnsLeft)} Then call finish again, with your summary brought up to date.`);
+          told.push(`${unseenWithin ? "" : "Not finished. "}${open} ${leftWords()} Then call finish again, with your summary brought up to date.`);
         }
         return { parts: [said(told.join(" "))], error: true, held: "noted" };
       }
@@ -1745,7 +1761,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         const pages = browser.pagesOpened();
         const [minutes, cost] = [`${Math.ceil(budget.minutes())} of ${share ? "" : "its "}${budget.limits.maxMinutes} minutes`, `${Math.ceil((100 * budget.costUsd()) / budget.limits.maxUsd)}% of what it may cost`];
         const used = share ? `${outcome.turns} of its ${mostTurns} turns are used, and of the whole test ${minutes} and ${cost}` : `${outcome.turns} of its ${mostTurns} turns, ${minutes} and ${cost} are used`;
-        return { parts: [said(`Not finished. This ${share ? "part of the test" : "test"} would end early: ${used}. ${early} You have opened ${pages} page${pages === 1 ? "" : "s"} of the site so far. Where a rule is settled, leave it as it is. Do only what the instructions do not rule out. ${leftWords(turnsLeft)} Then call finish again, with your answers and your summary brought up to date.`)], error: true, held: "noted" };
+        return { parts: [said(`Not finished. This ${share ? "part of the test" : "test"} would end early: ${used}. ${early} You have opened ${pages} page${pages === 1 ? "" : "s"} of the site so far. Where a rule is settled, leave it as it is. Do only what the instructions do not rule out. ${leftWords()} Then call finish again, with your answers and your summary brought up to date.`)], error: true, held: "noted" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
@@ -1841,9 +1857,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
   ];
   /** How many turns are left, and how much may still be sent, in words for the agent. */
-  const leftWords = (turnsLeft: number): string => {
+  const leftWords = (): string => {
     const sendings = functional && !brief.noFormSubmission && safeguards ? Math.max(0, safeguards.submissionsLeft) : undefined;
-    return `At most ${turnsLeft} turns are left${sendings === undefined ? "" : `, and ${sendings || "none"} of the ${WRITE_LIMITS.submissions} forms and other changes this test may send${sendings === 0 ? ": close a case that needs one as not_tried" : ""}`}.`;
+    return `${turnsToGo().words}${sendings === undefined ? "" : `, and ${sendings || "none"} of the ${WRITE_LIMITS.submissions} forms and other changes this test may send${sendings === 0 ? ": close a case that needs one as not_tried" : ""}`}.`;
   };
   /** What was left out so far, for a test that would end early. */
   const leftOutWords = (): string | undefined => cases.leftOut((words, most) => quoted(browser.takenOut(words), most));
@@ -1877,11 +1893,11 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         functional && safeguards ? (sent ?? "Nothing was sent to the website so far.") : "",
         accounts.length === 0 || !safeguards ? "" : signedUp.length === 0 ? "None of the made-up accounts was given to the website so far." : `Of the made-up accounts, the website was given ${signedUp.join(", ")}. ${Math.max(0, safeguards.accountsLeft)} of the ${WRITE_LIMITS.accounts} this test may use are left.`,
         `This is browser session ${outcome.sessions} of this test, and it goes on: what you did in it still holds, such as how you answered a cookie notice, and who is signed in. ${freshLeft} of the ${mostFresh()} fresh sessions are left.`,
-        `${mostTurns - outcome.turns} of the ${mostTurns} turns of this test are left.`,
+        `${mostTurns - outcome.turns} of the ${mostTurns} turns of this test are left.${turnsToGo().most < mostTurns - outcome.turns ? ` What is left of its tokens holds about ${turnsToGo().most}.` : ""}`,
         `Views 1 to ${had} are from before. You no longer see them, and can still name one where it shows what you record.`,
         heldSummary === undefined ? "" : `You have called finish before, and it waited for what is open. Give your summary again then, brought up to date. It was: ${toldAgain(heldSummary, 1_000)}`,
         (toldEarly ? leftOutWords() : undefined) ?? "",
-        unseen && unseen.pages.length + unseen.forms.length > 0 ? reachWords(brief, unseen, mostTurns - outcome.turns, false, (words) => browser.takenOut(words)) : "",
+        unseen && unseen.pages.length + unseen.forms.length > 0 ? reachWords(brief, unseen, turnsToGo().words, false, (words) => browser.takenOut(words)) : "",
         declined.length > 0 ? `What this run did not carry out, and that is final: ${declined.slice(-8).join(" ")}` : "",
         newlyRefused(true) ?? "",
         newlySiteRefused(true) ?? "",

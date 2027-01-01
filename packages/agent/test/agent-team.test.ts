@@ -1703,8 +1703,8 @@ describe("a test in several browsers at the same time", () => {
   // another model answered.
   // `alone`: how many turns the same test had in one conversation, as measured. `near`: the limit it is told to end for.
   for (const { grows, alone, near, fallsBack = false } of [
-    { grows: 3_000, alone: 40, near: "turns" },
-    { grows: 4_000, alone: 35, near: "turns" },
+    { grows: 3_000, alone: 40, near: "tokens" },
+    { grows: 4_000, alone: 35, near: "tokens" },
     { grows: 5_000, alone: 32, near: "cost" },
     // With one attempt counted, and without the margin, the service refused this one before its agent was told to end.
     { grows: 8_000, alone: 22, near: "cost" },
