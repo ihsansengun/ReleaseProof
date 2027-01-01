@@ -15,6 +15,7 @@ import { isTried, NO_WHY, notTriedWords, placeOf, shortened, triedWords, type Ca
 import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken } from "./changed.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, cutShortWords, EVIDENCE_DIR, notOnEach, runsOwnIn, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
+import type { Thing } from "./pages.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 import { ACCOUNT_LET_THROUGH, ruledOutWords } from "./ruled-out.ts";
 
@@ -65,6 +66,8 @@ export type AgentSection = {
   lookupsHeld?: number;
   /** In how many different ways each form that only looks something up was used, as far as code can tell: numbers alone. Absent when none was noted. */
   lookupWays?: number[];
+  /** On how many of the pages opened on each device code measured each thing that an answer may rest on (`AgentOutcome.pages`): numbers alone. Absent where that is not known. */
+  pages?: AgentOutcome["pages"];
   /** What ended a look over the rest of the site within reach that finish waited for, every item having an answer (`AgentOutcome.reachCutShort`). Absent otherwise. */
   reachCutShort?: string;
   /** What ended a test in which finish waited for rules that nobody had tried, every item having an answer (`AgentOutcome.casesCutShort`). Absent otherwise. */
@@ -289,6 +292,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...(outcome.lookups ? { lookups: outcome.lookups } : {}),
       ...(outcome.lookupsHeld ? { lookupsHeld: outcome.lookupsHeld } : {}),
       ...(outcome.lookupWays ? { lookupWays: outcome.lookupWays } : {}),
+      ...(outcome.pages ? { pages: outcome.pages } : {}),
       ...(outcome.reachCutShort ? { reachCutShort: outcome.reachCutShort } : {}),
       ...(outcome.casesCutShort ? { casesCutShort: outcome.casesCutShort } : {}),
       ...(outcome.askedToEnd ? { askedToEnd: outcome.askedToEnd } : {}),
@@ -355,6 +359,15 @@ const many = (count: number, one: string, more = `${one}s`) => `${count} ${count
 /** What something was seen on, in words: only of the devices the website was looked at on. Empty where the test had one device: the whole report is then of that one. */
 const seenOn = (ids: readonly string[], devices: AgentSection["devices"]): string =>
   devices.length > 1 ? devices.filter((device) => device.sessions.length > 0 && ids.includes(device.id)).map(deviceWords).join("; ") : "";
+
+const MEASURED: Record<Thing, string> = { pictures: "Pictures measured", movement: "Movement measured", presses: "Presses timed" };
+/** Of an answer that holds and rests on what code measured: on how many of the pages opened it was measured. */
+function measuredWords({ status, measured = [] }: Check, { pages = [], devices }: AgentSection): string {
+  if (status !== "holds" || pages.length === 0) return "";
+  const named = ({ id, kind, ...size }: AgentSection["devices"][number]) => (devices.length === 1 ? "" : ` on ${devices.some((other) => other.id !== id && other.kind === kind) ? deviceWords({ kind, ...size }) : kind}`);
+  const on = (thing: Thing) => pages.map((of, at) => `on ${of[thing]} of ${at === 0 ? `the ${many(of.opened, "page")} opened` : of.opened}${devices.filter(({ id }) => id === of.device).map(named).join("")}`).join(", and ");
+  return measured.map((thing) => ` ${MEASURED[thing]} ${on(thing)}.`).join("");
+}
 
 function findingLines(finding: Finding, { checks, devices }: AgentSection): string[] {
   const check = finding.checkId ? checks.find((entry) => entry.id === finding.checkId) : undefined;
@@ -519,7 +532,7 @@ export function renderAgentReport(report: AgentRunReport): string {
     const rules = (agent.rules ?? []).filter((rule) => rule.checkId === check.id);
     // An item the agent did not get to says that already.
     const tried = check.status === "not checked" && !rules.some(isTried) ? "" : triedWords(rules, (words) => inBrief(words, 200), namedIn(agent.devices));
-    lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw}${tried === "" ? "" : ` ${tried}`} |`);
+    lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw}${measuredWords(check, agent)}${tried === "" ? "" : ` ${tried}`} |`);
   }
   lines.push("");
 

@@ -334,6 +334,9 @@ type One = z.infer<typeof Picture>;
 const untold = ({ address }: One): boolean => address === "" || address === TOO_LONG;
 const idOf = (one: One): string => (untold(one) ? one.what : one.address.split("#", 1)[0]!);
 
+/** Whether every picture of the page was looked at. */
+export const picturesWhole = (measured: unknown): boolean => PicturesRead.safeParse(measured).data?.whole === true;
+
 /** What is off among them, a kind each, for an agent that did not call `inspect` (`told.ts`): the same measurement, by the same rules. `scrub` and `named` are as in `picturesWords`, cut to a length. */
 export function picturesOff(measured: unknown, { scrub, named }: { scrub: (words: string, most: number) => string; named: (address: string, most: number) => string }): Off[] {
   const read = PicturesRead.safeParse(measured).data;

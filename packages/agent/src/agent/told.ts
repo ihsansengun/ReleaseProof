@@ -21,7 +21,9 @@ const TEXTS = [80, 40];
 
 /** What the agent was told of what code found, in all browser sessions of a test. */
 export class Told {
-  private readonly told = new Set<string>();
+  /** What it was told of, by kind and id, each with the turn that ended with it. */
+  private readonly told = new Map<string, number>();
+  private turn = 0;
   /** What was found since the agent was last told. */
   private looks: Look[] = [];
   /** The notes so far, for an agent that has forgotten them. */
@@ -32,10 +34,14 @@ export class Told {
   }
 
   private newsOf = ({ kind, ids }: Off): string[] => ids.filter((id) => !this.told.has(`${kind} ${id}`));
-  private tells = ({ kind, ids }: Off): void => ids.forEach((id) => this.told.add(`${kind} ${id}`));
+  private tells = ({ kind, ids }: Off): void => ids.forEach((id) => this.told.set(`${kind} ${id}`, this.turn));
 
-  /** What the agent is to be told at the end of a turn, a note a page. `answered`: it is given the answers to its calls as well, and with them what `inspect` found. */
-  news(answered: boolean): string[] {
+  /** Whether the agent was told of it, and replied after that. `turns`: how many replies it gave. */
+  wasTold = (found: string, turns: number): boolean => (this.told.get(found) ?? Infinity) < turns;
+
+  /** What the agent is to be told at the end of a turn, a note a page. `answered`: it is given the answers to its calls as well, and with them what `inspect` found. `turn`: which it is. */
+  news(answered: boolean, turn = 0): string[] {
+    this.turn = turn;
     const looks = this.looks.splice(0);
     const given = (look: Look) => answered && look.inspected;
     looks.filter(given).forEach(({ off }) => off.forEach(this.tells));

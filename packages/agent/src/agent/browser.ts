@@ -340,8 +340,12 @@ const MOST_LOOKUP_FORMS = 6;
 /** Of those, how many that send to one address: a page whose forms change their fields as it loads leaves room for the others. */
 const MOST_FORMS_TO_ONE = 3;
 /** How many addresses the window opened are kept (`Reach.opens`), and how long one may be to be kept with its query. */
-const MOST_OPENED = 500;
+export const MOST_OPENED = 500;
 const MOST_OF_AN_ADDRESS = 2_000;
+/** An address as it is kept, without what follows its #. A page writes its own address and may make it any length: one that is very long is kept without its query. */
+export function addressKept({ pathname, search }: URL): string {
+  return pathname.length + search.length <= MOST_OF_AN_ADDRESS ? `${pathname}${search}` : pathname.slice(0, MOST_OF_AN_ADDRESS);
+}
 /** How much of a title, or of any words of a page's, is looked at once values are taken out of it: far more than is ever told. */
 const MOST_OF_WORDS = 100_000;
 const NO_ADDRESS = "a page that is not a web address";
@@ -749,10 +753,12 @@ export class Reach {
     if (!this.lookupForms.has(key) && this.lookupForms.size < MOST_LOOKUP_FORMS && there < MOST_FORMS_TO_ONE) this.lookupForms.set(key, form);
   }
 
-  /** Notes an address the window opened. A page writes its own address and may make it any length, any number of times: one that is very long is kept without its query, and no more than `MOST_OPENED` are kept. */
+  /** Is told of each page of the website the window comes to, by its whole address. */
+  cameTo?: (address: string) => void;
+
+  /** Notes an address the window opened. No more than `MOST_OPENED` are kept. */
   opens(address: URL): void {
-    const whole = `${address.pathname}${address.search}`;
-    if (this.opened.size < MOST_OPENED) this.opened.add(whole.length <= MOST_OF_AN_ADDRESS ? whole : address.pathname.slice(0, MOST_OF_AN_ADDRESS));
+    if (this.opened.size < MOST_OPENED) this.opened.add(addressKept(address));
   }
 
   /**
@@ -1265,7 +1271,9 @@ export class AgentBrowser {
       if (frame.url() !== this.lastAddress) this.moves += 1;
       this.lastAddress = frame.url();
       if (!this.sameDocument(frame.url())) this.forget();
-      if (this.onSite(frame.url())) this.lastOwn = frame.url();
+      if (!this.onSite(frame.url())) return;
+      this.lastOwn = frame.url();
+      if (this.showsWebsite()) this.reach.cameTo?.(frame.url());
     });
     // Another window is never the test's: nothing is loaded in it (the gate, `open`), and it is closed.
     session.context.on("page", (other) => {

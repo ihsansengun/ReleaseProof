@@ -204,6 +204,14 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    for the place in the page it names, has no such record of the view that may have come with it, and that is said.
    What came inside a frame is not in the record. All of it has 1,200 characters: where they do not hold it, the lists
    give way, and never the numbers.
+   The report says on how many pages this was measured (`pages.ts`). Code counts, for each device, the pages of the
+   website the window was on, each address once and without what follows its #, and on how many of them three things were
+   measured: the pictures, all of them, with none still on its way; what moved, held against its limit; and at least one
+   press or key. A page where something was found that the agent was never told of does not count for that thing, nor does
+   one it was told of with no reply after it. These are numbers alone, with no address. An item's answer may name which of
+   the three it rests on (`measured`), and the report then gives the numbers under an answer that holds. What else is put
+   in that field is dropped, and the call goes through. The numbers change no answer and `finish` waits for none of them. A
+   device with more than 500 addresses is left out of the count, and a test that several browsers share says neither.
    A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries the page and
    the picture of the view it was seen in. Code numbers every view of the window the agent is told something of,

@@ -12,8 +12,9 @@ import { firstOf, MARKS, refusalKey, type RefusalWeight, unwrapped } from "../ex
 import type { Session } from "../execute/tools.ts";
 import { z } from "zod";
 import { pageWords, quoted, shownAddress, type TakenOut } from "./browser.ts";
-import { type Brought, HEAVY, type Heavy, type Kind, measurePictures, noLongerShown, type Pictures, picturesOff, picturesWords } from "./pictures.ts";
-import { actedOn, measureSpeed, type Speed, speedOff, speedWords } from "./speed.ts";
+import type { Measurement } from "./pages.ts";
+import { type Brought, HEAVY, type Heavy, type Kind, measurePictures, noLongerShown, type Pictures, picturesOff, picturesWhole, picturesWords } from "./pictures.ts";
+import { actedOn, measureSpeed, type Speed, speedMeasured, speedOff, speedWords } from "./speed.ts";
 import type { Off } from "./told.ts";
 
 /** A request the browser made that brought nothing back. `method` and `whole`: how it was sent and its whole address, for telling whether this run refused it. Never shown. `on`: the window's address as it was asked for; none for the window's own page, which is no other page's. */
@@ -643,6 +644,9 @@ function wording(session: Session, watched: Watch, takenOut: (words: string) => 
     watched.unanswered.filter((request) => request.at >= from && request.at <= until && refusedByRun(session, request.method, request.address) !== undefined).length + sockets.filter((socket) => whole(socket.on) === address).length;
   return { shown, scrub, named, ofPicture, sockets, refused };
 }
+
+/** What of a page was measured, for the count of pages (`pages.ts`). Of pictures: all of them, with none still on its way or not asked for yet. */
+export const measuredIn = ({ pictures, lazy, pictured, timed }: Measured): Measurement => ({ pictures: picturesWhole(pictured) && lazy === 0 && !pictures.some(({ why }) => why === "has not loaded yet"), ...speedMeasured(timed) });
 
 /** What is off on a page that was measured, in the same words (`told.ts`). */
 export function offIn(measured: Measured, session: Session, watched: Watch, takenOut: (words: string) => TakenOut): Off[] {

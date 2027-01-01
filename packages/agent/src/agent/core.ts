@@ -40,7 +40,8 @@ import { Cases, firstOf, LOOK_COUNTS, noneTried, SOURCES, type Rule } from "./ca
 import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from "./changed.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
-import { inspect, type Measured, measureBefore, offIn, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
+import { Pages, type PagesMeasured, type Thing, THINGS } from "./pages.ts";
+import { inspect, type Measured, measureBefore, measuredIn, offIn, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 import { BANS, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords } from "./ruled-out.ts";
 import { endOfOne, lanesOf, ofTheWhole, runTeam, type Limit } from "./team.ts";
 import { type Look, Told } from "./told.ts";
@@ -68,6 +69,8 @@ export type Check = {
   askedOnly?: AskedOnly;
   /** The devices it was looked at on with another answer than this one, in a test that several browsers shared (`team.ts`): the note says which. Absent where there are none. */
   otherwiseOn?: string[];
+  /** What the agent said the answer rests on of what code measures, and not on what it looked at itself. Absent where it said nothing of that, and in a test that several browsers shared. */
+  measured?: Thing[];
 };
 
 export const FINDING_KINDS = ["broken image", "overlapping elements", "visible error", "missing content", "content not loading", "control does not work", "layout", "cannot dismiss overlay", "other"] as const;
@@ -180,6 +183,8 @@ export type AgentOutcome = {
   lookupsHeld?: number;
   /** In how many different ways each form that only looks something up was used, as far as code can tell (`Reach.ways`): numbers alone, never which form or with what. Absent when the run noted no such form. */
   lookupWays?: number[];
+  /** On how many of the pages the window was on each of what code measures was measured, by device (`pages.ts`): numbers alone. Absent where no page was opened, of a device with more pages than are kept, and in a test that several browsers shared. */
+  pages?: PagesMeasured[];
   /** Which commit the website said it runs, and what the run was told to expect, where either is known. */
   environment?: { deployedSha?: string; expectedSha?: string; commitEstablished?: string };
   startedAt: string;
@@ -495,6 +500,7 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
               note: { type: "string", description: "What you saw that the answer rests on, in a sentence or two." },
               finding_ids: { type: "array", items: { type: "integer" }, description: "Findings that bear on this item." },
               views: { type: "array", items: { type: "integer" }, description: "The numbers of the views the answer rests on, as the results gave them. Give them where the test is on more than one device, or each item is to begin in a browser of its own: they say where the answer was seen." },
+              measured: { type: "array", items: { type: "string", enum: [...THINGS] }, description: "Only where the answer rests on what code measured (inspect, or a note of what was measured on a page), and not on what you looked at yourself: which of the three. The report then says on how many pages that was measured." },
             },
             required: ["id", "status", "note"],
             additionalProperties: false,
@@ -618,7 +624,7 @@ const WENT_ON = "The window went to another address, or loaded its page anew, me
 for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
 
 // A model may send null where a field is optional: it is read as left out.
-const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish(), views: z.unknown().optional() })).min(1).max(40) });
+const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish(), views: z.unknown().optional(), measured: z.unknown().optional() })).min(1).max(40) });
 // Which view is named is read by `Views.named`, whatever was sent: a finding is never refused for it.
 const FindingInput = z.object({ view: z.unknown().optional(), title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
 const FreshInput = z.object({ reason: z.string().max(1_000), device: z.string().max(200).nullish() });
@@ -1014,6 +1020,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   const reach = new Reach();
   /** What code found off on the pages, and what of it the agent was told. */
   const offs = new Told();
+  /** The pages the window was on, and what was measured there. */
+  const pages = new Pages();
+  reach.cameTo = (address) => void pages.on(device.id, address);
   let open: Opened;
   try {
     open = await openOne();
@@ -1462,17 +1471,19 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           if (seenOn.length > 0) check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.includes(id) || check.devices?.includes(id));
           return seenOn.length > 0;
         });
-  /** What was measured on a page, as the agent may be told of it (`agent/told.ts`). */
-  const lookOf = (measured: Measured, page: string, inspected: boolean): Look => {
+  /** What was measured on a page, as the agent may be told of it (`agent/told.ts`). It counts for that page where the window `stayed` on it. */
+  const lookOf = (measured: Measured, page: string, inspected: boolean, stayed: () => boolean): Look => {
     const on = browser;
     const where = brief.devices.length > 1 ? ` on ${device.id}` : "";
-    return { page: () => `${on.pageAt(page, 80)}${where}`, off: offIn(measured, session, watched, (words) => on.takenOut(words)), inspected };
+    const off = offIn(measured, session, watched, (words) => on.takenOut(words));
+    if (stayed() && on.showsWebsite()) pages.looked(device.id, page, `${outcome.sessions} ${watched.opened}`, measuredIn(measured), off);
+    return { page: () => `${on.pageAt(page, 80)}${where}`, off, inspected };
   };
   /** Measures the page before a step that may take it away. Nothing where it went on meanwhile. */
   const lookBefore = async (): Promise<Look | undefined> => {
     const [from, page] = [browser.place(), session.page.url()];
     const measured = await measureBefore(session, watched);
-    const look = measured && lookOf(measured, page, false);
+    const look = measured && lookOf(measured, page, false, from.stayed);
     // As `inspect` does: the page may have filled a field since the last step.
     if (look?.off.length) await browser.refresh();
     return from.stayed() ? look : undefined;
@@ -1487,7 +1498,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     }
     if (name === "inspect") {
       const [from, page] = [browser.place(), session.page.url()];
-      const measured = await inspect(session, watched, { pageAt: (address) => browser.pageAt(address, 120), takenOut: (words) => browser.takenOut(words), readFields: () => browser.refresh(), took: (found) => offs.found(lookOf(found, page, true)) });
+      const measured = await inspect(session, watched, { pageAt: (address) => browser.pageAt(address, 120), takenOut: (words) => browser.takenOut(words), readFields: () => browser.refresh(), took: (found) => offs.found(lookOf(found, page, true, from.stayed)) });
       return { parts: [said(measured)], error: false, at: from.stayed() ? from : "went on" };
     }
     if (name === "update_checklist") {
@@ -1508,6 +1519,10 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         }
         // The same answer, given again, keeps what it was seen on. Another one is of what it is given on alone.
         const same = (NOT_SEEN.test(check.note) ? "holds" : check.status) === STATUS[item.status] ? (check.devices ?? []) : [];
+        // The same answer, given again, rests on what it did where it says nothing of that.
+        const things = Array.isArray(item.measured) ? THINGS.filter((one) => (item.measured as unknown[]).includes(one)) : [];
+        if (item.measured != null || check.status !== STATUS[item.status]) delete check.measured;
+        if (things.length > 0 && !share) check.measured = things;
         check.status = STATUS[item.status]!;
         check.note = modelsWords(item.note.trim());
         // Left out, the findings an earlier answer named still bear on the item.
@@ -2186,7 +2201,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           const missed = afresh === "soon" && (notTaken.turn === outcome.turns || calls.some((call, index) => RECORDS.has(call.name) && results[index]!.is_error));
           begins = afresh !== "no" && !missed;
           // Before the window, for it is of pages before that. Where the conversation begins anew it is told of in its first message (`anew`).
-          const found = offs.news(!begins);
+          const found = offs.news(!begins, outcome.turns);
           if (!begins) extra.push(...found.map(said));
           if (begins) {
             // The window is shown in the first message of the new conversation.
@@ -2324,6 +2339,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
     if (reach.lookupsHeld > 0) outcome.lookupsHeld = reach.lookupsHeld;
     const ways = reach.ways();
     if (ways.length > 0) outcome.lookupWays = ways;
+    const counts = share ? [] : pages.counts((found) => offs.wasTold(found, outcome.turns));
+    if (counts.length > 0) outcome.pages = counts;
     outcome.durationMs = Date.now() - startedAt.getTime();
     live?.emit({ kind: "scenario", state: "ended", scenario: SCENARIO_ID, attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: endedWords(outcome) });
     live?.emit({ kind: "stage", stage: "execute", state: "ended", seconds: (Date.now() - began) / 1000 });
