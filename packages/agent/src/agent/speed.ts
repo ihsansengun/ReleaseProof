@@ -7,6 +7,7 @@ import type { Page } from "playwright";
 import { z } from "zod";
 import type { Hands } from "./pictures.ts";
 import type { Place } from "./probes.ts";
+import type { Off } from "./told.ts";
 
 const acted = new WeakMap<Page, number[]>();
 /** Notes that the run is about to do something on a page that may change it: anything but looking at it, or waiting. */
@@ -34,8 +35,8 @@ const SpeedRead = z.object({
   elsewhere: z.boolean(),
   /** `full`: the browser keeps no more, so there may have been more. `list`: what moved most, from where in the window to where (top, left, width, height), and in how many moves; that told is its largest. */
   moved: z.object({ score: Num, full: z.boolean(), list: z.array(Named.extend({ at: Num, from: Side, to: Side, moves: Num })).max(3) }).optional(),
-  /** `slow`: how many took more than the limit for "poor" by the page's own work, and `some`: more than that for "good". `unsure`: how many took more than that by the browser's count alone. */
-  pressed: z.object({ count: Num, slow: Num, some: Num, unsure: Num, full: z.boolean(), list: z.array(z.object({ ms: Num, own: Num, key: z.boolean(), what: z.string().max(5_000).optional() })).max(3) }).optional(),
+  /** `slow`: how many took more than the limit for "poor" by the page's own work, and `some`: more than that for "good". `unsure`: how many took more than that by the browser's count alone. `ids`: when each slow one was made, the slowest first. */
+  pressed: z.object({ count: Num, slow: Num, some: Num, unsure: Num, full: z.boolean(), list: z.array(z.object({ ms: Num, own: Num, key: z.boolean(), what: z.string().max(5_000).optional() })).max(3), ids: z.array(Num).max(1_000).optional() }).optional(),
 });
 export type Speed = z.infer<typeof SpeedRead>;
 
@@ -136,6 +137,7 @@ export const measureSpeed = ({ nameOf, whereOf, placeOf }: Hands, acts: readonly
       count: (performance as { interactionCount?: number }).interactionCount ?? presses.size, slow: slow.length, some, unsure: long.length - slow.length - some,
       full: events.length >= FULL || frames.length >= FULL_OF_FRAMES,
       list: slow.slice(0, LISTED).map(({ ms, own, key, on }) => ({ ms, own, key, what: named(on).what })),
+      ids: slow.map(({ at }) => Math.round(at)),
     };
   });
 
@@ -169,6 +171,41 @@ function wayOf(from: readonly number[], to: readonly number[]): string {
 }
 
 /**
+ * How far it can be judged. `waiting`: not at all, for the page is still loading. `early`: what moved is not, for the
+ * run's first step came before the page had loaded. `over`: it moved by more than the limit. What is told is rounded
+ * before it is held against that, so that the number and what is said of it agree.
+ */
+function judged({ now, first, loaded, coming, moved }: Speed): { missing: boolean; waiting: boolean; early: boolean; brief: boolean; over: boolean } {
+  const missing = loaded === 0 || coming;
+  const early = first !== undefined && first < PATIENCE && (loaded === 0 || first < loaded);
+  return { missing, waiting: first === undefined && missing && now < PATIENCE, early, brief: (first ?? now) < BRIEF, over: Number((moved?.score ?? 0).toFixed(3)) > MOST_MOVED };
+}
+const thing = (what: string | undefined, scrub: (words: string) => string): string =>
+  what === undefined ? "something gone from the page since, or inside a component" : what === "" ? "something whose name cannot be read" : what === "all" ? "the whole page" : scrub(what);
+
+/** What is off in it, a kind each, for an agent that did not call `inspect` (`told.ts`): by the same rules. `scrub` and `refused` are as in `speedWords`. */
+export function speedOff(measured: unknown, { scrub, refused }: { scrub: (words: string, most: number) => string; refused: (from: number, until: number, address: string) => number }): Off[] {
+  const read = SpeedRead.safeParse(measured).data;
+  if (!read) return [];
+  const { now, opened, address, first, elsewhere, moved, pressed } = read;
+  const { waiting, early, over } = judged(read);
+  const since = elsewhere ? " (its address has changed since, without a new load)" : "";
+  const named = (what: string | undefined, most: number) => thing(what, (words) => scrub(words, most));
+  const refusals = refused(opened, opened + (first ?? now), address);
+  const ids = (pressed?.ids ?? []).map((at) => `${address} ${at}`);
+  const off: Off[] = [];
+  if (moved && over && !waiting && !early)
+    off.push({ kind: "moved", ids: [address], line: (_, most) => `Moved by itself (CLS) by ${moved.full ? "at least " : ""}${moved.score.toFixed(3)}, over the limit of ${MOST_MOVED}${moved.list[0] ? `; what moved most: ${named(moved.list[0].what, most)}` : ""}${since}${refusals > 0 ? `. This run refused ${refusals} of its requests, which may have changed that` : ""}.` });
+  if (pressed && ids.length > 0)
+    off.push({ kind: "pressed", ids, line: (news, most) => {
+      const one = pressed.list[ids.findIndex((id) => news.includes(id))];
+      const [many, by] = news.length === 1 ? ["1 press or key", ":"] : [`${news.length} presses or keys`, ", the slowest"];
+      return `${many} took over 500 ms by the page's own work (on this run's machine)${one ? `${by} ${Math.round(one.ms)} ms after a ${one.key ? "key in" : "press of"} ${named(one.what, most)}` : ""}${since}.`;
+    } });
+  return off;
+}
+
+/**
  * What was measured, in words for the agent. `scrub` sets words of the page's in quotes, with every secret taken out,
  * and `at` says where on the page something is. `refused`: how many requests of the page at this address this run refused
  * between two moments of this machine's clock. `phone`: this run's window is a phone's, in its size and not in how fast
@@ -182,13 +219,12 @@ export function speedWords(
   if (!read.success) return "Movement and answers to presses: not measured, for the page could not be read just now.";
   const { now, opened, address, first, loaded, coming, elsewhere, moved, pressed } = read.data;
   const seconds = (ms: number) => `${(ms / 1_000).toFixed(1)} s`;
-  const missing = loaded === 0 || coming;
-  if (first === undefined && missing && now < PATIENCE) return `Movement and answers to presses: not judged, for the page is still loading, ${seconds(now)} after it was opened. To have it judged, wait, and call inspect again before you do anything on the page: after ${PATIENCE / 1_000} s it is judged without what has not come.`;
+  const { missing, waiting, brief, over, early: tooEarly } = judged(read.data);
+  if (waiting) return `Movement and answers to presses: not judged, for the page is still loading, ${seconds(now)} after it was opened. To have it judged, wait, and call inspect again before you do anything on the page: after ${PATIENCE / 1_000} s it is judged without what has not come.`;
 
   const until = first ?? now;
   // Before the page had loaded nothing is judged, and one that was watched only briefly is not said to be within the limit.
-  const early = first !== undefined && first < PATIENCE && (loaded === 0 || first < loaded) ? `not measured: this run's first step on the page came after ${seconds(first)}, before it had loaded.` : undefined;
-  const brief = until < BRIEF;
+  const early = tooEarly ? `not measured: this run's first step on the page came after ${seconds(until)}, before it had loaded.` : undefined;
   const refusals = refused(opened, opened + until, address);
   const head = [
     `Movement and answers to presses, by the public limits for good (Core Web Vitals): places to look, not conclusions. Timed on this run's machine, which may be slower or busier than a visitor's${phone ? " (a real phone is mostly slower)" : ""}.`,
@@ -203,7 +239,6 @@ export function speedWords(
     ...(elsewhere ? ["Its address has changed without a new load: if the view changed with it, nothing is known of how that one came."] : []),
   ].join(" ");
   const NONE = "not measured: the browser has no record of it, or not all of it.";
-  const thing = ({ what }: { what?: string | undefined }) => (what === undefined ? "something gone from the page since, or inside a component" : what === "" ? "something whose name cannot be read" : what === "all" ? "the whole page" : scrub(what));
   const where = (place: Place | undefined) => (place ? `; ${at(place)}` : "");
 
   let ofMoved = early ?? NONE;
@@ -211,11 +246,9 @@ export function speedWords(
   if (early === undefined && moved) {
     const { score, full, list } = moved;
     const much = `${full ? "at least " : ""}${score > 0 && score < 0.0005 ? "less than 0.001" : score.toFixed(3)}${full ? " (the record is full)" : ""}`;
-    // What is told is rounded before it is held against its limit, so that the number and what is said of it agree.
-    const over = Number(score.toFixed(3)) > MOST_MOVED;
     const held = over ? `, over the limit of ${MOST_MOVED}` : brief ? ` so far, watched too briefly to hold against the limit of ${MOST_MOVED}` : full ? `, so not held against the limit of ${MOST_MOVED}` : `, within the limit of ${MOST_MOVED} for that time`;
     ofMoved = score === 0 && !full ? `none recorded${brief ? held : " in that time"}.` : `${much}${held}.`;
-    movements.push(...list.map((one) => ({ said: `${thing(one)}, ${wayOf(one.from, one.to)} after ${seconds(one.at)}${one.moves > 1 ? `, the largest of its ${one.moves} moves` : ""}`, place: where(one.place) })));
+    movements.push(...list.map((one) => ({ said: `${thing(one.what, scrub)}, ${wayOf(one.from, one.to)} after ${seconds(one.at)}${one.moves > 1 ? `, the largest of its ${one.moves} moves` : ""}`, place: where(one.place) })));
   }
 
   let ofPresses = NONE;
@@ -232,7 +265,7 @@ export function speedWords(
     ].join(" ");
     if (unsure > 0) unjudged += ` ${unsure} took over 200 ms, but not surely by that work (this run reads what it presses): not judged.`;
     if (full) unjudged += " The browser's record is full: later ones are not judged.";
-    presses.push(...list.map((one) => `${Math.round(one.ms)} ms after a ${one.key ? "key in" : "press of"} ${thing(one)}, ${Math.round(Math.min(one.own, one.ms))} ms of it the page's own work.`));
+    presses.push(...list.map((one) => `${Math.round(one.ms)} ms after a ${one.key ? "key in" : "press of"} ${thing(one.what, scrub)}, ${Math.round(Math.min(one.own, one.ms))} ms of it the page's own work.`));
   }
 
   const listed = (leads: string, list: readonly string[]) => (list.length > 0 ? [` ${leads}:`, ...list.map((one) => `\n  - ${one}`)].join("") : "");

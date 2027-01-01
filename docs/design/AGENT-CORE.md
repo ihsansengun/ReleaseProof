@@ -168,6 +168,15 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    A press may take a picture out of the page, as one on a small photo puts another in the place of the large one. So
    where a page was brought a picture with many bytes, it is weighed before the next step that may change the page
    (`weighPictures`), and `inspect` tells of it also once it is shown no more, and says so, but not what took it away.
+   The agent is told of a page also where it does not call `inspect` there (`told.ts`). Before each step that may change the
+   window the whole page is measured, and at the end of the turn the agent is told once what was off there and was not
+   told before, by `inspect` or by such a note: a line a kind, with how many there are and the worst of those that are
+   known by name. The kinds are those of the pictures and of the speed below, judged by the same rules. A picture that is
+   on every page is told once in a test, and a page with nothing off adds no word. A note has 900 characters, says how many
+   it had no room for, and takes the page's words the way `inspect` does: what the page's fields hold is read first. This
+   holds a step up for 1.5 s at most, after which nothing is told and the step goes on. A page that took over 0.3 s to
+   measure is not measured so again until it is opened anew. Where a long conversation begins anew, its first message has
+   the notes so far, in 1,500 characters.
    Beside these it tells two plain facts, which are no judgement of the page. One is which pictures took over 2.5 s to come
    once the page asked for them, by the browser's own record of its requests, with the three slowest named. The wait
    behind other files counts, and it is said so. That record keeps the first 250 requests to end, so on a full page
