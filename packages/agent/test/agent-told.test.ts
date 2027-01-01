@@ -88,6 +88,7 @@ const squeezed = (file: string, name = "A pan") => `<img src="${file}" alt="${na
 const LOGO = squeezed("/logo.png", "The maker");
 /** A script that keeps the page busy for so long. */
 const busy = (ms: number) => `{ const from = performance.now(); while (performance.now() - from < ${ms}); }`;
+const RESTLESS = `<script>let odd = false; setTimeout(() => setInterval(() => history.replaceState({}, "", (odd = !odd) ? "/restless/odd" : "/restless/even"), 4), 1_000)</script>`;
 /** An address that would be cut in the middle of `KEPT` where it was cut before secrets are taken out. */
 const pad = (most: number) => "p".repeat(most - KEPT.length / 2);
 
@@ -107,7 +108,8 @@ const PAGES: Record<string, string> = {
   // Written into the page and with no name: each is known only by what the page says around it.
   "/nameless": html(Array.from({ length: 120 }, (_, one) => `<section><h2>Shelf ${one}</h2><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width="60" height="60"></section>`).join("")),
   // From a second after it was opened it changes its own address all the time: also while it is measured.
-  "/restless": html(`${LOGO}<script>let odd = false; setTimeout(() => setInterval(() => history.replaceState({}, "", (odd = !odd) ? "/restless/odd" : "/restless/even"), 4), 1_000)</script>`),
+  "/restless": html(`${LOGO}${RESTLESS}`),
+  "/restless/well": html(`<img src="/wide.png?w" alt="A pan" width="200" height="100">${RESTLESS}`),
   // One that is asked for only once it is scrolled near, which it never is.
   "/lazy": html(`<p>Words.</p><div style="height:9000px"></div><img src="/wide.png?lazy" loading="lazy" alt="Far down" width="200" height="100">`),
   // Busy for three seconds once it has been open for two and a half: nothing is read from it meanwhile.
@@ -220,9 +222,11 @@ describe("what the agent is told of a page it leaves without calling inspect", (
   });
 
   test("a page that goes on to another address while it is measured is not told of, and does not count as measured", async () => {
-    const { told, section } = await played("/restless", [later(1.5, go("/plain")), [wait(0.3)]]);
-    assert.deepEqual(counts(told), []);
-    assert.deepEqual(section.pages!.map(({ opened, pictures }) => [opened, pictures]), [[4, 1]], "the second page alone");
+    for (const page of ["/restless", "/restless/well"]) {
+      const { told, section } = await played(page, [later(1.5, go("/plain")), [wait(0.3)]]);
+      assert.deepEqual(counts(told), []);
+      assert.deepEqual(section.pages!.map(({ opened, pictures }) => [opened, pictures]), [[4, 1]], "the last page alone");
+    }
   });
 
   test("nothing is measured while the window is on another website", async () => {
