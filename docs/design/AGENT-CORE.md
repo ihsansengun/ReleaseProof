@@ -124,6 +124,10 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    and where it lies), for the visible text, and for a closer picture of a region. Fields that hold secrets
    are covered in every picture, as they are in evidence pictures today, and what they hold is left out of
    every listing of the page (see "Secrets"). It is never given the page's source, and cannot run script in it.
+   The first message also says which day it is, with its weekday: the day the test began, in UTC (`todayWords`). A
+   model cannot know that, and without it can judge nothing that has a date. It stays the same all through a test,
+   past midnight, in a conversation that begins anew and in each part of a shared test, so what the model service
+   keeps of a conversation stays of use.
 3. **It acts as a person does.** Click (by reference or at a point), type, press keys, scroll, hover, drag,
    wait, go back, open an address within scope: the actions of the model API's own browser toolset, which the
    models are trained to use. An action that fails says why, and the agent may try another way.
@@ -161,10 +165,20 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    why: not loaded, drawn from lines (SVG), of a size or with bytes that are not known, small enough to be an icon.
    The measuring ends after 2,000 pictures or 0.4 seconds, and says so where that was not all of them. A picture's
    address is never cut before secrets are taken out of it: one that is too long is not told.
-   Beside these it tells one plain fact, which is no judgement of the page: which pictures took over 2.5 s to come
+   A press may take a picture out of the page, as one on a small photo puts another in the place of the large one. So
+   where a page was brought a picture with many bytes, it is weighed before the next step that may change the page
+   (`weighPictures`), and `inspect` tells of it also once it is shown no more, and says so, but not what took it away.
+   Beside these it tells two plain facts, which are no judgement of the page. One is which pictures took over 2.5 s to come
    once the page asked for them, by the browser's own record of its requests, with the three slowest named. The wait
    behind other files counts, and it is said so. That record keeps the first 250 requests to end, so on a full page
-   the slowest are the ones that are missing: how many it has no record of is said too.
+   the slowest are the ones that are missing: how many it has no record of is said too. The other is that the largest
+   picture the page drew before the run acted on it was drawn over 2.5 s after the page began to come, where that is
+   because the page asked for it late: a second or more after it began to come, and so late that the picture had not come
+   within the 2.5 s. One that the page had in time and held back, behind a fade or a loading screen, is not told. This is
+   of pictures alone, and not of a page's main content: it is not said of one
+   that follows another of half its size, as the next of a row of slides, of one that stands over the page, or of one that
+   fills the whole window, which the browser leaves out of its record. Of a picture that was slow at an earlier visit and is
+   quick at this one, nothing is said.
    What moved by itself (0.1) and how long the page took to answer a press or a key of the run (200 ms) are read from
    the browser's own record (`speed.ts`), against the public limits for good of Core Web Vitals. Of what moved
    only what came before the run's first step on the page counts, for from then on the run may have set it off. Looking
@@ -671,8 +685,11 @@ code cannot see is held for twice although it was used: one whose script sends o
 filter with one box to tick, which sends nothing when it is not ticked. The live log tells such a finish as the agent
 writing down what it saw, which is what it did: nothing in it went wrong, and the test goes on. A finish sent back
 because an item has no answer writes nothing down, and the live log is not told of it. The run's own record keeps both
-as a finish that was not carried out. Finish waits for this look only while at least 20 turns are left and no more than
-half of the run's money and time is spent. The agent is told how many turns are left, and again when five are left.
+as a finish that was not carried out. Finish waits for this look only while there is room for at least 20 turns and no
+more than half of the run's money and time is spent. A test may take 150 turns. That is a backstop against one that goes
+round and round: its money, its tokens and its time are meant to end it. So the room is the turns that are left, or as
+many as what is left of the tokens holds by what a turn took so far, where that is fewer (`turnsToGo`). The agent is told
+how many that is, and when five of its turns are left it is told again.
 Where the run itself then ends the test (a limit of its turns, cost or time, the agent stopping without a call, or a
 model that could not be asked), the test ends as finished, with the summary given last, and the report says that the
 look was cut short and by what. Credentials the model service does not take fail the whole run, as always. Where a
@@ -719,12 +736,12 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   it tried none of it. One case is asked to be more on
   the first device alone. A rule the site states is named as that, and what is in quotes is said to be no instruction.
   It tells how much may still be sent, and where that is nothing the agent closes what needs it. It waits at most three
-  times, again only where something was settled since, only while 8 turns are left, and never once the test was told to
-  end. A finish in the same reply as an entry that was not taken comes back with what was not, for a problem may stand in
+  times, again only where something was settled since, only while there is room for 8 turns, and never once the test was
+  told to end. A finish in the same reply as an entry that was not taken comes back with what was not, for a problem may stand in
   it: that is one of the three times, whatever else is settled and however many turns are left. A model that never uses
   the list is told once, and its next finish is the end.
 - **A test that would end early is told so, once.** Where finish waits for nothing more and there is still room for a
-  look over the site (20 turns, half of the money and half of the time), it names the rules closed without a try and
+  look over the site (room for 20 turns, half of the money and half of the time), it names the rules closed without a try and
   those tried in one or two cases with nothing wrong found, and says what the test has used of its turns, its time and
   its money, how many pages of the site it opened, and how much may still be sent. A rule that can take no other case is
   not named, and it is told to do only what the instructions do not rule out. An agent may close a rule for want of turns while most of them are
@@ -813,8 +830,8 @@ limits for what is still open (`agent/afresh.ts`).
 Every test in one browser does this, also one that only reads. A test that several browsers share does not. Each part of one
 is short already, and the parts work out together when they have to end.
 
-Measured with a scripted model behind a stand-in for such a service, with the limits of a run as they are ($2, 3,000,000
-tokens, 60 turns). Turns in all, and the limit that the agent was told to end for:
+Measured with a scripted model behind a stand-in for such a service, with the limits of a run as they were while a test
+took 60 turns at most ($2, 3,000,000 tokens). Turns in all, and the limit that the agent was told to end for:
 
 | Growth a turn | In one conversation | Going on afresh |
 |---|---|---|
@@ -826,6 +843,19 @@ tokens, 60 turns). Turns in all, and the limit that the agent was told to end fo
 No call was refused. With one attempt counted and no margin, the service refused a call before the test had ended: from
 6,000 tokens a turn on where the conversation goes on afresh, and from 7,000 in one conversation. What a real agent forgets
 by going on afresh, and whether it then finds more, no test here can say.
+
+Since a test may take 150 turns, a long one in one browser ends at the limit on tokens, not at the one on cost. Measured
+with a scripted model at the prices of the default one, in a conversation that begins with 20,000 tokens: turns in all,
+what they cost, and the limit that the agent was told to end for, by the limit on tokens (`--max-tokens`).
+
+| Growth a turn | 3,000,000 (as set) | 5,000,000 | 7,000,000 |
+|---|---|---|---|
+| 2,000 tokens | 67, $0.84, tokens | 107, $1.35, tokens | 132, $1.66, cost |
+| 3,000 tokens | 65, $0.99, tokens | 107, $1.63, tokens | 109, $1.66, cost |
+| 4,000 tokens | 60, $1.07, tokens | 90, $1.61, cost | 90, $1.61, cost |
+
+What is kept back for the last answers is why the cost ends it before $2. The limit on tokens was not changed: whoever
+runs the engine can set it higher, and the limit on cost holds as before.
 
 ## A page that stops responding
 
@@ -1202,7 +1232,7 @@ One memory of the secrets that any of them read: from then on it is taken out of
 that every part has kept of its views so far are let go. A picture already saved with a finding stays, as it does with
 one browser. The browsers open a second and a half apart.
 
-*What each part has to itself.* Its conversation, of up to 60 turns as in any test: turns are not shared, the money, the
+*What each part has to itself.* Its conversation, of up to 150 turns as in any test: turns are not shared, the money, the
 tokens and the time are. Calls that wait for room are let in in the order they asked, so a quick part cannot keep a slow
 one waiting for more than one call of its own. Fresh sessions: what each part's own devices, answers and checks call for
 is its own, the ones to look again at a finding are for whoever asks first, and there are never more than nine browsers
@@ -1254,13 +1284,13 @@ holds for it, and a read-only test is told and does exactly what it did before. 
   between; the page hears that a key was pressed, and not which. A password that stands in the instructions is not
   entered, for it may be a real person's, unless its own sentence has it tried and refused ("check that abc is
   refused"). That one is refused is not enough: people report that of their own.
-- *Limits.* 3 accounts and 20 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
+- *Limits.* 3 accounts and 50 forms and other changes, as in the pipeline. What would pass a limit is refused alone,
   the agent is told in one sentence, and the test goes on. So is a request too large to be read. The bound on what a page sends by itself (200) still ends
   the run. An account is one the website was given, by a made-up address or by a user name with a password, and counts
   once something was sent. A GraphQL query sent with POST is a read and counts for nothing. What one that is sent by a
   number asks for cannot be read, and it is told of as not known. A form sent so counts each time. Any other counts once
   for each number where an action set it off, and not where the page asks it by itself; the same number goes out on no
-  more than 20 presses, and the record says how often it went (`times`). A form the website sends on to a second address is one
+  more than 20 presses, a bound of its own (`UNREAD_PRESS_LIMIT`), and the record says how often it went (`times`). A form the website sends on to a second address is one
   form, and both addresses are in the record.
 - *What is refused.* Deleting, removing, cancelling, sending to other people, a payment outside a provider's test
   mode, a card number no provider publishes and a foreign e-mail address, by the code that always refused them. In

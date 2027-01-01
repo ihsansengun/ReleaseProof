@@ -72,7 +72,14 @@ export const ACTION_GRACE_MS = 1_000;
  * the run (an analytics call as a page loads, a save some time after typing), is recorded and not counted here: a
  * website's own analytics must not use up the run's writes. It is bounded by `PAGE_WRITE_LIMIT` instead.
  */
-export const WRITE_LIMITS = { accounts: 3, submissions: 20 } as const;
+export const WRITE_LIMITS = { accounts: 3, submissions: 50 } as const;
+
+/**
+ * On how many presses a request goes out that is sent by a number and says nothing else of what it asks for. It is counted
+ * once, as the same question asked again is, but what it asks for cannot be read and may be a change each time. So it has
+ * a bound of its own, whatever a test may send (`Safeguards.askedTooOften`).
+ */
+export const UNREAD_PRESS_LIMIT = 20;
 
 /**
  * How many writes the pages of a functional run may send by themselves, tied to no action of the run, before the run
@@ -2462,7 +2469,7 @@ const LIMIT_REACHED: Readonly<Partial<Record<StopKind, string>>> = {
   "submission-limit": `this test has already sent the ${WRITE_LIMITS.submissions} forms and other changes it may send`,
 };
 /** Of a request that cannot be read and was sent before: past this it is not sent again (`Safeguards.askedTooOften`). */
-const SAME_TOO_OFTEN = `the same request, which goes by a number and cannot be read, on ${WRITE_LIMITS.submissions} presses`;
+const SAME_TOO_OFTEN = `the same request, which goes by a number and cannot be read, on ${UNREAD_PRESS_LIMIT} presses`;
 /** How many refused requests such a session keeps in full, for its report. */
 export const REFUSED_KEPT = 200;
 /** How much of such a request's address is kept. Far more than is told of it: the agent core cuts it to that once it has taken out what it knows for a secret. */
@@ -2642,11 +2649,11 @@ export class Safeguards {
     }
   }
 
-  /** Whether what was asked for before by its number has gone out on as many presses as a run may send writes. What it asks for cannot be read, so it may change something each time. */
+  /** Whether what was asked for before by its number has gone out on as many presses as it may (`UNREAD_PRESS_LIMIT`). What it asks for cannot be read, so it may change something each time. */
   askedTooOften(body: string, press: object): boolean {
     return numbersIn(body).some((one) => {
       const known = this.numbers.get(one!);
-      return known !== undefined && known.last !== press && known.presses >= WRITE_LIMITS.submissions;
+      return known !== undefined && known.last !== press && known.presses >= UNREAD_PRESS_LIMIT;
     });
   }
 
@@ -3454,7 +3461,7 @@ export class SessionGuard {
       return route.abort("blockedbyclient");
     }
     // Sent by its number, a question uses up nothing where the page asks it by itself, or where the same was counted
-    // before, up to as many presses as there are writes. That it was one is not known, and is said as that
+    // before, on up to `UNREAD_PRESS_LIMIT` presses. That it was one is not known, and is said as that
     // (`agent/changed.ts`). A form that goes out so is counted each time, as every form is.
     const formSent = (acted && this.submitting && !UNREAD.has(type)) || loads;
     if (this.mayChange && !loads && askedByNumber(body)) {

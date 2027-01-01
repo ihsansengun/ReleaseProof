@@ -2,8 +2,9 @@
 // than its size on the screen needs, or has no description for someone who cannot see it. A picture of the window shows
 // nothing of the last two, and the first is easily missed. Pictures that did not load are told by `probes.ts`.
 //
-// Beside these it tells one plain fact: which pictures took long to come once the page asked for them. That is no
-// judgement of the page, and nothing is said where there is none.
+// Beside these it tells two plain facts: which pictures took long to come once the page asked for them, and whether the
+// largest came late because the page asked for it late. That is no judgement of the page, and nothing is said where
+// there is none.
 //
 // It gives places to look, by rough rules, and is silent where a site most likely means what it does: a picture cut to
 // its frame, decoration, an icon, a stand-in for a picture to come. What it could not judge it counts and names, so
@@ -23,6 +24,9 @@ export type Hands = {
 export type Kind = "lines" | "moving" | "may move" | "still";
 /** A picture the browser was brought, by the address the page asked for, without its fragment: the bytes it took to send, and its kind. */
 export type Brought = [address: string, bytes: number, kind: Kind];
+
+/** Fewer bytes than these are never too many. */
+export const HEAVY = 200_000;
 
 /** Why a picture was not judged by one of the three. */
 const LEFT = {
@@ -45,6 +49,8 @@ const Left = z.partialRecord(z.enum(REASONS), Num);
 const Picture = z.object({ what: z.string().max(5_000), address: z.string().max(2_000), place: z.object({ top: Num, left: Num, width: Num, height: Num }) });
 /** `file`: the size of its file, where the browser gives that. */
 const Drawn = Picture.extend({ drawn: Size, file: Size.optional() });
+const Heavy = Drawn.extend({ bytes: Num, mayMove: z.boolean() });
+export type Heavy = z.infer<typeof Heavy>;
 /**
  * What may be measured, and no more: read again outside the page before any of it is used. Of each of the three: how
  * many were judged by it, how many of these are off, the first of those, and how many were not judged, by reason.
@@ -55,11 +61,17 @@ const PicturesRead = z.object({
   whole: z.boolean(),
   /** `high`: how high it would be in its own shape, at the width it is drawn at. */
   shape: z.object({ judged: Num, off: Num, list: z.array(Drawn.extend({ high: Num })).max(5), left: Left }),
-  weight: z.object({ judged: Num, off: Num, list: z.array(Drawn.extend({ bytes: Num, mayMove: z.boolean() })).max(5), left: Left }),
+  weight: z.object({ judged: Num, off: Num, list: z.array(Heavy).max(5), left: Left }),
   /** `byFile`: it is described, and by a file's name alone. */
   description: z.object({ judged: Num, off: Num, list: z.array(Picture.extend({ byFile: z.boolean() })).max(5), left: Left }),
   /** Of the files that came: how many took long, the slowest first with how long in seconds, and how many the browser has no record of asking for. */
   took: z.object({ slow: Num, list: z.array(Picture.extend({ seconds: Num })).max(3), unknown: Num }),
+  /** The largest picture the page drew before the run acted on it, where it was asked for late: when it was drawn and when it was asked for, in seconds since the page began to come. */
+  late: Picture.extend({ seconds: Num, asked: Num }).optional(),
+  /** When this page was opened, by the browser's own clock, and the path it is at: for telling whether two looks were at the same one. Never shown. */
+  page: z.string(),
+  /** The addresses of the files in it that have more bytes than `HEAVY`, whether or not these are too many, without their fragments. Never shown. */
+  large: z.array(z.string().max(2_000)).max(2_000),
 });
 export type Pictures = z.infer<typeof PicturesRead>;
 
@@ -67,20 +79,20 @@ export type Pictures = z.infer<typeof PicturesRead>;
 const TOO_LONG = "too long";
 
 /**
- * Measures the pictures of the page as it is now. Runs in the page, in the run's own world of script (`measuredApart`
+ * Measures the pictures of the page as it is now. `acted`: when the run first acted on the page, in milliseconds since it was opened. Runs in the page, in the run's own world of script (`measuredApart`
  * in `probes.ts`), so it uses nothing from outside itself, and changes nothing there. How many it looks at is bounded,
  * and so is the time it takes.
  */
-export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, brought: readonly Brought[], phone: boolean): Pictures => {
+export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, brought: readonly Brought[], phone: boolean, heavyFrom: number, acted: number): Pictures => {
   const until = performance.now() + 400;
   /** The most that are looked at, and the most of each kind that are handed on. */
   const [MOST, LISTED] = [2_000, 5];
   /** An icon is no larger than this, each way. */
   const ICON = 48;
-  /** Fewer bytes than these are never too many. More are where they are over so many for each dot, which is more than a photo takes that is saved with care. */
-  const [HEAVY, BYTES_A_DOT] = [200_000, 0.3];
-  /** A picture that took more seconds than this to come is told, and so many of them by name. */
-  const [LONG, NAMED] = [2.5, 3];
+  /** More bytes than `heavyFrom` are too many where they are over so many for each dot, which is more than a photo takes that is saved with care. */
+  const BYTES_A_DOT = 0.3;
+  /** A picture that took more seconds than this to come is told, and so many of them by name. One was asked for late where that was so many seconds after the page began to come. */
+  const [LONG, NAMED, LATE] = [2.5, 3, 1];
   // Dense screens need more dots than this run's window has: two each way are allowed for, three on a phone, or its own where it has more.
   const dots = Math.max(phone ? 3 : 2, devicePixelRatio) ** 2;
 
@@ -145,9 +157,12 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
   const weighty = new Map<string, { image: HTMLImageElement; drawn: [number, number]; file: { file?: [number, number] }; room: number }>();
   /** How long each file took from when the page first asked for it, in seconds as they are told, by the browser's own record of its requests. */
   const asked = new Map<string, number>();
+  const askedAt = new Map<string, number>();
   for (const { name, startTime, responseEnd } of performance.getEntriesByType("resource") as PerformanceResourceTiming[]) {
     const address = name.split("#", 1)[0]!;
-    if (!asked.has(address)) asked.set(address, Math.round((responseEnd - startTime) / 100) / 10);
+    if (asked.has(address)) continue;
+    asked.set(address, Math.round((responseEnd - startTime) / 100) / 10);
+    askedAt.set(address, startTime);
   }
   /** Each file that came, where it is drawn first. */
   const came = new Map<string, HTMLImageElement>();
@@ -230,7 +245,7 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     else if (!file) leave("unknown", weight);
     else {
       weight.judged += 1;
-      if (file.bytes <= HEAVY) continue;
+      if (file.bytes <= heavyFrom) continue;
       const scale = style.objectFit === "cover" ? Math.max(drawn[0] / wide, drawn[1] / high) : style.objectFit === "none" ? 1 : undefined;
       // Where the page draws it larger yet, it needs the dots of that; where smaller, it may be made to grow.
       const by = scaledBy(image);
@@ -246,22 +261,78 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
   const slow = timed.flatMap(({ image, seconds }) => (seconds !== undefined && seconds > LONG ? [{ image, seconds }] : [])).sort((one, other) => other.seconds - one.seconds);
   const unknown = timed.filter(({ seconds }) => seconds === undefined).length;
   const took: Pictures["took"] = { slow: slow.length, list: slow.slice(0, NAMED).map(({ image, seconds }) => ({ ...pictureOf(image), seconds })), unknown };
-  return { count, whole, shape, weight, description, took };
+
+  /** When a picture was asked for and when it had come. One that a script fetched is shown by an address of its own: it is the first that any script fetched, or a later one. */
+  const cameBy = (address: string): { from: number; to: number } | undefined => {
+    if (askedAt.has(address)) return { from: askedAt.get(address)!, to: askedAt.get(address)! + asked.get(address)! * 1_000 };
+    if (!address.startsWith("blob:")) return undefined;
+    const fetched = (performance.getEntriesByType("resource") as (PerformanceResourceTiming & { contentType?: string })[]).filter(({ initiatorType, contentType }) => /^(?:fetch|xmlhttprequest)$/.test(initiatorType) && /^image\//i.test(contentType ?? ""));
+    return fetched.length === 0 ? undefined : { from: Math.min(...fetched.map(({ startTime }) => startTime)), to: Math.min(...fetched.map(({ responseEnd }) => responseEnd)) };
+  };
+  /**
+   * The largest picture the page drew by itself, where it came late because the page asked for it late, and not because it
+   * took long or because the page had it in time and held it back (a fade, a loading screen). The browser notes each
+   * thing it draws in the window that is larger than all before, until somebody acts on the page. Nothing is said of one
+   * that follows another picture of half its size or more, as the next of a row of slides does, nor of one that
+   * stands over the page, as an offer does.
+   */
+  const latest = (): Pictures["late"] => {
+    type Entry = PerformanceEntry & { element: Element | null; url: string; size: number };
+    const reader = new PerformanceObserver(() => undefined);
+    reader.observe({ type: "largest-contentful-paint", buffered: true });
+    const drew = (reader.takeRecords() as Entry[]).filter(({ startTime }) => startTime < acted);
+    reader.disconnect();
+    const last = drew.pop();
+    const image = last?.element;
+    if (!last || !(image instanceof HTMLImageElement) || addressOf(image) !== last.url || !shownAt(image)) return undefined;
+    // A fiftieth of the window at least: a smaller one is not what a visitor waits for.
+    if (last.size < (innerWidth * innerHeight) / 50 || drew.some(({ url, size }) => url !== "" && size >= last.size / 2)) return undefined;
+    // Asked of the browser itself: a form has its fields by their names, and one may be named as that is.
+    if (Element.prototype.closest.call(image, "dialog, [role=dialog], [role=alertdialog], [aria-modal=true]")) return undefined;
+    for (let at: Element | null = image; at; at = Reflect.get(Node.prototype, "parentElement", at)) if (getComputedStyle(at).position === "fixed") return undefined;
+    // From when the page began to come: how long the website thinks about a page is not its picture's doing.
+    const began = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).responseStart;
+    const since = (moment: number) => Math.round((moment - began) / 100) / 10;
+    const address = last.url.split("#", 1)[0]!;
+    const by = cameBy(address);
+    if (!by || since(by.from) < LATE || since(by.to) <= LONG || (asked.get(address) ?? 0) > LONG) return undefined;
+    return { ...pictureOf(image), seconds: since(last.startTime), asked: since(by.from) };
+  };
+  let late: Pictures["late"];
+  try {
+    late = latest();
+  } catch {
+    // A browser that keeps no such record: nothing is said of it, and the rest stands without it.
+  }
+  return { count, whole, shape, weight, description, took, ...(late ? { late } : {}), page: `${performance.timeOrigin} ${location.pathname}`, large: [...weighty.keys()].filter((address) => address.length <= 2_000) };
 };
 
+/**
+ * The pictures with far too many bytes that the page showed at an earlier look at it and does not show now, for a step,
+ * or the page by itself, may have put another in their place. `seen`: what earlier looks found, by address, which this one is added to. One that a
+ * later look finds large enough for its bytes is not kept.
+ */
+export function noLongerShown(measured: unknown, seen: Map<string, { page: string; one: Heavy }>): Heavy[] {
+  const read = PicturesRead.safeParse(measured).data;
+  if (!read) return [];
+  for (const address of read.large) seen.delete(address);
+  for (const one of read.weight.list) if (one.address !== "" && one.address !== TOO_LONG) seen.set(one.address.split("#", 1)[0]!, { page: read.page, one });
+  return [...seen].flatMap(([address, { page, one }]) => (page === read.page && !read.large.includes(address) ? [one] : []));
+}
+
 /** Room for all of it, in characters: beside the room of what is told of the page already, and never out of that. */
-export const MOST_OF_PICTURES = 3_000;
+export const MOST_OF_PICTURES = 3_500;
 
 /**
  * What was measured, in words for the agent. `scrub` and `named` set words and addresses of the page's in quotes, with
- * every secret taken out, and `at` says where on the page something is.
+ * every secret taken out, and `at` says where on the page something is. `gone`: those with far too many bytes that it shows no more (`noLongerShown`).
  */
-export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: (words: string) => string; named: (address: string) => string; at: (place: Place) => string }): string {
+export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: (words: string) => string; named: (address: string) => string; at: (place: Place) => string }, gone: readonly Heavy[] = []): string {
   const read = PicturesRead.safeParse(measured);
   if (!read.success) return "Pictures measured for shape, weight and description: none, for they could not be measured just now.";
-  const { count, whole, shape, weight, description, took } = read.data;
+  const { count, whole, shape, weight, description, took, late } = read.data;
   const head = `Pictures measured for shape, weight and description: ${count === 0 ? (whole ? "none on this page" : "none of those it got to") : count}${whole ? "" : ", and not all of this page's: measuring stopped at its limit of time or number"}. (Places to look at too. Not looked at: any not shown now, any less than 8px wide or high, pictures set as a background, any inside a frame or a component of its own, any marked as hidden from screen readers, and drawings (svg) that do not say they are a picture.)`;
-  if (count === 0) return head;
+  if (count === 0 && gone.length === 0) return head;
 
   const size = ([wide, high]: readonly [number, number]) => `${Math.round(wide)}×${Math.round(high)}px`;
   const of = ({ what, address }: z.infer<typeof Picture>) => `${scrub(what)}${address === TOO_LONG ? " (its address is too long to be told)" : address === "" ? "" : ` (${named(address)})`}`;
@@ -274,7 +345,8 @@ export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: 
     {
       ...weight,
       heading: "Pictures with far more bytes than their size on the screen needs, also on a dense screen (by this run's own rough rule)",
-      list: weight.list.map((one) => `${of(one)}: ${Math.round(one.bytes / 1_000).toLocaleString("en-GB")} kB, drawn at ${size(one.drawn)}${one.file ? `, from a file of ${size(one.file)}` : ""}${one.mayMove ? " (of a kind that may move, which takes more: look whether it does)" : ""}; ${at(one.place)}.`),
+      off: weight.off + gone.length,
+      list: [...weight.list.map((one) => [one, at(one.place)] as const), ...gone.slice(0, 5).map((one) => [one, "it was shown there at an earlier look of this run, and is not shown now"] as const)].map(([one, where]) => `${of(one)}: ${Math.round(one.bytes / 1_000).toLocaleString("en-GB")} kB, drawn at ${size(one.drawn)}${one.file ? `, from a file of ${size(one.file)}` : ""}${one.mayMove ? " (of a kind that may move, which takes more: look whether it does)" : ""}; ${where}.`),
     },
     {
       ...description,
@@ -288,6 +360,7 @@ export function picturesWords(measured: unknown, { scrub, named, at }: { scrub: 
     ...(took.slow > 0
       ? [[`${took.slow} picture${took.slow === 1 ? "" : "s"} took over 2.5 s to come, from when the page asked for ${took.slow === 1 ? "it" : "them"} (on this run's machine and line; waiting behind other files counts)${took.slow > 1 ? ", the slowest first" : ""}${slow.list.length > 0 ? ":" : "."}`, ...slow.list.map((line) => `- ${line}`)].join("\n")]
       : []),
+    ...(late ? [`The largest picture the page drew before this run acted on it came late: ${of(late)} was drawn ${late.seconds.toFixed(1)} s after the page began to come, and the page did not ask for it before ${late.asked.toFixed(1)} s; ${at(late.place)}. (If what stands there changes by itself, as slides do, this means nothing.)`] : []),
     ...(took.unknown > 0 ? [`How long ${took.unknown} picture${took.unknown === 1 ? "" : "s"} took to come is not known: the browser has no record of ${took.unknown === 1 ? "its request" : "their requests"}.`] : []),
   ];
   // None is said to be well that was not judged, so each goes with how many were, and with why the others were not.

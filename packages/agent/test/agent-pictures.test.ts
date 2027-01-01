@@ -15,9 +15,10 @@ import type { BriefDraft } from "../src/agent/brief.ts";
 import { MEMBERS } from "../src/agent/browser.ts";
 import { runAgent } from "../src/agent/core.ts";
 import { MOST_OF_PICTURES, picturesWords, type Pictures } from "../src/agent/pictures.ts";
-import { inspect, watch } from "../src/agent/probes.ts";
+import { inspect, watch, weighPictures } from "../src/agent/probes.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
+import { manifestPolicy, openSession } from "../src/execute/run.ts";
 import type { Session } from "../src/execute/tools.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -75,6 +76,12 @@ const far = (file: string, by: "?" | "/" = "?"): string => {
   return `${start}${"p".repeat(2_000 - "http://127.0.0.1:65535".length - start.length - end.length - 15)}${end}${KEPT}`;
 };
 const html = (body: string) => `<!doctype html><html><head><title>Made up</title><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px/1.4 Arial,sans-serif;color:#111}</style></head><body><h1 style="margin:0;height:60px">Kettles and pans</h1>${body}</body></html>`;
+
+/** A button, and what the page does as it is pressed (`NEXT_ONE`). */
+const NEXT = (does: string) => `<button style="position:absolute;left:20px;top:700px;width:100px;height:40px">Next</button><script>document.querySelector("button").onclick = () => { ${does}; };</script>`;
+const NEXT_ONE = use("left_click", { target: { type: "coordinate", x: 70, y: 720 } });
+/** What the page does by itself once it has been open for three seconds. */
+const LATER = (does: string) => `<script>setTimeout(() => { ${does}; }, 3_000);</script>`;
 
 // Every picture here is 400 by 200 but for those named otherwise (see the server below).
 /** A page whose forms hold all there is on it, with fields of these names that nobody sees: what is asked of a form by such a name is answered with the field, or with all of them where there are more. */
@@ -165,6 +172,35 @@ const PAGES: Record<string, string> = {
   "/forgets-some": html(`<img src="/wide.png?after=2800" alt="A pan" width="200" height="100"><script>addEventListener("load", () => setTimeout(() => { performance.clearResourceTimings(); document.body.append(Object.assign(new Image(200, 100), { src: "/wide.png?other", alt: "Another" })); }, 300))</script>`),
   "/again": html(`<img src="/again.png" alt="A pan" width="200" height="100"><p></p><script>addEventListener("load", () => fetch("/again.png", { cache: "reload" }).then(() => { document.querySelector("p").textContent = "Asked for again."; }))</script>`),
   "/holds-late": html(`<input type="password" value="${KEPT}" style="display:block;height:30px"><img src="/wide.png?after=2800&h=${KEPT}" alt="${"b".repeat(50)}${KEPT}" width="200" height="100">`),
+  // ---- a picture that a press takes out of the page: another in its place, a new part in the place of its own, or the same one larger
+  "/gallery": html(`<img src="/heavy.png?one" alt="A pan from above" width="200" height="100">${NEXT(`const one = document.images[0]; one.src = "/wide.png?two"; one.alt = "A pan from the side"`)}`),
+  "/gallery/anew": html(`<main><picture><source srcset="/heavy.png?one 1200w" sizes="200px"><img src="/wide.png" alt="A pan from above" width="200" height="100"></picture></main>${NEXT(`document.querySelector("main").innerHTML = '<img src="/wide.png?two" alt="A pan from the side" width="200" height="100">'`)}`),
+  "/gallery/hidden": html(`<img src="/heavy.png?one" alt="A pan from above" width="200" height="100">${NEXT(`document.images[0].style.display = "none"`)}`),
+  // A page that puts another view in the place of its own, at an address of its own, without loading.
+  "/gallery/view": html(`<main><img src="/heavy.png?one" alt="A pan from above" width="200" height="100"></main>${NEXT(`history.pushState(null, "", "/gallery/other"); document.querySelector("main").innerHTML = '<img src="/wide.png?two" alt="Another pan" width="200" height="100">'`)}`),
+  "/gallery/three": html(`<img src="/wide.png?one" alt="A pan from above" width="200" height="100">${NEXT(`const one = document.images[0]; one.src = one.src.includes("one") ? "/heavy.png?two" : "/wide.png?three"`)}`),
+  "/gallery/large": html(`<img src="/heavy.png?one" alt="A pan from above" width="200" height="100">${NEXT(`Object.assign(document.images[0], { width: 1200, height: 600 })`)}`),
+  // ---- heavy pictures that are brought and not drawn: one behind other things, one hidden, and all of a gallery at once with one of them shown
+  "/unseen": html(`<div style="width:400px;height:200px;background:url(/heavy.png?behind)"></div><img src="/heavy.png?hidden" alt="A pan" width="200" height="100" style="display:none">`),
+  "/unseen/moves": html(`<img src="/heavy.png?first" alt="A pan" width="200" height="100"><img src="/moving.gif" alt="A pan that turns" width="200" height="100">`),
+  "/gallery/ready": html(`${["one", "two", "three"].map((name, at) => `<img src="/heavy.png?${name}" alt="A pan from above" width="200" height="100"${at === 0 ? "" : ' style="display:none"'}>`).join("")}${NEXT(`const all = [...document.images], now = all.findIndex((one) => one.style.display !== "none"); all[now].style.display = "none"; if (all[now + 1]) all[now + 1].style.display = ""`)}`),
+  // ---- a large picture that the page itself asks for late: put in by a script, its address set late, or fetched by a script and shown by another address
+  "/later/put": html(`<p>Words.</p><main></main>${LATER(`document.querySelector("main").innerHTML = '<img src="/light.png?put" alt="A kitchen" width="500" height="250">'`)}`),
+  "/later/set": html(`<img alt="A kitchen" width="500" height="250" loading="lazy">${LATER(`document.images[0].srcset = "/light.png?set 1x"`)}`),
+  "/later/fetched": html(`<img alt="A kitchen" width="500" height="250">${LATER(`fetch("/light.png?fetched").then((one) => one.blob()).then((one) => { document.images[0].src = URL.createObjectURL(one); })`)}`),
+  // And much the same where it means nothing: the next of a row of slides, an offer over the page, one too small to matter, one that a press brings, and one that is quick in a page that is slow.
+  "/later/slides": html(`<img src="/light.png?one" alt="A kitchen" width="360" height="180">${LATER(`Object.assign(document.images[0], { src: "/light.png?two", width: 400, height: 200 })`)}`),
+  // It was there in time, and the page held it back: behind a fade, behind a screen that says the page is loading, and for a while after it was asked for by the page or by a script. And one that was asked for soon, and took a while.
+  "/later/fades": html(`<img src="/light.png?fades" alt="A kitchen" width="500" height="250" style="visibility:hidden">${LATER(`document.images[0].style.visibility = "visible"`)}`),
+  "/later/behind": html(`<link rel="preload" as="image" href="/light.png?behind"><main style="display:none"><img src="/light.png?behind" alt="A kitchen" width="500" height="250"></main>${LATER(`document.querySelector("main").style.display = "block"`)}`),
+  "/later/waits": html(`<main></main><script>setTimeout(() => { document.querySelector("main").innerHTML = '<img src="/light.png?waits" alt="A kitchen" width="500" height="250" style="visibility:hidden">'; }, 1_500)</script>${LATER(`document.images[0].style.visibility = "visible"`)}`),
+  "/later/soon": html(`<main></main><script>setTimeout(() => { document.querySelector("main").innerHTML = '<img src="/light.png?soon&after=2200" alt="A kitchen" width="500" height="250">'; }, 500)</script>`),
+  "/later/kept": html(`<img alt="A kitchen" width="500" height="250"><script>const kept = fetch("/light.png?kept").then((one) => one.blob());</script>${LATER(`kept.then((one) => { document.images[0].src = URL.createObjectURL(one); })`)}`),
+  "/later/offer": html(`<p>Words.</p><aside style="position:fixed;left:100px;top:200px"></aside>${LATER(`document.querySelector("aside").innerHTML = '<img src="/light.png?offer" alt="An offer" width="500" height="250">'`)}`),
+  "/later/small": html(`<main></main>${LATER(`document.querySelector("main").innerHTML = '<img src="/light.png?small" alt="A kitchen" width="160" height="80">'`)}`),
+  "/later/pressed": html(`<p>Words.</p><main></main>${NEXT(`document.querySelector("main").innerHTML = '<img src="/light.png?pressed" alt="A kitchen" width="500" height="250">'`)}`),
+  "/later/quick": html(`<img src="/light.png?quick" alt="A kitchen" width="500" height="250">`),
+  "/later/asked": html(`<img src="/light.png?after=3000" alt="A kitchen" width="500" height="250">`),
   "/coming": html(`<img src="/slow.png" alt="Still on its way" style="width:200px;height:200px"><div style="height:9000px"></div><img src="/wide.png?far" loading="lazy" alt="Far down" style="width:200px;height:200px">`),
   // ---- a page that would write the answer itself
   "/forges": html(`<img src="/wide.png?a" alt="A squeezed pan" style="width:200px;height:200px"><img src="/wide.png?b" width="200" height="100">
@@ -226,7 +262,8 @@ after(async () => { site.closeAllConnections(); await new Promise<void>((resolve
 
 const BEGINS = "Pictures measured for shape, weight and description";
 /** What `inspect` says of a page, and only its part on the shape, weight and description of pictures. */
-async function measured(startPath: string, ...steps: Block[][]): Promise<{ all: string; said: string }> {
+const measured = Object.assign((startPath: string, ...steps: Block[][]) => measuredOn("desktop", startPath, ...steps), { on: (kind: "desktop" | "phone") => (startPath: string, ...steps: Block[][]) => measuredOn(kind, startPath, ...steps) });
+async function measuredOn(kind: "desktop" | "phone", startPath: string, ...steps: Block[][]): Promise<{ all: string; said: string }> {
   let all = "";
   const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath });
   const outcome = await runAgent({
@@ -235,7 +272,7 @@ async function measured(startPath: string, ...steps: Block[][]): Promise<{ all: 
       ...(steps.length > 0 ? steps : [[wait(0.5)]]).map((step) => () => step),
       () => [use("inspect")],
       (turn) => { all = wordsOf(turn); return [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })]; },
-    ]),
+    ], kind),
   });
   assert.equal(outcome.stopped, undefined);
   assert.doesNotMatch(all, /[\u0001-\u0003]/);
@@ -312,6 +349,55 @@ describe("what inspect measures of the pictures a page did load", () => {
   test("the heaviest is told first, a light one is not told however small it is drawn, and a moving one is known by its address too", async () => {
     const { said } = await measured("/heavier");
     assert.deepEqual(lines(said, WEIGHT).map((line) => /'(\w+)'/.exec(line)?.[1] ?? line), ["Heavier", "Heavy", "- not judged: 1 that may move (GIF)."]);
+  });
+
+  test("a heavy one that a press took out of the page is told all the same, and said to be shown no more, on a desktop and on a phone", async () => {
+    const gone = (query: string) => new RegExp(`^- "img 'A pan from above'" \\("/heavy\\.png\\?${query}"\\): 70\\d kB, drawn at 200×100px[^;]*; it was shown there at an earlier look of this run, and is not shown now\\.$`);
+    for (const kind of ["desktop", "phone"] as const) {
+      for (const page of ["/gallery", "/gallery/anew", "/gallery/hidden"]) {
+        const { said } = await measured.on(kind)(page, [wait(0.5)], [NEXT_ONE, wait(0.5)]);
+        assert.match(lines(said, WEIGHT)[0]!, gone("one"), `${page} on a ${kind}`);
+      }
+    }
+    // Opened a second time it is another page, which is looked at again.
+    const again = await measured("/gallery", [wait(0.5)], [NEXT_ONE, wait(0.5)], [use("navigate", { url: "/gallery" }), wait(0.5)], [NEXT_ONE, wait(0.5)]);
+    assert.match(lines(again.said, WEIGHT)[0]!, gone("one"), "at the second visit");
+    // Brought by one press and taken away by the next, in one reply.
+    const { said } = await measured("/gallery/three", [wait(0.5)], [NEXT_ONE, wait(0.5), NEXT_ONE, wait(0.5)]);
+    assert.match(lines(said, WEIGHT)[0]!, gone("two"));
+  });
+
+  test("of a gallery that is brought whole and shows one at a time, each heavy one that was shown is told", async () => {
+    const { said } = await measured("/gallery/ready", [wait(0.5)], [NEXT_ONE, wait(0.3)], [NEXT_ONE, wait(0.3)]);
+    assert.deepEqual(lines(said, WEIGHT).map((line) => /heavy\.png\?(\w+)"/.exec(line)?.[1]).sort(), ["one", "three", "two"], said);
+  });
+
+  test("a page is measured once for the heavy pictures it holds, and not before each step, where one of them is not drawn or is never weighed", async () => {
+    for (const page of ["/unseen", "/unseen/moves"]) {
+      const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only" });
+      const opened = await openSession({ scenario: { id: "agent", title: "t", basis: "exploratory", requirementIds: [], intent: "i", fixtures: {}, assertions: [] }, manifest, outDir: await mkdtemp(path.join(tmpdir(), "agent-pictures-")), ...manifestPolicy(manifest) });
+      const watched = watch(opened.session);
+      try {
+        await opened.session.page.goto(`${origin}${page}`);
+        for (let waited = 0; watched.pictures.size < 2 && waited < 40; waited++) await opened.session.page.waitForTimeout(50);
+        assert.equal(watched.pictures.size, 2, page);
+        let looks = 0;
+        const { context } = opened.session;
+        const ask = context.newCDPSession.bind(context);
+        context.newCDPSession = (of) => ((looks += 1), ask(of));
+        for (let step = 0; step < 4; step++) await weighPictures(opened.session, watched);
+        assert.equal(looks, 1, page);
+      } finally {
+        watched.stop();
+        await opened.browser.close();
+      }
+    }
+  });
+
+  test("one that is not shown now is not told where it needed its bytes after all, nor on another page", async () => {
+    assert.deepEqual(lines((await measured("/gallery/large", [wait(0.5)], [NEXT_ONE, wait(0.5)])).said, WEIGHT), ["- none found (1 judged)."]);
+    assert.deepEqual(lines((await measured("/gallery/view", [wait(0.5)], [NEXT_ONE, wait(0.5)])).said, WEIGHT), ["- none found (1 judged)."]);
+    assert.deepEqual(lines((await measured("/gallery", [wait(0.5)], [NEXT_ONE, wait(0.5)], [use("navigate", { url: "/later/quick" }), wait(0.5)])).said, WEIGHT), ["- none found (1 judged)."]);
   });
 
   test("a picture that nobody sees, or that is hidden from screen readers, is looked at by none of the three", async () => {
@@ -503,6 +589,7 @@ describe("what inspect measures of the pictures a page did load", () => {
           else assert.deepEqual(lines(now, WEIGHT), ["- none found (1 judged)."]);
         }
         seen.pictures.clear();
+        seen.heavy.clear();
         assert.deepEqual(lines(await said(), WEIGHT), ["- none was judged.", "- not judged: 1 whose bytes this run does not know."]);
         seen.stop();
       }
@@ -536,6 +623,27 @@ describe("how long the pictures of a page took to come", { concurrency: 3 }, () 
       const { said } = await measured(startPath, [wait(seconds)]);
       assert.deepEqual([part(said, UNKNOWN), part(said, TOOK)], [["How long 1 picture took to come is not known: the browser has no record of its request."], undefined], said);
     }
+  });
+
+  const LATE = /^The largest picture /;
+  test("a large one that the page itself asked for late is told with when it was drawn, however it was put there", async () => {
+    for (const [how, address] of [["put", '\\("/light\\.png\\?put"\\)'], ["set", '\\("/light\\.png\\?set"\\)'], ["fetched", ""]] as const) {
+      const { said } = await measured(`/later/${how}`, [wait(4)]);
+      assert.match(part(said, LATE)?.join("\n") ?? said, new RegExp(`^The largest picture the page drew before this run acted on it came late: "img 'A kitchen'"${address && ` ${address}`} was drawn 3\\.\\d s after the page began to come, and the page did not ask for it before [23]\\.\\d s; in the window now at \\(\\d+, \\d+\\)\\. `), how);
+      assert.equal(part(said, TOOK), undefined, "it took no time once it was asked for");
+    }
+  });
+
+  test("nothing is said of one that the page had in time and held back, by a fade, a loading screen or a script of its own, nor of one it asked for soon", async () => {
+    for (const how of ["fades", "behind", "waits", "kept", "soon"]) assert.equal(part((await measured(`/later/${how}`, [wait(4)])).said, LATE), undefined, how);
+  });
+
+  test("nothing is said of one that comes late for another reason: the next slide, an offer over the page, a small one, one a press brings, or a page that is slow itself", async () => {
+    for (const how of ["slides", "offer", "small", "quick?after=3000"]) assert.equal(part((await measured(`/later/${how}`, [wait(4)])).said, LATE), undefined, how);
+    assert.equal(part((await measured("/later/pressed", [wait(3.5)], [NEXT_ONE, wait(1)])).said, LATE), undefined);
+    // One that took long once it was asked for is told as that, once.
+    const { said } = await measured("/later/asked", [wait(4)]);
+    assert.deepEqual([part(said, TOOK)?.length, part(said, LATE)], [2, undefined], said);
   });
 
   test("a slow one that the browser's full record has no room for is not passed over in silence", async () => {
@@ -587,7 +695,7 @@ describe("what is said of the pictures that were measured, by the numbers", () =
   test("what took long is told only where there is any, one as one and more as more, and is counted where none can be named", () => {
     const picture = { what: "img", address: "https://site.test/a.png", place };
     const none = { judged: 1, off: 0, list: [], left: {} };
-    const of = (took: Partial<Pictures["took"]>) => picturesWords({ count: 1, whole: true, shape: none, weight: none, description: none, took: { slow: 0, list: [], unknown: 0, ...took } }, how).split("\n\n").slice(4);
+    const of = (took: Partial<Pictures["took"]>) => picturesWords({ count: 1, whole: true, shape: none, weight: none, description: none, took: { slow: 0, list: [], unknown: 0, ...took }, page: "", large: [] }, how).split("\n\n").slice(4);
     assert.deepEqual(of({}), []);
     assert.deepEqual(of({ unknown: 2 }), ["How long 2 pictures took to come is not known: the browser has no record of their requests."]);
     assert.deepEqual(of({ slow: 1, list: [{ ...picture, seconds: 2.6 }], unknown: 1 }), [`1 picture took over 2.5 s to come, from when the page asked for it (on this run's machine and line; waiting behind other files counts):\n- "img" ("https://site.test/a.png"): 2.6 s; in the window.`, "How long 1 picture took to come is not known: the browser has no record of its request."]);
@@ -603,6 +711,7 @@ describe("what is said of the pictures that were measured, by the numbers", () =
       weight: { judged: 50, off: 12, list: five({ ...picture, bytes: 5_000_000, mayMove: false }), left: { unknown: 2 } },
       description: { judged: 50, off: 16, list: five({ what: picture.what, address: picture.address, place, byFile: false }), left: {} },
       took: { slow: 17, list: five({ what: picture.what, address: picture.address, place, seconds: 12.3 }).slice(0, 3), unknown: 6 },
+      late: { what: picture.what, address: picture.address, place, seconds: 4.1, asked: 4 }, page: "", large: [],
     };
     const said = picturesWords(much, how);
     assert.ok(said.length <= MOST_OF_PICTURES, `${said.length}`);
@@ -613,6 +722,7 @@ describe("what is said of the pictures that were measured, by the numbers", () =
     assert.match(said, /5,000 kB/);
     assert.match(said, /\n17 pictures took over 2\.5 s to come, [^\n]*:\n- "x/);
     assert.match(said, /\nHow long 6 pictures took to come is not known/);
+    assert.match(said, /\nThe largest picture the page drew before this run acted on it came late: "x+" \("[^"]+"\) was drawn 4\.1 s after the page began to come, and the page did not ask for it before 4\.0 s; /);
     for (const line of said.split("\n").filter(Boolean)) assert.match(line, /[.:)]$/, "no line is cut in two");
   });
 });
