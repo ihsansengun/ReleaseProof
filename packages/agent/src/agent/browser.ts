@@ -1877,7 +1877,7 @@ export class AgentBrowser {
    */
   async attach(input: unknown, put: (kind: FileKind) => void = () => undefined): Promise<Outcome> {
     const parsed = AttachInput.safeParse(input ?? {});
-    if (!parsed.success) return { parts: [text(`Invalid input for ${ATTACH}: give the reference of the file field as ref, a kind (${AttachInput.shape.kind.options.join(", ")}), and nothing else.`)], error: true, failure: "form" };
+    if (!parsed.success) return { parts: [text(`Invalid input for ${ATTACH}: give the reference of what opens the file field as ref, a kind (${AttachInput.shape.kind.options.join(", ")}), and nothing else.`)], error: true, failure: "form" };
     return this.attempt(ATTACH, parsed.data, put);
   }
 
@@ -1977,7 +1977,7 @@ export class AgentBrowser {
     const passed = guard?.passed ?? [];
     // What the press set off is seen to first, as after any click.
     await this.calm();
-    if (this.stops.length > 0) return this.resultOf(`${done}, and no file was put into it, for something that the press set off was stopped.`, asTarget(pressed.what));
+    if (this.stops.length > 0) return this.acted("click", `${done}, and no file was put into it, for something that the press set off was stopped.`, pressed.what);
     const field = chooser.element() as ElementHandle<Element>;
     const says = await ask(field, FIELD_SAYS, this.origin).catch(() => undefined);
     if (!says) throw new Failed(`${done}, and no file was put into it. It was gone from the page before one could be: the page may have moved on. Look at it again.`);
