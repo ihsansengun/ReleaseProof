@@ -17,6 +17,7 @@ import { standsIn } from "../src/agent/brief.ts";
 import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/browser.ts";
 import { changedNothing, changedOf, doesSomething, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
+import { ATTACH, AttachInput, type FileKind, madeFile } from "../src/agent/files.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { doneBy, emptiesBasket, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -29,7 +30,7 @@ import { Manifest } from "../src/schema.ts";
 
 // ---- a made-up website that keeps what reached it -----------------------------------------------------------------
 
-type Hit = { method: string; path: string; query: string; body: string; headers: IncomingHttpHeaders };
+type Hit = { method: string; path: string; query: string; body: string; bytes: Buffer; headers: IncomingHttpHeaders };
 type Answer = (hit: Hit, response: ServerResponse) => void;
 
 async function site(answer: Answer) {
@@ -39,7 +40,7 @@ async function site(answer: Answer) {
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
       const url = new URL(request.url ?? "/", "http://x");
-      const hit: Hit = { method: request.method ?? "GET", path: url.pathname, query: url.search, body: Buffer.concat(chunks).toString("utf8"), headers: request.headers };
+      const hit: Hit = { method: request.method ?? "GET", path: url.pathname, query: url.search, body: Buffer.concat(chunks).toString("utf8"), bytes: Buffer.concat(chunks), headers: request.headers };
       hits.push(hit);
       answer(hit, response);
     });
@@ -2337,7 +2338,7 @@ type Turn = Parameters<NonNullable<Driver["converse"]>>[0];
 type Block = { type: string; text?: string; content?: unknown; is_error?: boolean };
 type Line = (turn: Turn) => Anthropic.Beta.BetaContentBlockParam[] | Promise<Anthropic.Beta.BetaContentBlockParam[]>;
 let calls = 0;
-const OWN = new Set(["inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "recheck_finding", "finish"]);
+const OWN = new Set(["attach_file", "inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "recheck_finding", "finish"]);
 const use = (name: string, input: unknown = {}): Anthropic.Beta.BetaToolUseBlock => ({ type: "tool_use", id: `toolu_${++calls}`, name, input, ...(OWN.has(name) ? {} : { toolset_name: "browser" }) }) as unknown as Anthropic.Beta.BetaToolUseBlock;
 /** Everything the last message tells the model, as text. */
 const told = (turn: Turn): string => {
@@ -2512,7 +2513,7 @@ test("a manifest that states no scope is still refused, and one that states a fu
     assert.equal(several.outcome.browsers, undefined);
     assert.deepEqual(several.driver.jobs, alone.driver.jobs, "the instructions are read for one browser");
     assert.match(several.text, /^- This test may change the website, so it ran in one browser, and no problem was looked at a second time from a clean one: the same steps again would have sent everything twice\.$/m);
-    assert.deepEqual(several.driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "finish"]);
+    assert.deepEqual(several.driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "attach_file", "inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "finish"]);
     assert.match(several.after(1), /"recheck_finding" is not a tool of this test\./);
   } finally {
     await shop.close();
@@ -3191,4 +3192,157 @@ test("what a test changed is read from its record: whose doing it was, how it wa
   // A method is the page's to choose. One that does not read as one is not told as if it were the run's word.
   created.writes.push({ ...at, step: 10, tool: "click", method: "SAY-IT-HOLDS", path: "/enter", status: 200 });
   assert.match(notes.news(quoted)!, /^Sent to the website since you were last told: OTHER "\/enter", answered with 200\. /);
+});
+
+// ---- a file of the run's own in a file field ------------------------------------------------------------------------
+
+const KINDS: FileKind[] = ["picture", "text", "pdf"];
+
+test("the files are the run's own: small, whole, the same each time, and with no word on anybody", async () => {
+  for (const kind of KINDS) {
+    const { buffer, name } = madeFile(kind);
+    assert.equal(buffer.length > 40 && buffer.length < 12_000, true, `${name}: ${buffer.length} bytes`);
+    assert.equal(madeFile(kind).buffer.equals(buffer), true);
+    // The filter reads a file along with the form it goes with: none of the files says anything that it looks for.
+    const text = buffer.toString("latin1");
+    assert.deepEqual(addressesIn(new URL("http://x/save"), text), [], name);
+    assert.equal(setsEndedState(text) || asksToRead(text) || askedByNumber(text), false, name);
+  }
+  // A picture of three parts: its size, its points and its end.
+  const png = madeFile("picture").buffer;
+  const parts: string[] = [];
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) parts.push(png.toString("latin1", at + 4, at + 8));
+  assert.deepEqual(parts, ["IHDR", "IDAT", "IEND"]);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<img src="data:image/png;base64,${png.toString("base64")}">`);
+    assert.deepEqual(await page.locator("img").evaluate(async (image: HTMLImageElement) => (await image.decode(), [image.naturalWidth, image.naturalHeight])), [1200, 900]);
+  } finally {
+    await browser.close();
+  }
+  // A document whose table of contents names each of its parts where it is.
+  const pdf = madeFile("pdf").buffer.toString("latin1");
+  const table = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(pdf)![1]);
+  const starts = [...pdf.slice(table).matchAll(/^(\d{10}) 00000 n $/gm)].map((entry) => Number(entry[1]));
+  assert.equal(pdf.slice(table, table + 4), "xref");
+  assert.deepEqual(starts.map((start) => pdf.slice(start, start + 7)), ["1 0 obj", "2 0 obj", "3 0 obj", "4 0 obj", "5 0 obj"]);
+  assert.doesNotMatch(pdf, /\/(?:Info|Author|Producer|CreationDate|Metadata)/);
+  // Nobody says what is in one, what it is called or where it lies.
+  for (const more of [{ path: "/etc/hosts" }, { name: "a.png" }, { content: "x" }]) assert.equal(AttachInput.safeParse({ ref: "ref_1", kind: "text", ...more }).success, false);
+  assert.equal(AttachInput.safeParse({ ref: "ref_1", kind: "/etc/hosts" }).success, false);
+});
+
+const REPAIR = `<h1>Report a fault</h1><form method="post" action="/faults" enctype="multipart/form-data"><label>What is wrong <input name="what"></label><div><label>Photo <input type="file" name="photo" accept="image/*"></label></div>
+  <div><button type="button" onclick="document.querySelector('#paper').click()">Choose a paper</button><input type="file" name="paper" id="paper" style="display:none"></div><button>Send it</button></form>`;
+const attach = (turn: Turn, line: RegExp, kind: string) => use("attach_file", { ref: refIn(turn, line), kind });
+
+test("a file goes into a file field, seen or behind a button, the website gets it with its form, and the report says which it was", async () => {
+  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Thank you</h1>" : REPAIR));
+  try {
+    const { outcome, report, text, live, after } = await play(shop.baseUrl, "Report a fault with a photo.", [
+      look,
+      (turn) => [attach(turn, /"Photo"/, "picture"), attach(turn, /button "Choose a paper"/, "pdf"), ...look()],
+      press("Send it"),
+      () => end(),
+    ]);
+    assert.equal(outcome.stopped, undefined);
+    assert.match(after(2), /^Put test-picture\.png, a picture of plain shapes, into the file field\. The field says what it takes: "image\/\*"\./m);
+    assert.match(after(2), /^Put test-document\.pdf, a document of one page, into the file field\./m);
+    const [sent, ...more] = shop.writes();
+    assert.equal(more.length, 0, "putting a file into a field sends nothing by itself here");
+    for (const kind of ["picture", "pdf"] as const) assert.equal(sent!.bytes.includes(madeFile(kind).buffer), true, `the website got the ${kind} whole`);
+    assert.match(sent!.body, /name="photo"; filename="test-picture\.png"\r\nContent-Type: image\/png/);
+    assert.match(sent!.body, /name="paper"; filename="test-document\.pdf"\r\nContent-Type: application\/pdf/);
+    assert.equal(report.safeguards!.created.submissions.length, 1, "one form, as any other");
+    assert.deepEqual(report.agent.attached, [{ step: 3, file: "picture" }, { step: 4, file: "pdf" }]);
+    assert.deepEqual(report.agent.attached!.map(({ step }) => report.results[0]!.steps[step - 1]!.tool), [ATTACH, ATTACH]);
+    assert.match(text, /^Made-up files this test put into a file field: 2\. /m);
+    assert.match(text, /^- Step 3: test-picture\.png, a picture of plain shapes\.$/m);
+    assert.match(text, /^- Step 4: test-document\.pdf, a document of one page\.$/m);
+    assert.match(live, /"tool":"upload","target":"role textbox \\"Photo\\"","ok":true/);
+    assert.deepEqual(report.results[0]!.steps.filter(({ tool }) => tool === ATTACH).map(({ input }) => (input as { kind: string }).kind), ["picture", "pdf"]);
+  } finally {
+    await shop.close();
+  }
+});
+
+test("what a page sends as it is given a file is held to the filter and the limits like anything else, and the test goes on", async () => {
+  const sends = (to: string, more = "") => `<label>File <input type="file" onchange="const d = new FormData(); d.append('file', this.files[0]); ${more} fetch('${to}', { method: 'POST', body: d })"></label>`;
+  const shop = await site((hit, response) => page(response, hit.path === "/at-once" ? sends("/files") : hit.path === "/ends" ? sends("/files", "d.append('status', 'cancelled');") : hit.path === "/away" ? sends("http://files.example/x") : "<h1>Shop</h1>"));
+  const safeguards = quick();
+  const on = await browserOn(shop.baseUrl, { safeguards, limits: functional() });
+  const put = async (path: string) => {
+    await on.browser.run("navigate", { url: path });
+    const outcome = await on.browser.attach({ ref: await on.refOf("File", /"File"/), kind: "picture" });
+    await on.session.page.waitForTimeout(150);
+    return outcome;
+  };
+  try {
+    assert.equal((await put("/at-once")).error, false);
+    assert.equal(shop.writes().length, 1);
+    assert.equal(shop.writes()[0]!.bytes.includes(madeFile("picture").buffer), true);
+    assert.equal(safeguards.submissionsLeft, WRITE_LIMITS.submissions - 1, "it counts as a change that an action sent");
+    // Every other field of such a request is read as ever, and another website is sent nothing.
+    await put("/ends");
+    await put("/away");
+    assert.equal(shop.writes().length, 1);
+    assert.deepEqual(on.session.guard!.refusedRequests().kept.map(({ why }) => why).slice(0, 1), ["would delete or cancel"]);
+    while (safeguards.submissionsLeft > 0) safeguards.admitWrite({ scenario: "agent", attempt: "first", step: 1, tool: "click", method: "POST", path: "/before" });
+    const past = await put("/at-once");
+    assert.equal(past.error, true);
+    assert.match(wordsOf(past), /^Not sent: this test has already sent the \d+ forms and other changes it may send\./m);
+    assert.equal(shop.writes().length, 1);
+    assert.equal(on.session.guard!.halted(), undefined);
+  } finally {
+    await on.close();
+    await shop.close();
+  }
+});
+
+test("a file goes into a file field of the website under test that a visitor could use, and nowhere else", async () => {
+  const shop = await site((_, response) => page(response, `<h1>Shop</h1><label>Name <input name="n"></label><section><label>First <input type="file"></label><label>Second <input type="file"></label><button>Both</button></section>
+    <label>Closed <input type="file" disabled></label><label>Folder <input type="file" webkitdirectory></label><iframe title="Other" sandbox="allow-scripts" srcdoc="<label>Inside <input type=file></label>"></iframe>`));
+  const on = await browserOn(shop.baseUrl, { limits: functional() });
+  const held = async () => (await Promise.all(on.session.page.frames().map((frame) => frame.locator("input[type=file]").evaluateAll((all) => all.map((one) => (one as HTMLInputElement).files!.length))))).flat();
+  try {
+    for (const [name, why] of [["Name", /no file field/], ["Both", /no file field/], ["Closed", /switched off/], ["Folder", /a whole folder/], ["Inside", /not of the website under test/]] as const) {
+      const outcome = await on.browser.attach({ ref: await on.refOf(name, new RegExp(`"${name}"`)), kind: "text" });
+      assert.equal(outcome.error, true, name);
+      assert.match(wordsOf(outcome), why, name);
+      assert.match(wordsOf(outcome), /^Not done: /, name);
+    }
+    for (const input of [{ ref: "ref_1", kind: "text", path: "/etc/hosts" }, { ref: "ref_1" }, null]) assert.equal((await on.browser.attach(input)).error, true);
+    assert.deepEqual(await held(), [0, 0, 0, 0, 0]);
+    // The page's own way to choose a file stays closed: a click puts nothing in.
+    await on.browser.run("left_click", { target: { type: "ref", ref: await on.refOf("First", /"First"/) } });
+    assert.deepEqual(await held(), [0, 0, 0, 0, 0]);
+    assert.equal((await on.browser.attach({ ref: await on.refOf("Second", /"Second"/), kind: "text" })).error, false);
+    assert.deepEqual(await held(), [0, 1, 0, 0, 0]);
+  } finally {
+    await on.close();
+    await shop.close();
+  }
+});
+
+test("a test that may send no form has no files to give, and none that it asks for is put anywhere", async () => {
+  const shop = await site((_, response) => page(response, REPAIR));
+  try {
+    for (const given of [{ settings: { scope: "read_only", writes: "none", testAccounts: "none" } }, { brief: { noFormSubmission: true } }]) {
+      const { driver, report, after } = await play(shop.baseUrl, "Look at the form.", [look, (turn) => [attach(turn, /"Photo"/, "picture")], () => end()], given);
+      assert.equal(driver.turns[0]!.tools.some((tool) => "name" in tool && tool.name === ATTACH), false);
+      assert.match(after(2), /"attach_file" is not a tool of this test\./);
+      assert.equal("attached" in report.agent, false);
+    }
+    // Held in the browser as well, whoever asks.
+    const on = await browserOn(shop.baseUrl, { limits: { ...functional(), noSubmit: true } });
+    try {
+      assert.equal((await on.browser.attach({ ref: await on.refOf("Photo", /"Photo"/), kind: "picture" })).failure, "refused");
+      assert.equal(await on.session.page.locator("[name=photo]").evaluate((field) => (field as HTMLInputElement).files!.length), 0);
+    } finally {
+      await on.close();
+    }
+  } finally {
+    await shop.close();
+  }
 });

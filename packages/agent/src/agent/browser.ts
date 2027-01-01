@@ -15,6 +15,7 @@ import { FIELD_FACTS, FIELD_FACTS_SOURCE, Held, HOLDS_A_VALUE, plain, withoutVal
 import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
 import { doesSomething, type NotKnown } from "./changed.ts";
+import { ATTACH, AttachInput, FIELD_SAYS, FILE_FIELD, fileWords, madeFile, type FileKind } from "./files.ts";
 import { actsAsOpened, doneBy, emptiesBasket, fillsBasket, notDoneFor, pathWords, sentFor } from "./ruled-out.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, askedByNumber, deletesWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, holdsMessage, isFile, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
@@ -128,7 +129,7 @@ export const MOST_TEXT = 50_000;
 /** Toolset members the agent is not offered: a second pointer button, half-finished presses, and other tabs. */
 const MEMBERS_OFF = ["right_click", "middle_click", "left_mouse_down", "left_mouse_up", "mouse_move", "hold_key", "new_tab", "list_tabs", "switch_tab", "close_tab"] as const;
 
-/** The members that are offered. Script in the page, file upload and the raw console and network are off by default and stay off. */
+/** The members that are offered. Script in the page, file upload and the raw console and network are off by default and stay off: a file goes into a page only as `attach` puts one there. */
 export const MEMBERS = ["navigate", "screenshot", "zoom", "left_click", "double_click", "triple_click", "hover", "left_click_drag", "scroll", "scroll_to", "type", "key", "wait", "read_page", "find", "get_page_text", "form_input"] as const;
 export type Member = (typeof MEMBERS)[number];
 /** The members that only look: they leave the window as it is. */
@@ -236,6 +237,7 @@ const DECLINED = {
   password: "Something was not entered into a field: a password goes only into a password field, and only a made-up one is ever entered.",
   drop: "Something was not dragged to where it was to go: that place, or what lies around it, speaks of deleting, cancelling, paying or sending something to someone, or could not be checked.",
   held: "A step was not carried out: the page had not been told of the end of a drag before it, and was not loaded again first.",
+  file: "No file was put into a file field: it is in a part of the page that is not of the website under test.",
   paste: "A paste from the clipboard was not carried out: what it would have put into the page could not be checked first.",
 } as const;
 
@@ -1864,7 +1866,19 @@ export class AgentBrowser {
   /** What setting a value is told as, once the kind of field is known (`form_input`): whether or not it could then be set. */
   private setAs?: "select" | "click";
 
-  private async attempt(member: Member, input: unknown): Promise<Outcome> {
+  /**
+   * Puts a file of the run's own into a file field of the page (`files.ts`), for a tool of the run's own: the toolset's
+   * member for it stays off. A step like any other in the browser. The page's own window for choosing a file is never
+   * opened, and what the page then sends goes through the request filter and the limits as what any step has it send.
+   * `put`: told of a file as soon as the field holds it, for it is there also where what the page then sends is stopped.
+   */
+  async attach(input: unknown, put: (kind: FileKind) => void = () => undefined): Promise<Outcome> {
+    const parsed = AttachInput.safeParse(input ?? {});
+    if (!parsed.success) return { parts: [text(`Invalid input for ${ATTACH}: give the reference of the file field as ref, a kind (${AttachInput.shape.kind.options.join(", ")}), and nothing else.`)], error: true, failure: "form" };
+    return this.attempt(ATTACH, parsed.data, put);
+  }
+
+  private async attempt(member: Member | typeof ATTACH, input: unknown, put: (kind: FileKind) => void = () => undefined): Promise<Outcome> {
     const from = this.place();
     let made: Outcome & { at: Place | "went on" };
     let read = false;
@@ -1874,11 +1888,12 @@ export class AgentBrowser {
         const away = this.landed ? await this.home(false) : undefined;
         if (away) made = { parts: [text(`Not done. ${away}`)], error: true, failure: "refused", declined: DECLINED.away, changed: true, at: this.place() };
         else {
-          if (this.heldIn === this.loads && !UNHEARD.has(member)) throw new Failed(RELOAD_FIRST, "refused", DECLINED.held);
-          if (!LOOKS.has(member) && member !== "wait") acting(this.page);
-          const done = await this.member(member, input as never);
+          if (this.heldIn === this.loads && !UNHEARD.has(member as Member)) throw new Failed(RELOAD_FIRST, "refused", DECLINED.held);
+          const looks = LOOKS.has(member as Member);
+          if (!looks && member !== "wait") acting(this.page);
+          const done = member === ATTACH ? await this.attached(input as AttachInput, put) : await this.member(member, input as never);
           // A step that only looks is of the page it began on; any other is of the page it left the window on, or the one it names.
-          made = { ...done, at: done.at ?? (LOOKS.has(member) ? from : this.place()) };
+          made = { ...done, at: done.at ?? (looks ? from : this.place()) };
         }
       } catch (error) {
         // What is said of a step that failed may quote the page it was tried on. A navigation that failed once it was asked
@@ -1891,7 +1906,7 @@ export class AgentBrowser {
       // What the page's fields hold is read before the words leave. A step that only looks has read them itself, after it
       // asked the page for its name, unless it was refused or failed. The page is named only where it is still there after
       // that: from then on it may go on to another by itself, and that changes nothing here.
-      if (!read && (made.error || !LOOKS.has(member))) await this.refresh();
+      if (!read && (made.error || !LOOKS.has(member as Member))) await this.refresh();
       return { ...made, parts: made.parts.map((part) => (part.type === "text" ? text(this.leaving(part.text)) : part)), ...(made.target !== undefined ? { target: this.leaving(made.target) } : {}), at: made.at !== "went on" && made.at.stayed() ? made.at : "went on" };
     } finally {
       // As every step of the engine ends (`runTool`): what the action's answers left to read is read, and no action is under way.
@@ -1907,7 +1922,7 @@ export class AgentBrowser {
   }
 
   /** What a step that failed came to, in words for the model. */
-  private failed(member: Member, error: unknown): Outcome {
+  private failed(member: Member | typeof ATTACH, error: unknown): Outcome {
     if (error instanceof ActionRefused) return { parts: [text(error.message)], error: true, failure: "refused" };
     if (error instanceof SafeguardStopped) return { parts: [text(`${error.message.split("\n")[0]} The test ends here.`)], error: true, failure: "refused" };
     if (error instanceof Failed) return { parts: [text(error.message)], error: true, failure: error.failure, ...(error.declined ? { declined: error.declined } : {}) };
@@ -1919,6 +1934,27 @@ export class AgentBrowser {
     const failure: StepFailure = /Timeout|timed out/i.test(words) ? "timeout" : "browser";
     // The browser's words for a failure can quote the page (a name, a piece of its markup): they are set off as such.
     return { parts: [text(`${member} did not work. The browser's own words for it, which may quote the page: ${quoted(words, 300)}`)], error: true, failure };
+  }
+
+  private async attached({ ref, kind }: AttachInput, put: (kind: FileKind) => void): Promise<Outcome> {
+    if (!this.limits.functional || this.limits.noSubmit) throw new Failed("Not done: this test sends no form, so it puts no file into one.", "refused", DECLINED.form);
+    const named = await this.locator(ref).elementHandle({ timeout: 4_000 });
+    if (!named) throw new Failed(this.stale(ref), "not-found");
+    const field = (await askElement(named, FILE_FIELD)) as ElementHandle<HTMLInputElement> | undefined;
+    if (!field) throw new Failed(`Not done: ${ref} is no file field, and no single one belongs to it. Name the field itself, its label or its button.`, "form");
+    const says = await ask(field, FIELD_SAYS, this.origin);
+    if (!says.ours) throw new Failed("Not done: that file field is in a part of the page that is not of the website under test.", "refused", DECLINED.file);
+    if (says.off) throw new Failed("Not done: that file field is switched off, so a visitor can put nothing into it.", "form");
+    if (says.folder) throw new Failed("Not done: that field takes a whole folder, and this test has none to give.", "form");
+    await this.maySend(field, false);
+    await this.session.guard?.before("upload", { element: field });
+    // What the agent named is what is shown as acted on: the field itself may be hidden.
+    this.hold(named);
+    this.session.acting = "upload";
+    const what = await this.describe(named);
+    await field.setInputFiles(madeFile(kind), { timeout: 4_000 });
+    put(kind);
+    return this.acted("upload", `Put ${fileWords(kind)}, into the file field.${says.takes === "" ? "" : ` The field says what it takes: ${quoted(this.takenOut(says.takes), 120)}.`}`, what);
   }
 
   private async member(member: Member, input: never): Promise<Outcome> {
