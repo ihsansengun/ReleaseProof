@@ -172,7 +172,7 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    window the whole page is measured, and at the end of the turn the agent is told once what was off there and was not
    told before, by `inspect` or by such a note: a line a kind, with how many there are and the worst of those that are
    known by name. The kinds are those of the pictures and of the speed below, judged by the same rules. A picture that is
-   on every page is told once in a test, and a page with nothing off adds no word. A note has 900 characters, says how many
+   on every page is told once in a test, what moved once on each device, and a page with nothing off adds no word. A note has 900 characters, says how many
    it had no room for, and takes the page's words the way `inspect` does: what the page's fields hold is read first. This
    holds a step up for 1.5 s at most, after which nothing is told and the step goes on. A page that took over 0.3 s to
    measure is not measured so again until it is opened anew. Where a long conversation begins anew, its first message has
@@ -207,7 +207,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    The report says on how many pages this was measured (`pages.ts`). Code counts, for each device, the pages of the
    website the window was on, each address once and without what follows its #, and on how many of them three things were
    measured: the pictures, all of them, with none still on its way; what moved, held against its limit; and at least one
-   press or key. A page where something was found that the agent was never told of does not count for that thing, nor does
+   press or key. A page where something was found that the agent was never told of does not count for that thing (a picture
+   that did not load is told of by `inspect` alone), nor does
    one it was told of with no reply after it. These are numbers alone, with no address. An item's answer may name which of
    the three it rests on (`measured`), and the report then gives the numbers under an answer that holds. What else is put
    in that field is dropped, and the call goes through. The numbers change no answer and `finish` waits for none of them. A

@@ -11,7 +11,7 @@
 // that nothing is taken as well for not being listed.
 import { z } from "zod";
 import type { Place } from "./probes.ts";
-import type { Off } from "./told.ts";
+import { knownBy, type Off } from "./told.ts";
 
 /** What reads the page first hands on (`measure` in `probes.ts`), so that each thing is named and placed alike. */
 export type Hands = {
@@ -46,7 +46,7 @@ const REASONS = Object.keys(LEFT) as (keyof typeof LEFT)[];
 const Num = z.number().finite();
 const Size = z.tuple([Num, Num]);
 const Left = z.partialRecord(z.enum(REASONS), Num);
-/** All that are off, each by what it is known by on every page: its address without its fragment, or what it is called where none is told. Never shown. */
+/** All that are off, each by what it is known by on every page: its address without its fragment, or what it is called where none is told, and no more than `MOST_CALLED` of those. Never shown. */
 const Ids = z.array(z.string().max(5_000)).max(2_000).optional();
 /** `what`: what the page is said to say of it, two of its texts at most, uncut (`told` in `probes.ts`). `address`: of the web, whole, or `TOO_LONG`; none where it is written into the page. */
 const Picture = z.object({ what: z.string().max(5_000), address: z.string().max(2_000), place: z.object({ top: Num, left: Num, width: Num, height: Num }) });
@@ -116,8 +116,10 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     return { what: `${nameOf(element)}${whereOf(element)}`, address: !/^https?:/i.test(address) ? "" : address.length <= 2_000 ? address : "too long", place: placeOf(element.getBoundingClientRect()) };
   };
 
-  /** What a picture is known by (`Ids`), as `idOf` outside the page has it. */
-  const idOf = (element: Element, address = addressOf(element).split("#", 1)[0]!): string => (/^https?:/i.test(address) && address.length <= 2_000 ? address : `${nameOf(element)}${whereOf(element)}`);
+  /** What a picture is known by (`Ids`), as `idOf` outside the page has it. To read what one is called takes long on a large page: past `MOST_CALLED` of them it is not read, and nothing is given. */
+  const MOST_CALLED = 50;
+  let called = 0;
+  const idOf = (element: Element, address = addressOf(element).split("#", 1)[0]!): string[] => (/^https?:/i.test(address) && address.length <= 2_000 ? [address] : ++called > MOST_CALLED ? [] : [`${nameOf(element)}${whereOf(element)}`]);
 
   /** Whether words are a file's name and nothing more: they end as one does, or the file's own name begins with them and they read as one that a camera or a program gave. */
   const isFileName = (words: string, address: string): boolean => {
@@ -196,7 +198,7 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
       const wrong = undescribed(element, address);
       if (wrong) {
         description.off += 1;
-        ids.description.push(idOf(element));
+        ids.description.push(...idOf(element));
         if (description.list.length < LISTED) description.list.push({ ...pictureOf(element), byFile: wrong === "by file" });
       }
     }
@@ -242,7 +244,7 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     else {
       shape.judged += 1;
       shape.off += 1;
-      ids.shape.push(idOf(image));
+      ids.shape.push(...idOf(image));
       if (shape.list.length < LISTED) {
         const by = scaledBy(image);
         shape.list.push({ ...pictureOf(image), drawn: [drawn[0] * by, drawn[1] * by], ...size, high: own * by });
@@ -265,12 +267,12 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
 
   const heavy = Array.from(weighty, ([address, one]) => ({ address, ...one, ...known.get(address)! })).filter((one) => one.bytes > one.room * dots * BYTES_A_DOT).sort((one, other) => other.bytes - one.bytes);
   weight.off = heavy.length;
-  weight.ids = heavy.map(({ image }) => idOf(image));
+  weight.ids = heavy.flatMap(({ image }) => idOf(image));
   weight.list = heavy.slice(0, LISTED).map(({ image, drawn, file, bytes, kind }) => ({ ...pictureOf(image), drawn, ...file, bytes, mayMove: kind === "may move" }));
   const timed = Array.from(came, ([address, image]) => ({ image, seconds: asked.get(address) }));
   const slow = timed.flatMap(({ image, seconds }) => (seconds !== undefined && seconds > LONG ? [{ image, seconds }] : [])).sort((one, other) => other.seconds - one.seconds);
   const unknown = timed.filter(({ seconds }) => seconds === undefined).length;
-  const took: Pictures["took"] = { slow: slow.length, list: slow.slice(0, NAMED).map(({ image, seconds }) => ({ ...pictureOf(image), seconds })), unknown, ids: slow.map(({ image }) => idOf(image)) };
+  const took: Pictures["took"] = { slow: slow.length, list: slow.slice(0, NAMED).map(({ image, seconds }) => ({ ...pictureOf(image), seconds })), unknown, ids: slow.flatMap(({ image }) => idOf(image)) };
 
   /** When a picture was asked for and when it had come. One that a script fetched is shown by an address of its own: it is the first that any script fetched, or a later one. */
   const cameBy = (address: string): { from: number; to: number } | undefined => {
@@ -332,7 +334,7 @@ export function noLongerShown(measured: unknown, seen: Map<string, { page: strin
 
 type One = z.infer<typeof Picture>;
 const untold = ({ address }: One): boolean => address === "" || address === TOO_LONG;
-const idOf = (one: One): string => (untold(one) ? one.what : one.address.split("#", 1)[0]!);
+const idOf = (one: One): string => knownBy(untold(one) ? one.what : one.address.split("#", 1)[0]!);
 
 /** Whether every picture of the page was looked at. */
 export const picturesWhole = (measured: unknown): boolean => PicturesRead.safeParse(measured).data?.whole === true;
@@ -345,12 +347,12 @@ export function picturesOff(measured: unknown, { scrub, named }: { scrub: (words
   const of = (one: One, most: number) => `${scrub(one.what, most)}${untold(one) ? "" : ` (${named(one.address, most)})`}`;
   const size = (wide: number, high: number) => `${Math.round(wide)}×${Math.round(high)}px`;
   /** `its`: what is off with one, and `their`: with more. `lead`: what the one that is named stands for. */
-  const kind = <Each extends One>(name: string, { ids = [], list }: { ids?: string[] | undefined; list: readonly Each[] }, [its, their = its]: string[], lead: string, more: (one: Each) => string): Off => ({
+  const kind = <Each extends One>(name: string, { ids = [], list, off }: { ids?: string[] | undefined; list: readonly Each[]; off: number }, [its, their = its]: string[], lead: string, more: (one: Each) => string): Off => ({
     kind: name,
-    ids,
+    ids: ids.map(knownBy),
     line: (news, most) => {
       const one = list.find((each) => news.includes(idOf(each)));
-      const [many, by] = news.length === 1 ? [`1 picture ${its}`, ":"] : [`${news.length} pictures ${their}`, `, ${lead}`];
+      const [many, by] = news.length === 1 ? [`1 picture ${its}`, ":"] : [`${ids.length < off ? "at least " : ""}${news.length} pictures ${their}`, `, ${lead}`];
       return `${many}${one ? `${by} ${of(one, most)}${more(one)}` : ""}.`;
     },
   });
@@ -359,7 +361,7 @@ export function picturesOff(measured: unknown, { scrub, named }: { scrub: (words
     kind("shape", { ...shape, list: [...shape.list].sort((one, other) => askew(other) - askew(one)) }, ["out of its own shape", "out of their own shape"], "such as", ({ drawn: [wide, is], high }) => `, drawn at ${size(wide, is)} where its own shape would be ${size(wide, high)}`),
     kind("weight", weight, ["with far more bytes than its size needs", "with far more bytes than their size needs"], "the heaviest", ({ bytes, drawn, mayMove }) => `, ${Math.round(bytes / 1_000).toLocaleString("en-GB")} kB at ${size(...drawn)}${mayMove ? " (it may move, which takes more)" : ""}`),
     kind("description", description, ["with no description"], "such as", ({ byFile }) => (byFile ? ", described by a file's name alone" : "")),
-    kind("took", took, ["that took over 2.5 s to come (on this run's line)"], "the slowest", ({ seconds }) => `, ${seconds.toFixed(1)} s`),
+    kind("took", { ...took, off: took.slow }, ["that took over 2.5 s to come (on this run's line)"], "the slowest", ({ seconds }) => `, ${seconds.toFixed(1)} s`),
     ...(late ? [{ kind: "late", ids: [idOf(late)], line: (_: unknown, most: number) => `The largest picture came late: ${of(late, most)}, asked for after ${late.asked.toFixed(1)} s and drawn at ${late.seconds.toFixed(1)} s (this means nothing where slides change by themselves).` }] : []),
   ].filter(({ ids }) => ids.length > 0);
 }

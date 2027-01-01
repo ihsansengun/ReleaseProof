@@ -4,10 +4,14 @@
 // measured too, before the step that may take it away (`measureBefore` in `probes.ts`). What was off there is told once,
 // at the end of that turn: a line a kind, with how many and one of them named. As with `inspect`, each is a place to look
 // at and no conclusion. A page with nothing off adds no word. No browser and no model here, and nothing changes an answer.
+import { createHash } from "node:crypto";
+
+/** What something of a page's is known by for a whole test, from its words: short, for a page may say what it likes, at any length. */
+export const knownBy = (words: string): string => createHash("sha256").update(words).digest("base64url").slice(0, 22);
 
 /**
  * One kind of what is off on a page. `ids`: each that is off, by what it is known by wherever it is met, so that what is
- * on every page is told once; never shown. `line`: what is said of those of them that are `news`, with each text of the
+ * on every page is told once (`knownBy`); never shown. `line`: what is said of those of them that are `news`, with each text of the
  * page's cut to `most` characters, once secrets are taken out of it.
  */
 export type Off = { kind: string; ids: readonly string[]; line: (news: readonly string[], most: number) => string };
@@ -26,8 +30,8 @@ export class Told {
   private turn = 0;
   /** What was found since the agent was last told. */
   private looks: Look[] = [];
-  /** The notes so far, for an agent that has forgotten them. */
-  private readonly notes: string[] = [];
+  /** The notes so far, for an agent that has forgotten them: each with the turn it is of, and with what it tells of. */
+  private readonly notes: { said: string; turn: number; found: string[] }[] = [];
 
   found(look: Look): void {
     this.looks.push(look);
@@ -65,8 +69,9 @@ export class Told {
     });
     const lines = fitted.find((one) => one.size === news.length) ?? fitted.at(-1)!;
     const said = [...lines.values(), ...rest(news.filter((one) => !lines.has(one)))].join("\n");
+    const found = [...lines.keys()].flatMap((one) => this.newsOf(one).map((id) => `${one.kind} ${id}`));
     [...lines.keys()].forEach(this.tells);
-    this.notes.push(`On ${where}:\n${said}`);
+    this.notes.push({ said: `On ${where}:\n${said}`, turn: this.turn, found });
     return `${head}\n${said}]`;
   }
 
@@ -75,10 +80,13 @@ export class Told {
     const head = "What code has found so far on pages of this website. Places to look at, not conclusions:";
     const left = (count: number) => (count > 0 ? [`(Before these ${count} more, which there is no room for.)`] : []);
     const kept: string[] = [];
-    for (const note of this.notes.map(clean).reverse()) {
+    for (const { said } of [...this.notes].reverse()) {
+      const note = clean(said);
       if ([head, ...left(1_000), note, ...kept].join("\n").length > MOST_OF_NOTED) break;
       kept.unshift(note);
     }
+    // A note of the turn that ended here is told nowhere else: where it has no room, what it tells of was told to nobody.
+    for (const { turn, found } of this.notes.slice(0, this.notes.length - kept.length)) if (turn === this.turn) for (const one of found) this.told.delete(one);
     return kept.length === 0 ? [] : [head, ...left(this.notes.length - kept.length), ...kept];
   }
 }

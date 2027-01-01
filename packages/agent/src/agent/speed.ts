@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { Hands } from "./pictures.ts";
 import type { Measurement } from "./pages.ts";
 import type { Place } from "./probes.ts";
-import type { Off } from "./told.ts";
+import { knownBy, type Off } from "./told.ts";
 
 const acted = new WeakMap<Page, number[]>();
 /** Notes that the run is about to do something on a page that may change it: anything but looking at it, or waiting. */
@@ -192,8 +192,8 @@ export function speedMeasured(measured: unknown): Omit<Measurement, "pictures"> 
   return { movement: read.moved !== undefined && !waiting && !early && !read.elsewhere && (over || (!brief && !read.moved.full)), presses: read.pressed?.count ?? 0, elsewhere: read.elsewhere };
 }
 
-/** What is off in it, a kind each, for an agent that did not call `inspect` (`told.ts`): by the same rules. `scrub` and `refused` are as in `speedWords`. */
-export function speedOff(measured: unknown, { scrub, refused }: { scrub: (words: string, most: number) => string; refused: (from: number, until: number, address: string) => number }): Off[] {
+/** What is off in it, a kind each, for an agent that did not call `inspect` (`told.ts`): by the same rules. `scrub` and `refused` are as in `speedWords`. `device`: which it was seen on, for what moves on one may not on another. */
+export function speedOff(measured: unknown, { scrub, refused, device }: { scrub: (words: string, most: number) => string; refused: (from: number, until: number, address: string) => number; device: string }): Off[] {
   const read = SpeedRead.safeParse(measured).data;
   if (!read) return [];
   const { now, opened, address, first, elsewhere, moved, pressed } = read;
@@ -201,10 +201,10 @@ export function speedOff(measured: unknown, { scrub, refused }: { scrub: (words:
   const since = elsewhere ? " (its address has changed since, without a new load)" : "";
   const named = (what: string | undefined, most: number) => thing(what, (words) => scrub(words, most));
   const refusals = refused(opened, opened + (first ?? now), address);
-  const ids = (pressed?.ids ?? []).map((at) => `${address} ${at}`);
+  const ids = (pressed?.ids ?? []).map((at) => knownBy(`${address} ${at}`));
   const off: Off[] = [];
   if (moved && over && !waiting && !early)
-    off.push({ kind: "moved", ids: [address], line: (_, most) => `Moved by itself (CLS) by ${moved.full ? "at least " : ""}${moved.score.toFixed(3)}, over the limit of ${MOST_MOVED}${moved.list[0] ? `; what moved most: ${named(moved.list[0].what, most)}` : ""}${since}${refusals > 0 ? `. This run refused ${refusals} of its requests, which may have changed that` : ""}.` });
+    off.push({ kind: "moved", ids: [knownBy(`${device} ${address}`)], line: (_, most) => `Moved by itself (CLS) by ${moved.full ? "at least " : ""}${moved.score.toFixed(3)}, over the limit of ${MOST_MOVED}${moved.list[0] ? `; what moved most: ${named(moved.list[0].what, most)}` : ""}${since}${refusals > 0 ? `. This run refused ${refusals} of its requests, which may have changed that` : ""}.` });
   if (pressed && ids.length > 0)
     off.push({ kind: "pressed", ids, line: (news, most) => {
       const one = pressed.list[ids.findIndex((id) => news.includes(id))];

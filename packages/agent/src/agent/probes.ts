@@ -645,13 +645,16 @@ function wording(session: Session, watched: Watch, takenOut: (words: string) => 
   return { shown, scrub, named, ofPicture, sockets, refused };
 }
 
-/** What of a page was measured, for the count of pages (`pages.ts`). Of pictures: all of them, with none still on its way or not asked for yet. */
-export const measuredIn = ({ pictures, lazy, pictured, timed }: Measured): Measurement => ({ pictures: picturesWhole(pictured) && lazy === 0 && !pictures.some(({ why }) => why === "has not loaded yet"), ...speedMeasured(timed) });
+/** What of a page was measured, for the count of pages (`pages.ts`). Of pictures: all of them, with none still on its way or not asked for yet, and none that did not load unless the agent asked (`inspected`), for a note says nothing of those. */
+export const measuredIn = ({ pictures, backgrounds, lazy, pictured, timed }: Measured, inspected: boolean): Measurement => ({
+  pictures: picturesWhole(pictured) && lazy === 0 && (inspected ? !pictures.some(({ why }) => why === "has not loaded yet") : pictures.length + backgrounds.length === 0),
+  ...speedMeasured(timed),
+});
 
-/** What is off on a page that was measured, in the same words (`told.ts`). */
-export function offIn(measured: Measured, session: Session, watched: Watch, takenOut: (words: string) => TakenOut): Off[] {
+/** What is off on a page that was measured on a `device`, in the same words (`told.ts`). */
+export function offIn(measured: Measured, session: Session, watched: Watch, takenOut: (words: string) => TakenOut, device: string): Off[] {
   const { scrub, ofPicture, refused } = wording(session, watched, takenOut);
-  return [...picturesOff(measured.pictured, { scrub, named: ofPicture }), ...speedOff(measured.timed, { scrub, refused })];
+  return [...picturesOff(measured.pictured, { scrub, named: ofPicture }), ...speedOff(measured.timed, { scrub, refused, device })];
 }
 
 /**

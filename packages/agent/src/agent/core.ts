@@ -1475,8 +1475,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   const lookOf = (measured: Measured, page: string, inspected: boolean, stayed: () => boolean): Look => {
     const on = browser;
     const where = brief.devices.length > 1 ? ` on ${device.id}` : "";
-    const off = offIn(measured, session, watched, (words) => on.takenOut(words));
-    if (stayed() && on.showsWebsite()) pages.looked(device.id, page, `${outcome.sessions} ${watched.opened}`, measuredIn(measured), off);
+    const off = offIn(measured, session, watched, (words) => on.takenOut(words), device.id);
+    if (stayed() && on.showsWebsite()) pages.looked(device.id, page, `${outcome.sessions} ${watched.opened}`, measuredIn(measured, inspected), off);
     return { page: () => `${on.pageAt(page, 80)}${where}`, off, inspected };
   };
   /** Measures the page before a step that may take it away. Nothing where it went on meanwhile. */
