@@ -17,8 +17,6 @@ import { standsIn } from "../src/agent/brief.ts";
 import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/browser.ts";
 import { changedNothing, changedOf, doesSomething, SentNotes, unanswered } from "../src/agent/changed.ts";
 import { runAgent, type AgentOptions } from "../src/agent/core.ts";
-import { PHONE, PHONE_SESSION } from "../src/agent/device.ts";
-import { ATTACH, AttachInput, type FileKind, madeFile } from "../src/agent/files.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { doneBy, emptiesBasket, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords, sentFor, type RuledOut } from "../src/agent/ruled-out.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -31,7 +29,7 @@ import { Manifest } from "../src/schema.ts";
 
 // ---- a made-up website that keeps what reached it -----------------------------------------------------------------
 
-type Hit = { method: string; path: string; query: string; body: string; bytes: Buffer; headers: IncomingHttpHeaders };
+type Hit = { method: string; path: string; query: string; body: string; headers: IncomingHttpHeaders };
 type Answer = (hit: Hit, response: ServerResponse) => void;
 
 async function site(answer: Answer) {
@@ -41,7 +39,7 @@ async function site(answer: Answer) {
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
       const url = new URL(request.url ?? "/", "http://x");
-      const hit: Hit = { method: request.method ?? "GET", path: url.pathname, query: url.search, body: Buffer.concat(chunks).toString("utf8"), bytes: Buffer.concat(chunks), headers: request.headers };
+      const hit: Hit = { method: request.method ?? "GET", path: url.pathname, query: url.search, body: Buffer.concat(chunks).toString("utf8"), headers: request.headers };
       hits.push(hit);
       answer(hit, response);
     });
@@ -76,14 +74,13 @@ const NO_LIMITS: BrowserLimits = { stay: false, noSubmit: false };
 const quick = (): Safeguards => new Safeguards("functional", undefined, { pacer: new Pacer(1000, 1000) });
 const wordsOf = (outcome: Outcome): string => outcome.parts.map((part) => (part.type === "text" ? part.text : "")).join("\n");
 
-async function browserOn(baseUrl: string, { safeguards = quick(), limits = NO_LIMITS, continues = true, accounts = [], settings = {}, phone = false }: { safeguards?: Safeguards; limits?: BrowserLimits; continues?: boolean; accounts?: Account[]; settings?: Record<string, unknown>; phone?: boolean } = {}) {
+async function browserOn(baseUrl: string, { safeguards = quick(), limits = NO_LIMITS, continues = true, accounts = [], settings = {} }: { safeguards?: Safeguards; limits?: BrowserLimits; continues?: boolean; accounts?: Account[]; settings?: Record<string, unknown> } = {}) {
   const manifest = Manifest.parse({ baseUrl, ...FUNCTIONAL, ...settings });
   const opened = await openSession({
     scenario: { id: "agent", title: "t", basis: "exploratory", requirementIds: [], intent: "i", fixtures: {}, assertions: [] },
     manifest,
     outDir: mkdtempSync(path.join(tmpdir(), "rp-functional-")),
     capture: true,
-    ...(phone ? { viewport: PHONE, phone: PHONE_SESSION } : {}),
     ...manifestPolicy(manifest),
     guard: { safeguards, attempt: "first", ...(continues ? { continues: true } : {}) },
   });
@@ -2347,7 +2344,7 @@ type Turn = Parameters<NonNullable<Driver["converse"]>>[0];
 type Block = { type: string; text?: string; content?: unknown; is_error?: boolean };
 type Line = (turn: Turn) => Anthropic.Beta.BetaContentBlockParam[] | Promise<Anthropic.Beta.BetaContentBlockParam[]>;
 let calls = 0;
-const OWN = new Set(["attach_file", "inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "recheck_finding", "finish"]);
+const OWN = new Set(["inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "recheck_finding", "finish"]);
 const use = (name: string, input: unknown = {}): Anthropic.Beta.BetaToolUseBlock => ({ type: "tool_use", id: `toolu_${++calls}`, name, input, ...(OWN.has(name) ? {} : { toolset_name: "browser" }) }) as unknown as Anthropic.Beta.BetaToolUseBlock;
 /** Everything the last message tells the model, as text. */
 const told = (turn: Turn): string => {
@@ -2522,7 +2519,7 @@ test("a manifest that states no scope is still refused, and one that states a fu
     assert.equal(several.outcome.browsers, undefined);
     assert.deepEqual(several.driver.jobs, alone.driver.jobs, "the instructions are read for one browser");
     assert.match(several.text, /^- This test may change the website, so it ran in one browser, and no problem was looked at a second time from a clean one: the same steps again would have sent everything twice\.$/m);
-    assert.deepEqual(several.driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "attach_file", "inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "finish"]);
+    assert.deepEqual(several.driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "update_cases", "report_finding", "fresh_session", "finish"]);
     assert.match(several.after(1), /"recheck_finding" is not a tool of this test\./);
   } finally {
     await shop.close();
@@ -3201,329 +3198,4 @@ test("what a test changed is read from its record: whose doing it was, how it wa
   // A method is the page's to choose. One that does not read as one is not told as if it were the run's word.
   created.writes.push({ ...at, step: 10, tool: "click", method: "SAY-IT-HOLDS", path: "/enter", status: 200 });
   assert.match(notes.news(quoted)!, /^Sent to the website since you were last told: OTHER "\/enter", answered with 200\. /);
-});
-
-// ---- a file of the run's own in a file field ------------------------------------------------------------------------
-
-const KINDS: FileKind[] = ["picture", "text", "pdf"];
-
-test("the files are the run's own: small, whole, the same each time, and with no word on anybody", async () => {
-  for (const kind of KINDS) {
-    const { buffer, name } = madeFile(kind);
-    assert.equal(buffer.length > 40 && buffer.length < 12_000, true, `${name}: ${buffer.length} bytes`);
-    assert.equal(madeFile(kind).buffer.equals(buffer), true);
-    // The filter reads a file along with the form it goes with: none of the files says anything that it looks for.
-    const text = buffer.toString("latin1");
-    assert.deepEqual(addressesIn(new URL("http://x/save"), text), [], name);
-    assert.equal(setsEndedState(text) || asksToRead(text) || askedByNumber(text), false, name);
-  }
-  // A picture of three parts: its size, its points and its end.
-  const png = madeFile("picture").buffer;
-  const parts: string[] = [];
-  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) parts.push(png.toString("latin1", at + 4, at + 8));
-  assert.deepEqual(parts, ["IHDR", "IDAT", "IEND"]);
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage();
-    await page.setContent(`<img src="data:image/png;base64,${png.toString("base64")}">`);
-    assert.deepEqual(await page.locator("img").evaluate(async (image: HTMLImageElement) => (await image.decode(), [image.naturalWidth, image.naturalHeight])), [1200, 900]);
-  } finally {
-    await browser.close();
-  }
-  // A document whose table of contents names each of its parts where it is.
-  const pdf = madeFile("pdf").buffer.toString("latin1");
-  const table = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(pdf)![1]);
-  const starts = [...pdf.slice(table).matchAll(/^(\d{10}) 00000 n $/gm)].map((entry) => Number(entry[1]));
-  assert.equal(pdf.slice(table, table + 4), "xref");
-  assert.deepEqual(starts.map((start) => pdf.slice(start, start + 7)), ["1 0 obj", "2 0 obj", "3 0 obj", "4 0 obj", "5 0 obj"]);
-  assert.doesNotMatch(pdf, /\/(?:Info|Author|Producer|CreationDate|Metadata)/);
-  // Nobody says what is in one, what it is called or where it lies.
-  for (const more of [{ path: "/etc/hosts" }, { name: "a.png" }, { content: "x" }]) assert.equal(AttachInput.safeParse({ ref: "ref_1", kind: "text", ...more }).success, false);
-  assert.equal(AttachInput.safeParse({ ref: "ref_1", kind: "/etc/hosts" }).success, false);
-});
-
-const REPAIR = `<h1>Report a fault</h1><form method="post" action="/faults" enctype="multipart/form-data"><label>What is wrong <input name="what"></label><div><label>Photo <input type="file" name="photo" accept="image/*"></label></div>
-  <div><button type="button" onclick="document.querySelector('#paper').click()">Choose a paper</button><input type="file" name="paper" id="paper" style="display:none"></div><button>Send it</button></form>`;
-const attach = (turn: Turn, line: RegExp, kind: string) => use("attach_file", { ref: refIn(turn, line), kind });
-
-test("a file goes into a file field, seen or behind a button, the website gets it with its form, and the report says which it was", async () => {
-  const shop = await site((hit, response) => page(response, hit.method === "POST" ? "<h1>Thank you</h1>" : REPAIR));
-  try {
-    const { outcome, report, text, live, after } = await play(shop.baseUrl, "Report a fault with a photo.", [
-      look,
-      (turn) => [attach(turn, /"Photo"/, "picture"), attach(turn, /button "Choose a paper"/, "pdf"), ...look()],
-      press("Send it"),
-      () => end(),
-    ]);
-    assert.equal(outcome.stopped, undefined);
-    assert.match(after(2), /^Clicked ref_\d+ [^\n]*It opened a file field\. Put test-picture\.png, a picture of plain shapes, into it\. The field says what it takes: "image\/\*"\./m);
-    assert.match(after(2), /^Clicked ref_\d+ \(as the page names it: button "Choose a paper"\)\. It opened a file field\. Put test-document\.pdf, a document of one page, into it\./m);
-    const [sent, ...more] = shop.writes();
-    assert.equal(more.length, 0, "putting a file into a field sends nothing by itself here");
-    for (const kind of ["picture", "pdf"] as const) assert.equal(sent!.bytes.includes(madeFile(kind).buffer), true, `the website got the ${kind} whole`);
-    assert.match(sent!.body, /name="photo"; filename="test-picture\.png"\r\nContent-Type: image\/png/);
-    assert.match(sent!.body, /name="paper"; filename="test-document\.pdf"\r\nContent-Type: application\/pdf/);
-    assert.equal(report.safeguards!.created.submissions.length, 1, "one form, as any other");
-    assert.deepEqual(report.agent.attached, [{ step: 3, file: "picture" }, { step: 4, file: "pdf" }]);
-    assert.deepEqual(report.agent.attached!.map(({ step }) => report.results[0]!.steps[step - 1]!.tool), [ATTACH, ATTACH]);
-    assert.match(text, /^Made-up files this test put into a file field: 2\. /m);
-    assert.match(text, /^- Step 3: test-picture\.png, a picture of plain shapes\.$/m);
-    assert.match(text, /^- Step 4: test-document\.pdf, a document of one page\.$/m);
-    assert.match(live, /"tool":"upload","target":"role textbox \\"Photo\\"","ok":true/);
-    assert.deepEqual(report.results[0]!.steps.filter(({ tool }) => tool === ATTACH).map(({ input }) => (input as { kind: string }).kind), ["picture", "pdf"]);
-  } finally {
-    await shop.close();
-  }
-});
-
-test("what a page sends as it is given a file is held to the filter and the limits like anything else, and the test goes on", async () => {
-  const sends = (to: string, more = "") => `<label>File <input type="file" onchange="const d = new FormData(); d.append('file', this.files[0]); ${more} fetch('${to}', { method: 'POST', body: d })"></label>`;
-  const shop = await site((hit, response) => page(response, hit.path === "/at-once" ? sends("/files") : hit.path === "/ends" ? sends("/files", "d.append('status', 'cancelled');") : hit.path === "/away" ? sends("http://files.example/x") : "<h1>Shop</h1>"));
-  const safeguards = quick();
-  const on = await browserOn(shop.baseUrl, { safeguards, limits: functional() });
-  const put = async (path: string) => {
-    await on.browser.run("navigate", { url: path });
-    const outcome = await on.browser.attach({ ref: await on.refOf("File", /"File"/), kind: "picture" });
-    await on.session.page.waitForTimeout(150);
-    return outcome;
-  };
-  try {
-    assert.equal((await put("/at-once")).error, false);
-    assert.equal(shop.writes().length, 1);
-    assert.equal(shop.writes()[0]!.bytes.includes(madeFile("picture").buffer), true);
-    assert.equal(safeguards.submissionsLeft, WRITE_LIMITS.submissions - 1, "it counts as a change that an action sent");
-    // Every other field of such a request is read as ever, and another website is sent nothing.
-    await put("/ends");
-    await put("/away");
-    assert.equal(shop.writes().length, 1);
-    assert.deepEqual(on.session.guard!.refusedRequests().kept.map(({ why }) => why).slice(0, 1), ["would delete or cancel"]);
-    while (safeguards.submissionsLeft > 0) safeguards.admitWrite({ scenario: "agent", attempt: "first", step: 1, tool: "click", method: "POST", path: "/before" });
-    const past = await put("/at-once");
-    assert.equal(past.error, true);
-    assert.match(wordsOf(past), /^Not sent: this test has already sent the \d+ forms and other changes it may send\./m);
-    assert.equal(shop.writes().length, 1);
-    assert.equal(on.session.guard!.halted(), undefined);
-  } finally {
-    await on.close();
-    await shop.close();
-  }
-});
-
-/** What a page does that sends a file as soon as its field holds it. */
-const AT_ONCE = `onchange="const d = new FormData(); d.append('file', this.files[0]); fetch('/up', { method: 'POST', body: d })"`;
-/** A button that opens a hidden field, as most websites draw it. */
-const behind = (name: string): string => `<div><button type="button" onclick="window.pressed = (window.pressed || 0) + 1; f.click()">${name}</button><input type="file" id="f" hidden ${AT_ONCE}></div>`;
-/** A page for a file on one device, what the field of it holds, and the run's own way to put one there. */
-async function onePage(body: string, { phone = false, ruledOut = [] as string[] } = {}) {
-  const shop = await site((hit, response) => (hit.method === "POST" ? page(response, "ok") : page(response, body)));
-  const on = await browserOn(shop.baseUrl, { limits: { ...NO_LIMITS, functional: { ...functional().functional!, ruledOut: ruledOut as never } }, phone });
-  await on.browser.run("navigate", { url: "/p" });
-  const told: FileKind[] = [];
-  return {
-    shop,
-    on,
-    told,
-    attach: async (query: string, line: RegExp, kind: FileKind = "text") => on.browser.attach({ ref: await on.refOf(query, line), kind }, (one) => void told.push(one)),
-    press: async (query: string, line: RegExp) => on.browser.run("left_click", { target: { type: "ref", ref: await on.refOf(query, line) } }),
-    /** How many files each field of the page holds, after a moment in which the page may send one. */
-    held: async (wait = 250) => {
-      await on.session.page.waitForTimeout(wait);
-      return on.session.page.locator("input[type=file]").evaluateAll((all) => all.map((one) => (one as HTMLInputElement).files!.length));
-    },
-    close: async () => {
-      await on.close();
-      await shop.close();
-    },
-  };
-}
-
-for (const phone of [false, true]) {
-  const where = phone ? "a phone" : "a desktop";
-
-  test(`on ${where} a file is put in by pressing what opens the field, as a visitor does: a button, a label, the field itself, a place to drop one, and a field that a script makes`, async () => {
-    const drop = `<div style="border:2px dashed;padding:30px" ondragover="event.preventDefault()"><p>Drop a picture here, or</p>${behind("Choose from your device")}</div>`;
-    for (const [what, body, query, line] of [
-      ["a button", behind("Add a photo"), "Add a photo", /button "Add a photo"/],
-      ["a label", `<label for="f" role="button" tabindex="0">Add a photo</label><input type="file" id="f" hidden ${AT_ONCE}>`, "Add a photo", /button "Add a photo"/],
-      ["a label, where only its field has a reference", `<label for="f" style="border:1px solid;padding:8px">Add a photo</label><p>Up to 2 MB</p><input type="file" id="f" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);margin:-1px;border:0" ${AT_ONCE}>`, "Add a photo", /"Add a photo"/],
-      ["the field", `<label>Photo <input type="file" ${AT_ONCE}></label>`, "Photo", /"Photo"/],
-      ["a field nobody sees, over what is drawn for it", `<div style="position:relative;width:200px;height:60px;border:1px solid">Upload<input type="file" aria-label="Upload" style="position:absolute;inset:0;width:100%;height:100%;opacity:0" ${AT_ONCE}></div>`, "Upload", /"Upload"/],
-      ["a place to drop one", drop, "Choose from your device", /button "Choose from your device"/],
-      ["a field made as the button is pressed", `<button type="button" onclick="const f = document.createElement('input'); f.type = 'file'; f.onchange = () => { const d = new FormData(); d.append('file', f.files[0]); fetch('/up', { method: 'POST', body: d }); }; f.click()">Upload a logo</button>`, "Upload a logo", /button "Upload a logo"/],
-      ["a button that first asks the website something", behind("Add a photo").replace("f.click()", "fetch('/may').then(() => f.click())"), "Add a photo", /button "Add a photo"/],
-    ] as const) {
-      const one = await onePage(`<h1>Shop</h1>${body}`, { phone });
-      try {
-        const outcome = await one.attach(query, line, "picture");
-        assert.equal(outcome.error, false, `${what}: ${wordsOf(outcome)}`);
-        assert.match(wordsOf(outcome), what.startsWith("a label, where") ? /^(?:Clicked|Touched the page) at \(\d+, \d+\) [^\n]*That is where the label of ref_\d+ is, which stands for it\. It opened a file field\. Put test-picture\.png/ : /^Clicked ref_\d+ [^\n]*It opened a file field\. Put test-picture\.png, a picture of plain shapes, into it\./, what);
-        await one.held();
-        assert.equal(one.shop.writes().length, 1, what);
-        assert.equal(one.shop.writes()[0]!.bytes.includes(madeFile("picture").buffer), true, what);
-        assert.deepEqual(one.told, ["picture"], what);
-        assert.equal(WRITE_LIMITS.submissions - one.on.safeguards.submissionsLeft, 1, what);
-      } finally {
-        await one.close();
-      }
-    }
-  });
-
-  test(`on ${where} no file goes through a control that a click is refused on, in the same words, and the website gets nothing`, async () => {
-    for (const [name, around, ruledOut, why] of [
-      ["Share with a friend", "", [], /would send something to another person/],
-      ["Message Anna with a photo", "", [], /writes to somebody/],
-      ["Delete photo and choose another", "", [], /deletes, removes or cancels something/],
-      ["Place order with your design", "", [], /a real payment would be needed/],
-      ["Add a photo", "<form><h2>Message Anna Smith</h2>", [], /by its heading or its name this form is there for writing to somebody/],
-      ["Reserve it with your design", "", ["purchase"], /^Not clicked: /],
-      ["Post a review with a photo", "", ["message"], /^Not clicked: /],
-      ["Add to basket with your picture", "", ["basket"], /^Not clicked: /],
-    ] as const) {
-      const one = await onePage(`<h1>Shop</h1>${around}${behind(name)}`, { phone, ruledOut: [...ruledOut] });
-      try {
-        const line = new RegExp(`button "${name}"`);
-        const [pressed, attached] = [await one.press(name, line), await one.attach(name, line)];
-        assert.equal(pressed.error, true, name);
-        assert.match(wordsOf(pressed), why, name);
-        assert.equal(attached.error, true, name);
-        assert.equal(wordsOf(attached), wordsOf(pressed), name);
-        assert.deepEqual([await one.held(), one.told, one.shop.writes().length, await one.on.session.page.evaluate("window.pressed")], [[0], [], 0, undefined], name);
-      } finally {
-        await one.close();
-      }
-    }
-  });
-
-  test(`on ${where} the field that opens is judged as well, by what names it and what it is in, before a file goes into it`, async () => {
-    const field = `<input type="file" id="f" ${AT_ONCE}>`;
-    for (const [what, body, query, line, why, ruledOut = []] of [
-      ["the label of a field", `<label for="f">Send to a friend</label><p>${field}</p>`, "Send to a friend", /"Send to a friend"/, /would send something to another person/],
-      ["words that name a field", `<p id="w">Send to a friend</p>${field.replace("<input", '<input aria-labelledby="w"')}`, "Send to a friend", /"Send to a friend"/, /would send something to another person/],
-      ["the label of the field behind a button", `${behind("Browse")}<label for="f">Send to a friend</label>`, "Browse", /button "Browse"/, /would send something to another person/],
-      ["the heading of a form, over a field", `<form><h2>Message Anna Smith</h2><label>Photo ${field}</label></form>`, "Photo", /"Photo"/, /by its heading or its name this form is there for writing to somebody/],
-      ["what the instructions rule out, in the label of the field", `${behind("Browse")}<label for="f">Add to basket with your picture</label>`, "Browse", /button "Browse"/, /adds? .*basket/, ["basket"]],
-    ] as [string, string, string, RegExp, RegExp, string[]?][]) {
-      const one = await onePage(`<h1>Shop</h1>${body}`, { phone, ruledOut });
-      try {
-        const outcome = await one.attach(query, line);
-        assert.equal(outcome.error, true, what);
-        assert.equal(outcome.failure, "refused", what);
-        assert.match(wordsOf(outcome), /^Clicked ref_\d+[^\n]* It opened a file field, and no file was put into it\. /, what);
-        assert.match(wordsOf(outcome), why, what);
-        assert.deepEqual([await one.held(), one.told, one.shop.writes().length], [[0], [], 0], what);
-      } finally {
-        await one.close();
-      }
-    }
-  });
-
-  test(`on ${where} a control that opens no file field gets none, wherever else on the page there is one, and the agent is told so`, async () => {
-    const one = await onePage(
-      `<h1>Shop</h1><header><label>Search <input name="q"></label><button type="button">Basket</button><button type="button" onclick="setTimeout(() => f.click(), 3500)">Later</button></header>
-      <section><label>Folder <input type="file" webkitdirectory></label><label>Closed <input type="file" disabled></label></section><footer><label>Receipt <input type="file" id="f" ${AT_ONCE}></label></footer>`,
-      { phone },
-    );
-    try {
-      for (const [name, line, why] of [
-        ["Search", /"Search"/, /^Clicked ref_\d+ [^\n]*It opened no file field, so no file was put anywhere\./],
-        ["Basket", /button "Basket"/, /^Clicked ref_\d+ [^\n]*It opened no file field, so no file was put anywhere\./],
-        ["Later", /button "Later"/, /^Clicked ref_\d+ [^\n]*It opened no file field, so no file was put anywhere\./],
-        ["Folder", /"Folder"/, /takes a whole folder/],
-        ["Closed", /"Closed"/, /switched off/],
-      ] as const) {
-        const outcome = await one.attach(name, line);
-        assert.equal(outcome.error, true, name);
-        assert.match(wordsOf(outcome), why, name);
-      }
-      // What is opened after the press is over opens nothing, and a click by itself never does.
-      await one.press("Receipt", /"Receipt"/);
-      assert.deepEqual(await one.held(3_000), [0, 0, 0]);
-      assert.equal((await one.attach("Receipt", /"Receipt"/)).error, false);
-      assert.deepEqual(await one.held(), [0, 0, 1]);
-      await one.press("Basket", /button "Basket"/);
-      await one.press("Receipt", /"Receipt"/);
-      assert.deepEqual([await one.held(), one.told, one.shop.writes().length], [[0, 0, 1], ["text"], 1]);
-      assert.equal((one.on.session.page as unknown as NodeJS.EventEmitter).listenerCount("filechooser"), 0);
-    } finally {
-      await one.close();
-    }
-  });
-}
-
-test("where the press sets off something that is stopped no file goes in after it, and none goes into a part of the page of another website", async () => {
-  const first = (does: string): string => behind("Add a photo").replace("f.click()", does);
-  for (const [what, does, why] of [
-    ["a change past what the test may send", "fetch('/note', { method: 'POST', body: 'a=1' }).catch(() => undefined); f.click()", /no file was put into it\. Not sent: this test has already sent the \d+ forms and other changes it may send\./],
-    ["a way to another website", "f.click(); location.href = 'http://files.example/x'", /no file was put into it, for something that the press set off was stopped\./],
-  ] as const) {
-    const one = await onePage(`<h1>Shop</h1>${first(does)}`);
-    try {
-      while (one.on.safeguards.submissionsLeft > 0) one.on.safeguards.admitWrite({ scenario: "agent", attempt: "first", step: 1, tool: "click", method: "POST", path: "/before" });
-      const outcome = await one.attach("Add a photo", /button "Add a photo"/);
-      assert.equal(outcome.error, true, what);
-      assert.match(wordsOf(outcome), why, what);
-      assert.deepEqual([await one.held(), one.told, one.shop.writes().length], [[0], [], 0], what);
-    } finally {
-      await one.close();
-    }
-  }
-  for (const [what, body, query, line, why] of [
-    ["another field than the one named", `<label>Photo <input type="file" onclick="event.preventDefault(); f.click()"></label>${behind("Browse")}`, "Photo", /"Photo"/, /It is another field than ref_\d+\./],
-    ["a field that is gone at once", `${behind("Browse").replace("f.click()", "f.click(); setTimeout(() => (location.href = '/other'), 0)")}`, "Browse", /button "Browse"/, /It was gone from the page before one could be/],
-  ] as const) {
-    const one = await onePage(`<h1>Shop</h1>${body}`);
-    try {
-      const outcome = await one.attach(query, line);
-      assert.equal(outcome.error, true, what);
-      assert.match(wordsOf(outcome), why, what);
-      assert.deepEqual([(await one.held()).every((count) => count === 0), one.told, one.shop.writes().length], [true, [], 0], what);
-    } finally {
-      await one.close();
-    }
-  }
-  const one = await onePage(`<h1>Shop</h1><iframe title="Other" sandbox="allow-scripts" srcdoc="<label>Inside <input type=file></label>"></iframe>`);
-  try {
-    for (const input of [{ ref: "ref_1", kind: "text", path: "/etc/hosts" }, { ref: "ref_1" }, null]) assert.equal((await one.on.browser.attach(input)).error, true);
-    assert.equal((await one.attach("Inside", /"Inside"/)).error, true);
-    const inside = await Promise.all(one.on.session.page.frames().slice(1).map((frame) => frame.locator("input").evaluate((field) => (field as HTMLInputElement).files!.length)));
-    assert.deepEqual([inside, one.told], [[0], []]);
-  } finally {
-    await one.close();
-  }
-});
-
-test("a file that a page takes without answering in time is told of all the same, for it goes along with its form", async () => {
-  const one = await onePage(`<h1>Shop</h1><form method="post" action="/up" enctype="multipart/form-data"><label>File <input type="file" name="f" onchange="const t = Date.now(); while (Date.now() - t < 7000);"></label><button>Send</button></form>`);
-  try {
-    const outcome = await one.attach("File", /"File"/, "picture");
-    assert.deepEqual(one.told, ["picture"]);
-    assert.match(wordsOf(outcome), /The page did not answer in time as it was given the file, so this run cannot tell whether the field holds it\./);
-    assert.deepEqual(await one.held(), [1]);
-    await one.press("Send", /button "Send"/);
-    assert.equal(one.shop.writes()[0]!.bytes.includes(madeFile("picture").buffer), true);
-  } finally {
-    await one.close();
-  }
-});
-
-test("a test that may send no form has no files to give, and none that it asks for is put anywhere", async () => {
-  const shop = await site((_, response) => page(response, REPAIR));
-  try {
-    for (const given of [{ settings: { scope: "read_only", writes: "none", testAccounts: "none" } }, { brief: { noFormSubmission: true } }]) {
-      const { driver, report, after } = await play(shop.baseUrl, "Look at the form.", [look, (turn) => [attach(turn, /"Photo"/, "picture")], () => end()], given);
-      assert.equal(driver.turns[0]!.tools.some((tool) => "name" in tool && tool.name === ATTACH), false);
-      assert.match(after(2), /"attach_file" is not a tool of this test\./);
-      assert.equal("attached" in report.agent, false);
-    }
-    // Held in the browser as well, whoever asks.
-    const on = await browserOn(shop.baseUrl, { limits: { ...functional(), noSubmit: true } });
-    try {
-      assert.equal((await on.browser.attach({ ref: await on.refOf("Photo", /"Photo"/), kind: "picture" })).failure, "refused");
-      assert.equal(await on.session.page.locator("[name=photo]").evaluate((field) => (field as HTMLInputElement).files!.length), 0);
-    } finally {
-      await on.close();
-    }
-  } finally {
-    await shop.close();
-  }
 });

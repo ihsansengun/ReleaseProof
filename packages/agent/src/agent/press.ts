@@ -605,7 +605,7 @@ export class PressGate {
 const rootOf = (frame: Frame): Promise<ElementHandle<Element> | undefined> => soon(frame.$(":root").then((root) => root ?? undefined), 1_000);
 
 /** What comes of it, or undefined where that is not there in time (`late` is told), or is an error. */
-export function soon<Of>(coming: Promise<Of | undefined>, ms: number, late?: () => void): Promise<Of | undefined> {
+function soon<Of>(coming: Promise<Of | undefined>, ms: number, late?: () => void): Promise<Of | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([coming.catch(() => undefined), new Promise<undefined>((resolve) => (timer = setTimeout(() => (late?.(), resolve(undefined)), ms)))]).finally(() => clearTimeout(timer));
 }

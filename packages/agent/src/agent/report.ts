@@ -15,7 +15,6 @@ import { isTried, NO_WHY, notTriedWords, placeOf, shortened, triedWords, type Ca
 import { changedNothing, NOT_KNOWN, type Changed, type SentRequest, type Taken } from "./changed.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, cutShortWords, EVIDENCE_DIR, notOnEach, runsOwnIn, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
-import { fileWords } from "./files.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 import { ACCOUNT_LET_THROUGH, ruledOutWords } from "./ruled-out.ts";
 
@@ -80,8 +79,6 @@ export type AgentSection = {
   removedFeatureErrors?: number;
   /** What a functional test changed on the website, as far as the run knows. Absent in a read-only test, and where no browser was opened. */
   changed?: Changed;
-  /** The made-up files that were put into a file field of the website, each at its step (`AgentOutcome.attached`). Absent where none was. */
-  attached?: AgentOutcome["attached"];
 };
 
 export type AgentRunReport = RunReport & { agent: AgentSection };
@@ -311,7 +308,6 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...((outcome.dialogs ?? 0) > 0 ? { dialogs: outcome.dialogs } : {}),
       ...((outcome.removedFeatureErrors ?? 0) > 0 ? { removedFeatureErrors: outcome.removedFeatureErrors } : {}),
       ...(outcome.changed ? { changed: outcome.changed } : {}),
-      ...(outcome.attached ? { attached: outcome.attached } : {}),
     },
   };
 }
@@ -439,10 +435,6 @@ function changedLines(changed: Changed | undefined, ruledOut: readonly string[])
   return lines;
 }
 
-/** The files the test put into file fields: which, and that they are made up. What was sent with a form is under the forms. */
-const attachedLines = (attached: AgentSection["attached"] = []): string[] =>
-  attached.length === 0 ? [] : [`Made-up files this test put into a file field: ${attached.length}. The run made them itself, and they are about nobody. Whether the website was then sent one is for what was sent to say.`, "", ...attached.map(({ step, file }) => `- Step ${step}: ${fileWords(file)}.`), ""];
-
 /** The report a person reads. */
 export function renderAgentReport(report: AgentRunReport): string {
   const { agent } = report;
@@ -553,7 +545,7 @@ export function renderAgentReport(report: AgentRunReport): string {
     lines.push("## What was tried", "", "What the agent wrote down of each rule: what it did, what should have happened, and what it saw. These are its own words, and code did not check them.", "", ...agent.rules.flatMap((rule) => ruleLines(rule, agent)), "");
   }
 
-  if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed, ruledOut.map(({ what }) => what)), ...attachedLines(agent.attached));
+  if (functional) lines.push("## What this test changed on the website", "", ...changedLines(agent.changed, ruledOut.map(({ what }) => what)));
 
   lines.push("## Limits this run met", "");
   if (agent.refused.length === 0 && agent.declined.length === 0 && saidNo === 0 && (agent.dialogs ?? 0) === 0 && (agent.removedFeatureErrors ?? 0) === 0) lines.push("None: the run refused no request and declined no action.", "");

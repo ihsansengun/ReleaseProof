@@ -39,7 +39,6 @@ import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS,
 import { Cases, firstOf, LOOK_COUNTS, noneTried, SOURCES, type Rule } from "./cases.ts";
 import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from "./changed.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
-import { ATTACH, ATTACH_TOOL, type FileKind } from "./files.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch, weighPictures } from "./probes.ts";
 import { BANS, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords } from "./ruled-out.ts";
@@ -191,8 +190,6 @@ export type AgentOutcome = {
   safeguards?: RunSafeguards;
   /** What a functional test changed on the website, as far as the run knows (`changed.ts`). Absent in a read-only one, and where no browser was opened. */
   changed?: Changed;
-  /** The made-up files that were put into a file field (`files.ts`), each at its step. Absent where none was. */
-  attached?: { step: number; file: FileKind }[];
 };
 
 export type AgentOptions = {
@@ -396,7 +393,7 @@ const LIVE_TOOLS: Record<string, string> = {
   navigate: "navigate", left_click: "click", double_click: "click", triple_click: "click", type: "fill", form_input: "fill", key: "press",
   scroll: "scroll", scroll_to: "scroll", hover: "hover", left_click_drag: "drag", wait: "wait",
   screenshot: "observe", zoom: "observe", read_page: "observe", get_page_text: "observe", find: "observe", look: "observe",
-  attach_file: "upload", inspect: "inspect", report_finding: "note", recheck_finding: "recheck", update_checklist: "checklist", update_cases: "checklist", fresh_session: "fresh", finish: "finish",
+  inspect: "inspect", report_finding: "note", recheck_finding: "recheck", update_checklist: "checklist", update_cases: "checklist", fresh_session: "fresh", finish: "finish",
 };
 export const liveToolOf = (name: string): string => LIVE_TOOLS[name] ?? "observe";
 
@@ -599,7 +596,7 @@ export function tokensOf(text: string): number {
 }
 
 /** The run's own tools as a functional test has them: a problem is not looked at a second time from a clean browser, for that would send everything twice. */
-const FUNCTIONAL_TOOLS: Anthropic.Beta.BetaTool[] = [ATTACH_TOOL, ...CUSTOM_TOOLS].filter((tool) => tool.name !== "recheck_finding").map((tool) =>
+const FUNCTIONAL_TOOLS: Anthropic.Beta.BetaTool[] = CUSTOM_TOOLS.filter((tool) => tool.name !== "recheck_finding").map((tool) =>
   tool.name !== "fresh_session"
     ? tool
     : {
@@ -608,13 +605,13 @@ const FUNCTIONAL_TOOLS: Anthropic.Beta.BetaTool[] = [ATTACH_TOOL, ...CUSTOM_TOOL
       },
 );
 
-const OWN_NAMES: ReadonlySet<string> = new Set([ATTACH, ...CUSTOM_TOOLS.map((tool) => tool.name)]);
+const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
 /** The agent's tools whose answer is of the page itself. */
 const READS: ReadonlySet<string> = new Set([...LOOKS, "inspect"]);
 /** Steps that show the agent something of the window: the browser's own, and these of the run's. */
-const SHOWS: ReadonlySet<string> = new Set([...MEMBERS, ATTACH, "inspect", "fresh_session"]);
+const SHOWS: ReadonlySet<string> = new Set([...MEMBERS, "inspect", "fresh_session"]);
 /** Steps that leave the window as it is: they only look, or only write down. Any other ends the view that was open (`endView`). */
-const LEAVES_AS_IS: ReadonlySet<string> = new Set([...LOOKS, ...[...OWN_NAMES].filter((name) => name !== "fresh_session" && name !== ATTACH)]);
+const LEAVES_AS_IS: ReadonlySet<string> = new Set([...LOOKS, ...[...OWN_NAMES].filter((name) => name !== "fresh_session")]);
 /** What the agent is told where which page it was given something of is not known: the words and the picture may be of two. */
 const WENT_ON = "The window went to another address, or loaded its page anew, meanwhile, or may have. What is given here may be of the page before or of the page after, so code keeps neither page nor picture for this view. Look again before you record what you saw in it. If this comes each time, record it all the same: the finding is kept without them.";
 for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
@@ -951,8 +948,6 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
 
   const safeguards = share ? share.safeguards : Safeguards.of(manifest);
   const functional = isFunctional(manifest);
-  /** Whether a file may go into a file field: only where forms may be sent. */
-  const mayAttach = functional && !brief.noFormSubmission;
   // Made once, for every session of the test. None where nothing may be sent: they would be of no use.
   const accounts = functional && manifest.testAccounts === "sign-up" && !brief.noFormSubmission ? madeUpAccounts() : [];
   const ruledOut = RULED_OUT.filter((what) => brief.ruledOut?.some((one) => one.what === what));
@@ -1476,8 +1471,6 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const measured = await inspect(session, watched, { pageAt: (address) => browser.pageAt(address, 120), takenOut: (words) => browser.takenOut(words), readFields: () => browser.refresh() });
       return { parts: [said(measured)], error: false, at: from.stayed() ? from : "went on" };
     }
-    // Kept under the number that this step is given as it is written down.
-    if (name === ATTACH && mayAttach) return browser.attach(input, (file) => void (outcome.attached ??= []).push({ step: session.steps.length + 1, file }));
     if (name === "update_checklist") {
       const parsed = ChecklistInput.safeParse(input);
       if (!parsed.success) return { parts: [said(`Invalid input for update_checklist: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
@@ -1824,7 +1817,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
 
   const messages: Anthropic.Beta.BetaMessageParam[] = [];
   const system = systemWords(functional);
-  const ownTools = !functional ? CUSTOM_TOOLS : mayAttach ? FUNCTIONAL_TOOLS : FUNCTIONAL_TOOLS.filter((tool) => tool.name !== ATTACH);
+  const ownTools = functional ? FUNCTIONAL_TOOLS : CUSTOM_TOOLS;
   const tools: Anthropic.Beta.BetaToolUnion[] = [browserToolset(), ...ownTools];
   /**
    * The one place a message for the model is put together and sent on. Every text in it, at any depth, has the run's
