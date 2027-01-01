@@ -41,7 +41,7 @@ import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from ".
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { ATTACH, ATTACH_TOOL, type FileKind } from "./files.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
-import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
+import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch, weighPictures } from "./probes.ts";
 import { BANS, perhapsRuledOut, RULED_OUT, ruledOutIn, ruledOutWords } from "./ruled-out.ts";
 import { endOfOne, lanesOf, ofTheWhole, runTeam, type Limit } from "./team.ts";
 import { Views, type View } from "./views.ts";
@@ -324,6 +324,8 @@ const VIEWS_MS = 30_000;
 const VIEW_LEAST_MS = 500;
 /** How long the picture that closes a test may take (`lookLive`): past it, the test ends without one. */
 const CLOSING_PICTURE_MS = 3_000;
+/** How long a look at a page's large pictures may hold up the step after it. */
+const WEIGH_MS = 1_500;
 
 /** What work gives within `ms`, or undefined when it fails or takes longer. What it does after that is not waited on. */
 async function shortly<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
@@ -2094,7 +2096,11 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
             continue;
           }
           // The window is about to change: what the agent was told of it so far is kept as a view first.
-          if (!LEAVES_AS_IS.has(call.name)) await endView(true);
+          if (!LEAVES_AS_IS.has(call.name)) {
+            await endView(true);
+            // What `inspect` tells of the page's large pictures is read before one of them may go.
+            if (sessionOpen && browser.onSite()) await inTime(shortly(weighPictures(session, watched), WEIGH_MS), "reading the page");
+          }
           budget.toolCall();
           const asked = Date.now();
           // A wait is as long as it was asked to be, and opening a fresh browser takes what opening the first took.

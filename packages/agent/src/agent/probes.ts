@@ -11,7 +11,7 @@ import { firstOf, MARKS, refusalKey, type RefusalWeight, unwrapped } from "../ex
 import type { Session } from "../execute/tools.ts";
 import { z } from "zod";
 import { pageWords, quoted, shownAddress, type TakenOut } from "./browser.ts";
-import { type Brought, type Kind, measurePictures, type Pictures, picturesWords } from "./pictures.ts";
+import { type Brought, HEAVY, type Heavy, type Kind, measurePictures, noLongerShown, type Pictures, picturesWords } from "./pictures.ts";
 import { actedOn, measureSpeed, type Speed, speedWords } from "./speed.ts";
 
 /** A request the browser made that brought nothing back. `method` and `whole`: how it was sent and its whole address, for telling whether this run refused it. Never shown. `on`: the window's address as it was asked for; none for the window's own page, which is no other page's. */
@@ -93,6 +93,10 @@ export type Watch = {
   answeredBadly: Set<string>;
   /** The pictures the browser was brought, by the whole address the page asked for: the bytes each took to send, and what kind of file it is. Never shown. */
   pictures: Map<string, { bytes: number; kind: Kind }>;
+  /** The pictures with far too many bytes that a look at a page found, by their addresses, each with the page it was in (`noLongerShown`). Never shown so. */
+  heavy: Map<string, { page: string; one: Heavy }>;
+  /** Where each picture with many bytes was looked at, as the window's address and the picture's, since a page was last opened: it is not looked for there again. Never shown. */
+  weighed: Set<string>;
   /** The requests that got no answer at all, each time, with when that was. `method` and `address`: how it was sent and its whole address, for telling whether this run refused it. Never shown. */
   unanswered: { at: number; method: string; address: string }[];
   stop: () => void;
@@ -108,7 +112,7 @@ const MOST_KEYS = 5_000;
 /** Starts noting failed requests and console errors of a session. Stopped when the test ends. */
 export function watch(session: Session): Watch {
   const origin = new URL(session.baseUrl).origin;
-  const kept: Watch = { failed: [], failedKeys: new Set(), console: [], removedFeatureErrors: 0, brokenPictures: new Set(), picturesUnanswered: new Set(), answeredBadly: new Set(), pictures: new Map(), unanswered: [], stop: () => undefined };
+  const kept: Watch = { failed: [], failedKeys: new Set(), console: [], removedFeatureErrors: 0, brokenPictures: new Set(), picturesUnanswered: new Set(), answeredBadly: new Set(), pictures: new Map(), heavy: new Map(), weighed: new Set(), unanswered: [], stop: () => undefined };
   const shown = (address: string): string => {
     try {
       const url = new URL(shownAddress(address));
@@ -119,14 +123,23 @@ export function watch(session: Session): Watch {
   };
   /** Where the window was as each request was made: its page may be on another address by the time the answer comes. */
   const askedOn = new WeakMap<Request, string>();
-  const onRequest = (request: Request): void => void askedOn.set(request, session.page.url());
-  /** The page a request is of, whole. The window's own page is asked for while the window still shows the one before, and is not of that one. */
-  const pageOf = (request: Request): string | undefined => {
+  const onRequest = (request: Request): void => {
+    askedOn.set(request, session.page.url());
+    // A page that is opened again is another one: its pictures are looked at again.
+    if (isOwnPage(request)) kept.weighed.clear();
+  };
+  /** Whether it asks for the window's own page. */
+  const isOwnPage = (request: Request): boolean => {
     try {
-      if (request.isNavigationRequest() && request.frame() === session.page.mainFrame()) return undefined;
+      return request.isNavigationRequest() && request.frame() === session.page.mainFrame();
     } catch {
       // A request with no frame (a service worker's) is not the window's own page.
+      return false;
     }
+  };
+  /** The page a request is of, whole. The window's own page is asked for while the window still shows the one before, and is not of that one. */
+  const pageOf = (request: Request): string | undefined => {
+    if (isOwnPage(request)) return undefined;
     return askedOn.get(firstOf(request)) ?? session.page.url();
   };
   /** Keeps a page something came from, whole, never shown so (`inspect`): the window may show another when it is told. */
@@ -244,7 +257,7 @@ type Measured = {
  * (the addresses of those that failed, and what those it was brought are), when the run acted on it, and the code that
  * measures the pictures and the speed. Changes nothing there.
  */
-const measure = (broken: string[], brought: Brought[], phone: boolean, acts: readonly number[], loaded: typeof measurePictures, speedOf: typeof measureSpeed): Measured => {
+const measure = (broken: string[], brought: Brought[], phone: boolean, heavy: number, acts: readonly number[], loaded: typeof measurePictures, speedOf: typeof measureSpeed): Measured => {
   const failed = new Set(broken);
   const squash = (words: string | null | undefined, most: number) => (words ?? "").replace(/[\s\u0001-\u0003]+/g, " ").trim().slice(0, most);
   // Words of the page's for the answer: with the length they are told in beside them, and not cut to it here, where it
@@ -455,7 +468,7 @@ const measure = (broken: string[], brought: Brought[], phone: boolean, acts: rea
 
   let pictured: Pictures | undefined;
   try {
-    pictured = loaded({ nameOf, whereOf, placeOf, shownAt }, brought, phone);
+    pictured = loaded({ nameOf, whereOf, placeOf, shownAt }, brought, phone, heavy, timed ? (timed.first ?? Infinity) : 0);
   } catch {
     // Said as not measured: what is above stands without it.
   }
@@ -523,6 +536,27 @@ async function measuredApart(session: Session, expression: string): Promise<Meas
   }
 }
 
+/** Measures the page in the window as it is now. */
+function measuredNow(session: Session, watched: Watch): Promise<Measured> {
+  // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
+  const brought: Brought[] = Array.from(watched.pictures, ([address, { bytes, kind }]) => [address, bytes, kind]);
+  return measuredApart(session, `(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}, ${JSON.stringify(brought)}, ${session.phone === true}, ${HEAVY}, ${JSON.stringify(actedOn(session.page))}, ${measurePictures.toString()}, ${measureSpeed.toString()}); })()`);
+}
+
+/**
+ * Looks at the pictures of the page before a step that may take one out of it: a press on a small photo puts another in
+ * the place of the large one, and `inspect` would then find nothing of it. Nothing is asked of a page that was brought no
+ * picture with many bytes, nor again once each of these was looked at there.
+ */
+export async function weighPictures(session: Session, watched: Watch): Promise<void> {
+  const here = whole(session.page.url());
+  const open = [...watched.pictures].filter(([address, { bytes }]) => bytes > HEAVY && !watched.weighed.has(`${here} ${address}`));
+  if (open.length === 0) return;
+  const { pictured } = await measuredNow(session, watched);
+  noLongerShown(pictured, watched.heavy);
+  for (const address of (pictured as Pictures | undefined)?.large ?? []) watched.weighed.add(`${here} ${address}`);
+}
+
 /**
  * Measures the page as it is now and says what it found, in words for the agent. Each failed request says whose doing
  * it was. `refusedMayMatter`: this run refused requests the page may have used, so what the page shows may differ
@@ -541,9 +575,7 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   };
   let measured: Measured;
   try {
-    // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
-    const brought: Brought[] = Array.from(watched.pictures, ([address, { bytes, kind }]) => [address, bytes, kind]);
-    measured = await measuredApart(session, `(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}, ${JSON.stringify(brought)}, ${session.phone === true}, ${JSON.stringify(actedOn(session.page))}, ${measurePictures.toString()}, ${measureSpeed.toString()}); })()`);
+    measured = await measuredNow(session, watched);
   } catch (error) {
     if (process.env.RELEASEPROOF_DEBUG === "on") console.error(error);
     return "The page could not be measured just now (it may be loading). Try again after it settles.";
@@ -644,7 +676,7 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   const report = out.join("\n");
   const doing = ran.join("\n");
   const how = { scrub, named: (address: string) => named(shown(takenOut(address)).replace(/(?:\[|%5B)not(?:\+|%20)shown(?:\]|%5D)/gi, "[not shown]")), at: (place: Place) => at(place, page) };
-  const ofPictures = picturesWords(measured.pictured, how);
+  const ofPictures = picturesWords(measured.pictured, how, noLongerShown(measured.pictured, watched.heavy));
   // Of a live connection this run closed only the page is known, and not when.
   const refusedBy = (from: number, until: number, address: string) =>
     watched.unanswered.filter((request) => request.at >= from && request.at <= until && refusedByRun(session, request.method, request.address) !== undefined).length + sockets.filter((socket) => whole(socket.on) === address).length;

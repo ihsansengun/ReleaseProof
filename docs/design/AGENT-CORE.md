@@ -165,10 +165,18 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    why: not loaded, drawn from lines (SVG), of a size or with bytes that are not known, small enough to be an icon.
    The measuring ends after 2,000 pictures or 0.4 seconds, and says so where that was not all of them. A picture's
    address is never cut before secrets are taken out of it: one that is too long is not told.
-   Beside these it tells one plain fact, which is no judgement of the page: which pictures took over 2.5 s to come
+   A press may take a picture out of the page, as one on a small photo puts another in the place of the large one. So
+   where a page was brought a picture with many bytes, it is weighed before the next step that may change the page
+   (`weighPictures`), and `inspect` tells of it also once it is shown no more, and says so.
+   Beside these it tells two plain facts, which are no judgement of the page. One is which pictures took over 2.5 s to come
    once the page asked for them, by the browser's own record of its requests, with the three slowest named. The wait
    behind other files counts, and it is said so. That record keeps the first 250 requests to end, so on a full page
-   the slowest are the ones that are missing: how many it has no record of is said too.
+   the slowest are the ones that are missing: how many it has no record of is said too. The other is that the largest
+   picture the page drew before the run acted on it was drawn over 2.5 s after the page began to come, where that is
+   because the page asked for it late. This is of pictures alone, and not of a page's main content: it is not said of one
+   that follows another of half its size, as the next of a row of slides, of one that stands over the page, or of one that
+   fills the whole window, which the browser leaves out of its record. Of a picture that was slow at an earlier visit and is
+   quick at this one, nothing is said.
    What moved by itself (0.1) and how long the page took to answer a press or a key of the run (200 ms) are read from
    the browser's own record (`speed.ts`), against the public limits for good of Core Web Vitals. Of what moved
    only what came before the run's first step on the page counts, for from then on the run may have set it off. Looking
