@@ -368,7 +368,8 @@ describe("what a test tries of each item", () => {
       const since = turn.messages.length - 1 - turn.messages.findIndex((one) => LAST_CALL.test(words(one)));
       return since === turn.messages.length ? [use("screenshot")] : since === 0 ? [cases(...seenAlready("c1", turn, { from: "site" })), answer("c1")] : [finish()];
     };
-    const last = await play([RESERVING], Array.from({ length: 12 }, () => until), { maxTurns: 9 });
+    // By its money, with turns enough left: the few turns below are a reason of their own.
+    const last = await play([RESERVING], Array.from({ length: 12 }, () => until), { limits: { maxUsd: 0.7 }, used: () => ({ tokens: 2_000, output: Math.round(100_000 / DEFAULT_PRICES.output) }) });
     assert.equal(last.told().filter((words) => LAST_CALL.test(words)).length, 1);
     assert.equal(last.outcome.rules![0]!.cases.length, 1, "it was written down after the call to end");
     // Nor with too few turns left for finish to wait: as the case is written down, and as finish is called.
@@ -415,6 +416,7 @@ describe("what a test tries of each item", () => {
       (turn) => [cases({ ...addsLimit, result: "as_expected", saw: "So it was.", view: view(turn) }, { rule: "c1.2", result: "no_more_needed", saw: "Both sides." }), answer("c1"), answer("c2"), finish()],
     ], MOST_USED);
     assert.deepEqual(all().map(askedOf), [[], ["c1, c2"], ["c2"]]);
+    assert.match(all()[1]!, /Cases of c1, c2 rest on what the site says, and none of the site's rules is written down for any of them\. /);
     assert.equal(outcome.turns, 3);
   });
 
