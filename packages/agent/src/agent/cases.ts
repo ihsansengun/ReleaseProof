@@ -22,11 +22,11 @@ const MOST_NAMED = 12;
 export const firstOf = (some: readonly string[]): string => `${some.slice(0, MOST_NAMED).join("; ")}${some.length > MOST_NAMED ? `; and ${some.length - MOST_NAMED} more` : ""}`;
 /** Said to an agent that is asked for what it tried: one look at the page is enough for much of it. */
 export const LOOK_COUNTS = "If you saw it on the page, that look is a case: give it with its result and its view.";
-/** Said of the items `Cases.unwritten` names. */
-export const siteRulesWanted = (ids: readonly string[]): string =>
-  `What should happen in ${ids.join(", ")} is what the site says, and none of the site's rules is written down for ${ids.length === 1 ? "it" : "each"}. Read again what the site says there, and add each thing it says that the item rests on as a rule of its own (new_rule, with the item's id as rule), with the number, the date or the condition it names. Then try each by itself: at a limit the last value it allows and the first it does not. Where the rules you have say all of it already, go on.`;
+/** Said of the items `Cases.unwritten` names. `atLimits`: whether the harder cases are this agent's to try (`FIRST_DEVICE`). */
+export const siteRulesWanted = (ids: readonly string[], atLimits: boolean): string =>
+  `${ids.length === 1 ? `A case of ${ids[0]} rests` : `Cases of ${ids.join(", ")} rest`} on what the site says, and none of the site's rules is written down for ${ids.length === 1 ? "it" : "any of them"}. Read again what the site says there, and add each thing it says that the item rests on as a rule of its own (new_rule, with the item's id as rule), with the number, the date or the condition it names. Then try each by itself${atLimits ? ": at a limit the last value it allows and the first it does not" : ""}. Do only what the instructions do not rule out, and close what you may not try as not_tried. Where the rules you have say all of it already, go on.`;
 /** The device the harder cases are tried on, by the id `devicesOf` gives the first of a test. On the others the ordinary case is enough. */
-const FIRST_DEVICE = "d1";
+export const FIRST_DEVICE = "d1";
 
 export const SOURCES = ["instructions", "site", "normal use"] as const;
 /** What code knows where the agent said nothing of why: never in place of its words. */
@@ -133,7 +133,7 @@ export class Cases {
 
   /**
    * The items a case of which rests on what the site says, with none of the site's rules written down, by their ids. An
-   * item that points to a page of rules is one rule as it was read, and a case or two of that settle it, however many
+   * item that refers to a page of rules is one rule as it was read, and a case or two of that settle it, however many
    * rules the page states.
    */
   unwritten(): string[] {
@@ -167,6 +167,8 @@ export class Cases {
         if (own.filter(({ from }) => from === "site").length >= MOST_ADDED) return { not: `${checkId} has the ${MOST_ADDED} rules that may be added to one item` };
         rule = { id: `${checkId}.${own.length + 1}`, checkId, text: entry.newRule, from: "site", cases: [] };
         this.rules.splice(this.rules.indexOf(own.at(-1)!) + 1, 0, rule);
+        // The agent went on, and there is something new to try: finish waits for that.
+        this.settled += 1;
       }
     } else rule ??= own.length === 1 ? own[0] : undefined;
     if (!rule) return { not: `${checkId} holds several rules: name the one it is of (${own.map(({ id }) => id).join(", ")})` };

@@ -336,7 +336,7 @@ describe("what a test tries of each item", () => {
 
   // ---- what the site says of itself, rule by rule ---------------------------------------------------------------------
 
-  const ASKED = /What should happen in (c\d+(?:, c\d+)*) is what the site says, and none of the site's rules is written down for (it|each)\. /g;
+  const ASKED = /(?:A case of (?=c\d+ rests)|Cases of (?=[c\d, ]+ rest ))(c\d+(?:, c\d+)*) rests? on what the site says, and none of the site's rules is written down for (?:it|any of them)\. /g;
   const askedOf = (words: string): string[] => [...words.matchAll(ASKED)].map((one) => one[1]!);
   const RESERVING = { text: "Reserving follows the rules of the page." };
   const addsLimit = { rule: "c1", new_rule: "A group may reserve up to 6 seats.", try: "Reserve 6 seats, then 7.", expect: "6 are kept, 7 are not.", from: "site" };
@@ -348,8 +348,8 @@ describe("what a test tries of each item", () => {
       () => [cases({ rule: "c1.1", case: "c1.1b", result: "not_tried", saw: "One look is enough." }), answer("c1"), finish("The first.")],
       () => [cases({ rule: "c1.1", result: "no_more_needed", saw: "It is all one." }), finish("The second.")],
     ], MOST_USED);
-    assert.match(after(1), /Recorded: c1\.1a, c1\.1\. What should happen in c1 is what the site says, and none of the site's rules is written down for it\. Read again what the site says there, and add each thing it says that the item rests on as a rule of its own \(new_rule, with the item's id as rule\), with the number, the date or the condition it names\. Then try each by itself: at a limit the last value it allows and the first it does not\. Where the rules you have say all of it already, go on\./);
-    assert.match(after(3), /Not finished\. What should happen in c1 is what the site says/);
+    assert.match(after(1), /Recorded: c1\.1a, c1\.1\. A case of c1 rests on what the site says, and none of the site's rules is written down for it\. Read again what the site says there, and add each thing it says that the item rests on as a rule of its own \(new_rule, with the item's id as rule\), with the number, the date or the condition it names\. Then try each by itself: at a limit the last value it allows and the first it does not\. Do only what the instructions do not rule out, and close what you may not try as not_tried\. Where the rules you have say all of it already, go on\./);
+    assert.match(after(3), /Not finished\. A case of c1 rests on what the site says/);
     // Not with the next case of the same item, and not with the next finish: an agent that says it is all one is taken at its word.
     assert.deepEqual(all().map(askedOf), [[], ["c1"], [], ["c1"]]);
     assert.deepEqual([outcome.turns, outcome.summary], [4, "The second."]);
@@ -371,11 +371,42 @@ describe("what a test tries of each item", () => {
     const last = await play([RESERVING], Array.from({ length: 12 }, () => until), { maxTurns: 9 });
     assert.equal(last.told().filter((words) => LAST_CALL.test(words)).length, 1);
     assert.equal(last.outcome.rules![0]!.cases.length, 1, "it was written down after the call to end");
-    // With too few turns left for finish to wait, it is asked for as the case is written down, and not again.
-    const few = await play([RESERVING], [(turn) => [cases(...seenAlready("c1", turn, { from: "site" }))], () => [answer("c1"), finish()]], { ...MOST_USED, maxTurns: 9 });
-    assert.deepEqual(few.told().flatMap(askedOf), ["c1"]);
-    assert.equal(few.outcome.turns, 2);
+    // Nor with too few turns left for finish to wait: as the case is written down, and as finish is called.
+    for (const [maxTurns, asked] of [[9, ["c1"]], [8, []]] as const) {
+      const few = await play([RESERVING], [(turn) => [cases(...seenAlready("c1", turn, { from: "site" }))], () => [answer("c1"), finish()]], { ...MOST_USED, maxTurns });
+      assert.deepEqual([few.told().flatMap(askedOf), few.outcome.turns], [asked, 2], String(maxTurns));
+    }
     assert.deepEqual(last.told().flatMap(askedOf), []);
+  });
+
+  test("an item of several rules is asked for the site's once, whichever of them rests on the site", async () => {
+    const { told: all } = await play([{ ...TWO, rules: [...TWO.rules, "It says whom to ask."] }], [
+      (turn) => [cases(...seenAlready("c1.1", turn), ...seenAlready("c1.2", turn, { from: "site" }), ...seenAlready("c1.3", turn))],
+      () => [answer("c1"), finish()],
+    ], MOST_USED);
+    assert.deepEqual(all().map(askedOf), [[], ["c1"], ["c1"]]);
+  });
+
+  test("rules of the site's that are written down and not tried are waited for, also where finish follows in the same reply", async () => {
+    const { outcome, after } = await play([RESERVING], [
+      (turn) => [cases(...seenAlready("c1", turn, { from: "site" }))],
+      () => [answer("c1"), finish("The first.")],
+      () => [cases({ rule: "c1", new_rule: "A group may reserve up to 6 seats." }, { rule: "c1", new_rule: "A reservation is kept for 20 minutes." }), finish("The second.")],
+      () => [cases({ rule: "c1.2", result: "not_tried", saw: "It may not be." }, { rule: "c1.3", result: "not_tried", saw: "It takes too long." }), finish("The third.")],
+    ], MOST_USED);
+    assert.match(after(3), /Not finished\. [^]*Not tried yet: c1\.2 \(the site says\) "A group may reserve up to 6 seats\."; c1\.3 \(the site says\) "A reservation is kept for 20 minutes\."\./);
+    assert.deepEqual([outcome.turns, outcome.summary], [4, "The third."]);
+  });
+
+  test("where the case and finish come in one reply it is asked for in full once, and finish asks again after that", async () => {
+    const { outcome, told: all, after } = await play([RESERVING], [
+      (turn) => [cases(...seenAlready("c1", turn, { from: "site" })), answer("c1"), finish("The first.")],
+      () => [cases(toTry("c1.1", "Look again.", { result: "not_tried", saw: "No need." })), finish("The second.")],
+      () => [cases(toTry("c1.1", "Look once more.", { result: "not_tried", saw: "No need." })), finish("The third.")],
+    ], MOST_USED);
+    assert.match(after(1), /Not finished\. First do what you were asked above of c1\. /);
+    assert.deepEqual(all().map(askedOf), [[], ["c1"], ["c1"]]);
+    assert.deepEqual([outcome.turns, outcome.summary], [3, "The third."]);
   });
 
   test("two items are asked for the site's rules in one sentence, and one that has them by finish is not named again", async () => {
@@ -394,6 +425,12 @@ describe("what a test tries of each item", () => {
     const parts = new Map<string, string[]>();
     for (const turn of driver.turns) parts.set(/Your part of it is the one on phone/.test(words(turn.messages[0]!)) ? "phone" : "desktop", turn.messages.filter((one) => one.role === "user").flatMap((one) => askedOf(words(one))));
     assert.deepEqual([...parts].sort(), [["desktop", ["c1", "c1"]], ["phone", ["c1", "c1"]]]);
+    // The harder cases are for the first device alone.
+    for (const turn of driver.turns.filter(({ messages }) => askedOf(words(messages.at(-1)!)).length > 0)) {
+      const onPhone = /Your part of it is the one on phone/.test(words(turn.messages[0]!));
+      assert.equal(/Then try each by itself: at a limit/.test(words(turn.messages.at(-1)!)), !onPhone);
+      assert.equal(/Then try each by itself\. Do only/.test(words(turn.messages.at(-1)!)), onPhone);
+    }
   });
 
   test("finish waits three times at most, and again only where something was settled since", async () => {

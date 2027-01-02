@@ -742,8 +742,10 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
 - **The site's own rules are asked for.** An item that points to rules on a page ("as the help page says") is read as
   one rule, and a case or two of that would settle it, however many rules the page states. So where a case rests on what
   the site says and no rule of the site's is written down for its item, the answer to the list asks for them: each thing
-  the site says there as a rule of its own, and each tried by itself. That is said once of an item as the case is
-  written down, and once more at finish, as one of the three times it waits. What the page says is the agent's to read:
+  the site says there as a rule of its own, and each tried by itself, as far as the instructions do not rule it out. That
+  is said once of an item as the case is written down, and once more at finish, as one of the three times it waits. A
+  rule that is added counts as going on, so finish waits for it to be tried or closed. In a shared test the part that is
+  not on the first device is not asked to try limits. What the page says is the agent's to read:
   code knows that none is written down, and not how many there are. Where its rules say all of it already, it goes on.
 - **Finish waits for it.** After everything else it waits for, finish names the rules nobody has tried, the cases
   still open, the rules tried in one case with no reason given for leaving it at that, the problems no finding is
