@@ -12,10 +12,8 @@ import type { BriefDraft } from "../src/agent/brief.ts";
 import { AgentBrowser, MEMBERS } from "../src/agent/browser.ts";
 import { type AgentOutcome, runAgent } from "../src/agent/core.ts";
 import { type Pictures, picturesOff } from "../src/agent/pictures.ts";
-import { Pages } from "../src/agent/pages.ts";
-import { type Measured, measureBefore, measuredIn, watch } from "../src/agent/probes.ts";
-import { type AgentSection, agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { type Speed, speedMeasured, speedOff } from "../src/agent/speed.ts";
+import { measureBefore, watch } from "../src/agent/probes.ts";
+import { type Speed, speedOff } from "../src/agent/speed.ts";
 import { MOST_OF_A_NOTE, MOST_OF_NOTED, Told } from "../src/agent/told.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
@@ -32,8 +30,6 @@ const go = (url: string) => use("navigate", { url });
 const press = (x: number, y: number) => use("left_click", { target: { type: "coordinate", x, y } });
 const answer = (status = "could_not_tell", more: Block = {}) => use("update_checklist", { items: [{ id: "c1", status, note: "Looked at the pages.", ...more }] });
 const finish = () => use("finish", { summary: "Done." });
-/** What was tried of the item, in the views named: an answer that it holds stands on that. */
-const tried = (...views: number[]) => use("update_cases", { cases: [...[0, 1, 2].map((at) => ({ rule: "c1", try: `Look ${at + 1} at the pages.`, expect: "It is as asked.", from: "instructions", result: "as_expected", saw: "It is.", view: views[at % views.length] })), { rule: "c1", result: "no_more_needed", saw: "It was looked at throughout." }] });
 const textsIn = (value: unknown): string[] =>
   Array.isArray(value) ? value.flatMap(textsIn) : value && typeof value === "object" ? [...((value as Block).type === "text" ? [String((value as Block).text)] : []), ...textsIn((value as Block).content)] : [];
 /** The words of the last message the model was given, in its parts. */
@@ -49,14 +45,14 @@ class Scripted implements Driver {
   readonly live = true;
   /** What the model was told, turn by turn. */
   readonly told: string[][] = [];
-  constructor(private readonly script: Line[], private readonly brief: Partial<BriefDraft>, private readonly longFrom: number, private readonly last: (first: string) => Block[]) {}
+  constructor(private readonly script: Line[], private readonly brief: Partial<BriefDraft>, private readonly longFrom: number) {}
   async task<T>(job: TaskJob<T>): Promise<T> {
     return job.schema.parse({ summary: "Look at the pages", checks: [{ text: "Report any problem.", kind: "report" }], stayOnStartPage: false, noFormSubmission: false, noLookups: false, devices: [], cookies: [], cleanEach: false, otherLimits: [], wantsScreenshots: false, unclear: [], ...this.brief });
   }
   async session(): Promise<undefined> { throw new Error("no"); }
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
     this.told.push(partsOf(turn));
-    const next = this.script.shift() ?? this.last(JSON.stringify(turn.messages[0]));
+    const next = this.script.shift() ?? [answer(), finish()];
     const content = typeof next === "function" ? await next() : next;
     const tokens = this.told.length >= this.longFrom ? LONG : 10_000;
     return { id: "msg", type: "message", role: "assistant", model: "scripted", content, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: tokens, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
@@ -88,6 +84,8 @@ const squeezed = (file: string, name = "A pan") => `<img src="${file}" alt="${na
 const LOGO = squeezed("/logo.png", "The maker");
 /** A script that keeps the page busy for so long. */
 const busy = (ms: number) => `{ const from = performance.now(); while (performance.now() - from < ${ms}); }`;
+/** A picture that is written into the page, so that it has no address. */
+const DOT = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const RESTLESS = `<script>let odd = false; setTimeout(() => setInterval(() => history.replaceState({}, "", (odd = !odd) ? "/restless/odd" : "/restless/even"), 4), 1_000)</script>`;
 /** An address that would be cut in the middle of `KEPT` where it was cut before secrets are taken out. */
 const pad = (most: number) => "p".repeat(most - KEPT.length / 2);
@@ -104,14 +102,12 @@ const PAGES: Record<string, string> = {
   "/secret": html(`<label>Password <input type="password" value="${KEPT}"></label><section><h2>${KEPT}</h2>${squeezed(`/wide.png?q=${KEPT}`, KEPT)}${squeezed(`/wide.png?${pad(68)}${KEPT}`, `${pad(60)}${KEPT}`)}<img src="/heavy.png?${pad(28)}${KEPT}" alt="${pad(35)}${KEPT}" width="200" height="100"></section>`),
   // Filled in by the page itself only once the step before it is over.
   "/secret/later": html(`<label>Password <input type="password" id="field"></label>${squeezed(`/wide.png?q=${KEPT}`, KEPT)}<script>setTimeout(() => { document.getElementById("field").value = "${KEPT}"; }, 2500)</script>`),
-  "/broken": html(`<p>Words.</p><img src="/missing.png" alt="A pan that is gone" width="200" height="100">`),
   // Written into the page and with no name: each is known only by what the page says around it.
-  "/nameless": html(Array.from({ length: 120 }, (_, one) => `<section><h2>Shelf ${one}</h2><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width="60" height="60"></section>`).join("")),
+  "/nameless": html(Array.from({ length: 120 }, (_, one) => `<section><h2>Shelf ${one}</h2><img src="${DOT}" width="60" height="60"></section>`).join("")),
+  // As many, and after them one that is squeezed as well.
+  "/nameless/squeezed": html(`${Array.from({ length: 60 }, (_, one) => `<section><h2>Shelf ${one}</h2><img src="${DOT}" width="60" height="60"></section>`).join("")}<section><h2>Last</h2>${squeezed(`data:image/png;base64,${png(400, 200).toString("base64")}`, "A squeezed pan")}</section>`),
   // From a second after it was opened it changes its own address all the time: also while it is measured.
   "/restless": html(`${LOGO}${RESTLESS}`),
-  "/restless/well": html(`<img src="/wide.png?w" alt="A pan" width="200" height="100">${RESTLESS}`),
-  // One that is asked for only once it is scrolled near, which it never is.
-  "/lazy": html(`<p>Words.</p><div style="height:9000px"></div><img src="/wide.png?lazy" loading="lazy" alt="Far down" width="200" height="100">`),
   // Busy for three seconds once it has been open for two and a half: nothing is read from it meanwhile.
   "/stuck": html(`${LOGO}<script>setTimeout(() => ${busy(3_000)}, 2_500)</script>`),
   "/moves": html(`<div id="top"></div><section style="height:500px;background:#eee"><h2>Below</h2></section><script>setTimeout(() => { document.getElementById("top").style.height = "300px"; }, 300)</script>`),
@@ -132,7 +128,6 @@ before(async () => {
     if (searchParams.get("after") === "never") return;
     const send = (type: string, body: string | Buffer, status = 200) => void response.writeHead(status, { "content-type": type }).end(body);
     if (PAGES[pathname] !== undefined) return send("text/html; charset=utf-8", PAGES[pathname]);
-    if (pathname === "/cut-off") return void request.socket.destroy();
     if (pathname === "/heavy.png") return send("image/png", png(1200, 600, 700_000));
     if (pathname === "/wide.png" || pathname === "/logo.png") return send("image/png", png(400, 200));
     return send("text/html", "Not found", 404);
@@ -143,18 +138,12 @@ before(async () => {
 after(async () => { site.closeAllConnections(); await new Promise<void>((resolve) => site.close(() => resolve())); });
 
 /** A test of these steps, a turn each. `told[n]`: what the agent was told once its nth turn was over, and at 0 what it began with. */
-async function played(
-  startPath: string,
-  script: Line[],
-  { brief = {}, longFrom = Infinity, last = () => [answer(), finish()], browsers = 1 }: { brief?: Partial<BriefDraft>; longFrom?: number; last?: (first: string) => Block[]; browsers?: number } = {},
-): Promise<{ told: string[][]; outcome: AgentOutcome; section: AgentSection; report: string }> {
-  const driver = new Scripted(script, brief, longFrom, last);
+async function played(startPath: string, script: Line[], { brief = {}, longFrom = Infinity }: { brief?: Partial<BriefDraft>; longFrom?: number } = {}): Promise<{ told: string[][]; outcome: AgentOutcome }> {
+  const driver = new Scripted(script, brief, longFrom);
   const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath });
-  const [budget, outDir] = [new Budget(DEFAULT_LIMITS, DEFAULT_PRICES), await mkdtemp(path.join(tmpdir(), "agent-told-"))];
-  const outcome = await runAgent({ instructions: "Report any problem.", manifest, budget, outDir, driver, browsers });
+  const outcome = await runAgent({ instructions: "Report any problem.", manifest, budget: new Budget(DEFAULT_LIMITS, DEFAULT_PRICES), outDir: await mkdtemp(path.join(tmpdir(), "agent-told-")), driver });
   assert.equal(outcome.stopped, undefined);
-  const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir });
-  return { told: driver.told, outcome, section: report.agent, report: renderAgentReport(report) };
+  return { told: driver.told, outcome };
 }
 const BEGINS = "[Measured by code on ";
 /** The notes among what the agent was told after a turn. */
@@ -211,9 +200,8 @@ describe("what the agent is told of a page it leaves without calling inspect", (
 
   test("what moved on one device is told again on another, where it moves by itself as well", async () => {
     const both = { devices: [{ kind: "desktop" as const, width: null, height: null, model: null }, { kind: "phone" as const, width: null, height: null, model: null }] };
-    const { told, section } = await played("/moves", [later(1.5, use("fresh_session", { reason: "The phone.", device: "d2" })), later(1.5, go("/well")), [wait(0.3)]], { brief: both });
+    const { told } = await played("/moves", [later(1.5, use("fresh_session", { reason: "The phone.", device: "d2" })), later(1.5, go("/well")), [wait(0.3)]], { brief: both });
     assert.deepEqual(told.flatMap(notesIn).map((note) => /^\[Measured by code on ([^,]+),[^]*\n- (Moved by itself)/.exec(note)!.slice(1)), [['"/moves" on d1', "Moved by itself"], ['"/moves" on d2', "Moved by itself"]]);
-    assert.deepEqual(section.pages!.map(({ movement }) => movement), [1, 1]);
   });
 
   test("of many pictures that only their place tells apart no more than fifty are named, and the note says that there are more", async () => {
@@ -221,12 +209,13 @@ describe("what the agent is told of a page it leaves without calling inspect", (
     assert.match(notesIn(told[1])[0]!, /\n- at least 50 pictures with no description, such as "img in 'Shelf 0'"\.\]$/);
   });
 
-  test("a page that goes on to another address while it is measured is not told of, and does not count as measured", async () => {
-    for (const page of ["/restless", "/restless/well"]) {
-      const { told, section } = await played(page, [later(1.5, go("/plain")), [wait(0.3)]]);
-      assert.deepEqual(counts(told), []);
-      assert.deepEqual(section.pages!.map(({ opened, pictures }) => [opened, pictures]), [[4, 1]], "the last page alone");
-    }
+  test("many pictures of one kind that only their place tells apart leave room for one of another", async () => {
+    const { told } = await played("/nameless/squeezed", [[go("/well")]]);
+    assert.match(notesIn(told[1])[0]!, /\n- 1 picture out of its own shape: "img 'A squeezed pan' in 'Last'"[^\n]*\n- at least 50 pictures with no description/);
+  });
+
+  test("a page that goes on to another address while it is measured is not told of", async () => {
+    assert.deepEqual(counts((await played("/restless", [later(1.5, go("/plain")), [wait(0.3)]])).told), []);
   });
 
   test("nothing is measured while the window is on another website", async () => {
@@ -241,9 +230,7 @@ describe("what the agent is told of a page it leaves without calling inspect", (
       return run.apply(this, given);
     };
     try {
-      const { told, section } = await played("/off", [async () => ((away = true), [go("/well")]), [wait(0.3)]]);
-      assert.deepEqual(counts(told), []);
-      assert.equal(section.pages![0]!.pictures, 1, "the second page alone");
+      assert.deepEqual(counts((await played("/off", [async () => ((away = true), [go("/well")]), [wait(0.3)]])).told), []);
     } finally {
       Object.assign(AgentBrowser.prototype, { onSite, run });
     }
@@ -368,10 +355,6 @@ describe("the words of a note", () => {
     const pressed = { count: 9, slow: 2, some: 1, unsure: 1, full: false, list: [{ ms: 900, own: 800, key: true, what: "input" }, { ms: 700, own: 600, key: false, what: "" }], ids: [5_000, 3_000] };
     assert.deepEqual(told({ first: 3_000, moved: undefined, pressed }), ['2 presses or keys took over 500 ms by the page\'s own work (on this run\'s machine), the slowest 900 ms after a key in "input".']);
     assert.deepEqual(speedOff({ now: "soon" }, { scrub, refused: () => 0, device: "d1" }), []);
-    // The same says whether it was judged at all, for the count of pages.
-    const counted = (more: Partial<Speed>) => speedMeasured({ ...quiet, ...more }).movement;
-    assert.deepEqual([counted({}), counted({ moved: { score: 0, full: false, list: [] } })], [true, true]);
-    for (const more of [{ coming: true }, { first: 200 }, { elsewhere: true }, { moved: undefined }, { now: 2_000, moved: { score: 0, full: false, list: [] } }, { moved: { score: 0, full: true, list: [] } }]) assert.equal(counted(more), false, JSON.stringify(more));
   });
 
   test("what is known of a picture or a page is short, whatever the page calls it", () => {
@@ -387,17 +370,17 @@ describe("the words of a note", () => {
     const told = new Told();
     const found = (name: string, words = "w".repeat(600)) => told.found({ page: () => `"/${name}"`, off: [{ kind: "shape", ids: [name], line: () => `1 picture of ${name} ${words}.` }], inspected: false });
     ["first", "second", "third"].forEach((name) => found(name));
-    told.news(false, 7);
+    told.news(false);
     assert.doesNotMatch(told.again((words) => words).join("\n"), /of first/);
-    assert.deepEqual(["first", "second", "third"].map((name) => told.wasTold(`shape ${name}`, 8)), [false, true, true]);
-    ["first", "second"].forEach((name) => found(name));
-    assert.deepEqual(told.news(true, 8).map((note) => /picture of (\w+)/.exec(note)![1]), ["first"]);
+    ["first", "second", "third"].forEach((name) => found(name));
+    assert.deepEqual(told.news(true).map((note) => /picture of (\w+)/.exec(note)![1]), ["first"]);
     // What was told in a turn before stays told, whether or not there is room for it again.
     found("fourth");
     found("fifth");
-    told.news(false, 9);
-    told.again((words) => words);
-    assert.equal(told.wasTold("shape second", 10), true);
+    told.news(false);
+    assert.doesNotMatch(told.again((words) => words).join("\n"), /of (?:first|second|third)/);
+    ["first", "second", "third", "fourth", "fifth"].forEach((name) => found(name));
+    assert.deepEqual(told.news(true), []);
   });
 
   test("what there is no room for is counted and stays untold, and all that was told is told again within its own room, the latest first to be kept", () => {
@@ -439,130 +422,5 @@ describe("a conversation that begins anew", () => {
   test("what inspect found in the turn before it was shown to nobody, and is told there", async () => {
     const { told } = await played("/logo/one", [[look()], [look()], [use("inspect")]], { longFrom: 2 });
     assert.match(told[3]!.join("\n"), /\nOn "\/logo\/one":\n- 1 picture out of its own shape: "img 'The maker'"/);
-  });
-});
-
-describe("on how many pages code measured what an answer may rest on", () => {
-  const device = (kind: "desktop" | "phone") => ({ kind, width: null, height: null, model: null });
-  const both = { devices: [device("desktop"), device("phone")] };
-  const line = (report: string): string => report.split("\n").find((one) => one.startsWith("| c1 |"))!;
-
-  test("the pages are counted for each device, and not one that was not measured, or where something was found and never told", async () => {
-    const { section, report, told } = await played("/well", [
-      // Watched for long enough to be held against the limit of what moves, as no other page here is.
-      later(2.7, go("/off#offers")), later(0.3, go("/answers")), [press(100, 80), wait(0.5)],
-      [use("fresh_session", { reason: "The phone.", device: "d2" })],
-      later(0.3, go("/logo/one")), [tried(1, 7), answer("holds", { views: [1, 7], measured: ["pictures", "presses"] }), finish()],
-      // Finish waited once, as the test was short. What this turn finds on the page it leaves comes with no reply after it, and the page it ends on is measured by nothing.
-      later(0.3, go("/plain"), finish()),
-    ], { brief: both });
-    assert.match(told.at(-1)!.join("\n"), /Not finished\./);
-    assert.equal(told.flat().join("\n").includes("The maker"), false);
-    assert.deepEqual(section.pages, [
-      { device: "d1", opened: 3, pictures: 3, movement: 1, presses: 1 },
-      { device: "d2", opened: 3, pictures: 1, movement: 0, presses: 0 },
-    ]);
-    assert.deepEqual(section.checks[0]!.measured, ["pictures", "presses"]);
-    assert.match(line(report), / Pictures measured on 3 of the 3 pages opened on desktop, and on 1 of 3 on phone\. Presses timed on 1 of the 3 pages opened on desktop, and on 0 of 3 on phone\. \|$/);
-    assert.doesNotMatch(JSON.stringify([section.pages, section.checks[0]!.measured]), /\/|well|logo/);
-  });
-
-  test("what inspect measures counts as well, and with one device none is named", async () => {
-    const { section, report } = await played("/off", [[use("inspect")], [tried(1), answer("holds", { measured: ["pictures"] }), finish()]]);
-    assert.deepEqual(section.pages, [{ device: "d1", opened: 1, pictures: 1, movement: 0, presses: 0 }]);
-    assert.match(line(report), / Pictures measured on 1 of the 1 page opened\. \|$/);
-    // Called in the last reply of all, it told nobody of what is off there.
-    assert.equal((await played("/off", [[tried(1), answer()], [use("inspect"), finish()]])).section.pages![0]!.pictures, 0);
-  });
-
-  test("a page whose pictures are still on their way, or are only asked for once they are near, does not count as measured for them", async () => {
-    for (const page of ["/moves/loading", "/lazy"]) assert.equal((await played(page, [[go("/plain")]])).section.pages![0]!.pictures, 0, page);
-  });
-
-  test("a page with a picture that did not load counts as measured for its pictures only where inspect told of it", async () => {
-    assert.equal((await played("/broken", [later(0.3, go("/plain")), [wait(0.3)]])).section.pages![0]!.pictures, 1, "the second page alone");
-    const { told, section } = await played("/broken", [later(0.3, use("inspect")), [go("/plain")], [wait(0.3)]]);
-    assert.match(told[1]!.join("\n"), /A pan that is gone/);
-    assert.equal(section.pages![0]!.pictures, 2);
-  });
-
-  test("the pictures of a page count as measured only where every one of them was looked at", () => {
-    const pictured = (whole: boolean) => ({ count: 1, whole, shape: { judged: 0, off: 0, list: [], left: {} }, weight: { judged: 0, off: 0, list: [], left: {} }, description: { judged: 0, off: 0, list: [], left: {} }, took: { slow: 0, list: [], unknown: 0 }, page: "1 /", large: [] }) satisfies Pictures;
-    const page = (whole: boolean) => ({ pictures: [], backgrounds: [], lazy: 0, pictured: pictured(whole), timed: undefined }) as unknown as Measured;
-    assert.deepEqual([true, false].map((whole) => measuredIn(page(whole), false).pictures), [true, false]);
-    const background = { ...page(true), backgrounds: [{ what: "div", address: "/gone.png", place: { top: 0, left: 0, width: 9, height: 9 } }] };
-    assert.deepEqual([false, true].map((inspected) => measuredIn(background, inspected).pictures), [false, true]);
-  });
-
-  test("the browser's own page, where an address did not open, is no page of the website", async () => {
-    const { section } = await played("/well", [later(0.3, go("/cut-off")), [wait(0.3)], [go("/plain")]]);
-    assert.deepEqual(section.pages, [{ device: "d1", opened: 2, pictures: 1, movement: 0, presses: 0 }]);
-  });
-
-  test("a press counts for the page it was made on, where the page changes its address without a new load", async () => {
-    const { section } = await played("/changes", [later(2.7, press(100, 60)), later(0.3, go("/plain"))]);
-    assert.deepEqual(section.pages, [{ device: "d1", opened: 3, pictures: 2, movement: 1, presses: 1 }]);
-  });
-
-  test("of what an answer is said to rest on only the three are kept, and nothing else in it fails the call", async () => {
-    const kept = async (...answers: [status: string, more: Block][]) => {
-      const { outcome, told, report } = await played("/plain", [answers.map(([status, more]) => answer(status, more))], { last: () => [finish()] });
-      assert.match(told[1]!.join("\n"), /Recorded\./);
-      assert.doesNotMatch(told[1]!.join("\n"), /Invalid input/);
-      return { measured: outcome.checks[0]!.measured, line: line(report) };
-    };
-    assert.deepEqual((await kept(["holds", { measured: ["presses", "colour", 3, null, "pictures", "presses"] }])).measured, ["pictures", "presses"]);
-    for (const measured of ["pictures", null, { pictures: true }, ["Pictures"], []]) assert.equal((await kept(["holds", { measured }])).measured, undefined, JSON.stringify(measured));
-    // The same answer given again keeps it where it says nothing of it. Another one is of what it is given with.
-    assert.deepEqual((await kept(["holds", { measured: ["movement"] }], ["holds", {}])).measured, ["movement"]);
-    assert.equal((await kept(["holds", { measured: ["movement"] }], ["holds", { measured: [] }])).measured, undefined);
-    const other = await kept(["holds", { measured: ["movement"] }], ["could_not_tell", {}]);
-    assert.equal(other.measured, undefined);
-    // It is said of an answer that holds alone.
-    assert.doesNotMatch((await kept(["could_not_tell", { measured: ["pictures"] }])).line, /measured on/);
-  });
-
-  test("a test that several browsers share says neither", async () => {
-    /** A call as the part that is asked makes it: of the item it was given. */
-    const ofItsOwn = (first: string, call: Block): Block => (first.includes("- c2 [") ? JSON.parse(JSON.stringify(call).replaceAll('"c1"', '"c2"')) : call);
-    // Each item is asked for on one device, so that the answer of one part is the answer of the test.
-    const checks = both.devices.map(({ kind }, at) => ({ text: `The pans are there on the ${kind}.`, kind: "verify", devices: [{ position: at + 1, kind }], cookies: [] }));
-    const { outcome, section, report } = await played("/well", [], { brief: { ...both, checks } as unknown as Partial<BriefDraft>, browsers: 2, last: (first) => [tried(1), answer("holds", { measured: ["pictures"] }), finish()].map((call) => ofItsOwn(first, call)) });
-    assert.equal(outcome.browsers, 2);
-    assert.equal(section.checks[0]!.status, "holds");
-    assert.equal("pages" in section, false);
-    assert.equal("measured" in section.checks[0]!, false);
-    assert.doesNotMatch(report, /measured on/);
-  });
-
-  test("what the agent was told of counts as told only once it replied after that, as it does not where the test was cut off there", () => {
-    const told = new Told();
-    told.found({ page: () => '"/off"', off: [{ kind: "shape", ids: ["/wide.png"], line: () => "1 picture out of its own shape" }], inspected: false });
-    assert.equal(told.news(true, 3).length, 1);
-    assert.deepEqual([3, 4].map((replies) => told.wasTold("shape /wide.png", replies)), [false, true]);
-    assert.equal(told.wasTold("shape /other.png", 4), false);
-  });
-
-  test("a press is of the page the window was on as it was made, and of none where that is not known", () => {
-    const pages = new Pages();
-    const look = (path: string, document: string, presses: number, elsewhere: boolean): number => {
-      pages.looked("d1", `https://site.test${path}`, document, { pictures: false, movement: false, presses, elsewhere }, []);
-      return pages.counts(() => true)[0]!.presses;
-    };
-    // Pressed on the first page, which took the window to the second without a new load. Then pressed on the second as well.
-    assert.deepEqual([look("/one", "1", 1, false), look("/two", "1", 1, true), look("/two", "1", 2, true)], [1, 1, 2]);
-    // Opened anew, and at another address by the first look at it.
-    assert.equal(look("/three", "2", 1, true), 2);
-  });
-
-  test("past as many addresses as are kept the count is left out, of that device alone", () => {
-    const pages = new Pages();
-    for (let one = 0; one < 500; one++) pages.on("d1", `https://site.test/p?${one}#part`);
-    pages.on("d1", "https://site.test/p?7#another");
-    pages.on("d2", "https://site.test/");
-    const counts = () => pages.counts(() => true).map(({ device, opened }) => [device, opened]);
-    assert.deepEqual(counts(), [["d1", 500], ["d2", 1]]);
-    pages.on("d1", "https://site.test/one-more");
-    assert.deepEqual(counts(), [["d2", 1]]);
   });
 });

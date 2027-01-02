@@ -46,7 +46,7 @@ const REASONS = Object.keys(LEFT) as (keyof typeof LEFT)[];
 const Num = z.number().finite();
 const Size = z.tuple([Num, Num]);
 const Left = z.partialRecord(z.enum(REASONS), Num);
-/** All that are off, each by what it is known by on every page: its address without its fragment, or what it is called where none is told, and no more than `MOST_CALLED` of those. Never shown. */
+/** All that are off, each by what it is known by on every page: its address without its fragment, or what it is called where none is told, and no more than `MOST_CALLED` of those in a kind. Never shown. */
 const Ids = z.array(z.string().max(5_000)).max(2_000).optional();
 /** `what`: what the page is said to say of it, two of its texts at most, uncut (`told` in `probes.ts`). `address`: of the web, whole, or `TOO_LONG`; none where it is written into the page. */
 const Picture = z.object({ what: z.string().max(5_000), address: z.string().max(2_000), place: z.object({ top: Num, left: Num, width: Num, height: Num }) });
@@ -116,10 +116,10 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     return { what: `${nameOf(element)}${whereOf(element)}`, address: !/^https?:/i.test(address) ? "" : address.length <= 2_000 ? address : "too long", place: placeOf(element.getBoundingClientRect()) };
   };
 
-  /** What a picture is known by (`Ids`), as `idOf` outside the page has it. To read what one is called takes long on a large page: past `MOST_CALLED` of them it is not read, and nothing is given. */
+  /** What a picture is known by (`Ids`), as `idOf` outside the page has it. To read what one is called takes long on a large page: past `MOST_CALLED` of them in a `kind` it is not read, and nothing is given. */
   const MOST_CALLED = 50;
-  let called = 0;
-  const idOf = (element: Element, address = addressOf(element).split("#", 1)[0]!): string[] => (/^https?:/i.test(address) && address.length <= 2_000 ? [address] : ++called > MOST_CALLED ? [] : [`${nameOf(element)}${whereOf(element)}`]);
+  const called: Record<string, number> = {};
+  const idOf = (element: Element, kind: string, address = addressOf(element).split("#", 1)[0]!): string[] => (/^https?:/i.test(address) && address.length <= 2_000 ? [address] : (called[kind] = (called[kind] ?? 0) + 1) > MOST_CALLED ? [] : [`${nameOf(element)}${whereOf(element)}`]);
 
   /** Whether words are a file's name and nothing more: they end as one does, or the file's own name begins with them and they read as one that a camera or a program gave. */
   const isFileName = (words: string, address: string): boolean => {
@@ -198,7 +198,7 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
       const wrong = undescribed(element, address);
       if (wrong) {
         description.off += 1;
-        ids.description.push(...idOf(element));
+        ids.description.push(...idOf(element, "description"));
         if (description.list.length < LISTED) description.list.push({ ...pictureOf(element), byFile: wrong === "by file" });
       }
     }
@@ -244,7 +244,7 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
     else {
       shape.judged += 1;
       shape.off += 1;
-      ids.shape.push(...idOf(image));
+      ids.shape.push(...idOf(image, "shape"));
       if (shape.list.length < LISTED) {
         const by = scaledBy(image);
         shape.list.push({ ...pictureOf(image), drawn: [drawn[0] * by, drawn[1] * by], ...size, high: own * by });
@@ -267,12 +267,12 @@ export const measurePictures = ({ nameOf, whereOf, placeOf, shownAt }: Hands, br
 
   const heavy = Array.from(weighty, ([address, one]) => ({ address, ...one, ...known.get(address)! })).filter((one) => one.bytes > one.room * dots * BYTES_A_DOT).sort((one, other) => other.bytes - one.bytes);
   weight.off = heavy.length;
-  weight.ids = heavy.flatMap(({ image }) => idOf(image));
+  weight.ids = heavy.flatMap(({ image }) => idOf(image, "weight"));
   weight.list = heavy.slice(0, LISTED).map(({ image, drawn, file, bytes, kind }) => ({ ...pictureOf(image), drawn, ...file, bytes, mayMove: kind === "may move" }));
   const timed = Array.from(came, ([address, image]) => ({ image, seconds: asked.get(address) }));
   const slow = timed.flatMap(({ image, seconds }) => (seconds !== undefined && seconds > LONG ? [{ image, seconds }] : [])).sort((one, other) => other.seconds - one.seconds);
   const unknown = timed.filter(({ seconds }) => seconds === undefined).length;
-  const took: Pictures["took"] = { slow: slow.length, list: slow.slice(0, NAMED).map(({ image, seconds }) => ({ ...pictureOf(image), seconds })), unknown, ids: slow.flatMap(({ image }) => idOf(image)) };
+  const took: Pictures["took"] = { slow: slow.length, list: slow.slice(0, NAMED).map(({ image, seconds }) => ({ ...pictureOf(image), seconds })), unknown, ids: slow.flatMap(({ image }) => idOf(image, "took")) };
 
   /** When a picture was asked for and when it had come. One that a script fetched is shown by an address of its own: it is the first that any script fetched, or a later one. */
   const cameBy = (address: string): { from: number; to: number } | undefined => {
@@ -335,9 +335,6 @@ export function noLongerShown(measured: unknown, seen: Map<string, { page: strin
 type One = z.infer<typeof Picture>;
 const untold = ({ address }: One): boolean => address === "" || address === TOO_LONG;
 const idOf = (one: One): string => knownBy(untold(one) ? one.what : one.address.split("#", 1)[0]!);
-
-/** Whether every picture of the page was looked at. */
-export const picturesWhole = (measured: unknown): boolean => PicturesRead.safeParse(measured).data?.whole === true;
 
 /** What is off among them, a kind each, for an agent that did not call `inspect` (`told.ts`): the same measurement, by the same rules. `scrub` and `named` are as in `picturesWords`, cut to a length. */
 export function picturesOff(measured: unknown, { scrub, named }: { scrub: (words: string, most: number) => string; named: (address: string, most: number) => string }): Off[] {

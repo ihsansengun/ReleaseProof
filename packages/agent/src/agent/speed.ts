@@ -6,7 +6,6 @@
 import type { Page } from "playwright";
 import { z } from "zod";
 import type { Hands } from "./pictures.ts";
-import type { Measurement } from "./pages.ts";
 import type { Place } from "./probes.ts";
 import { knownBy, type Off } from "./told.ts";
 
@@ -183,14 +182,6 @@ function judged({ now, first, loaded, coming, moved }: Speed): { missing: boolea
 }
 const thing = (what: string | undefined, scrub: (words: string) => string): string =>
   what === undefined ? "something gone from the page since, or inside a component" : what === "" ? "something whose name cannot be read" : what === "all" ? "the whole page" : scrub(what);
-
-/** Whether what moved was held against its limit at the address the page has now, and how many presses and keys the browser counted. */
-export function speedMeasured(measured: unknown): Omit<Measurement, "pictures"> {
-  const read = SpeedRead.safeParse(measured).data;
-  if (!read) return { movement: false, presses: 0, elsewhere: false };
-  const { waiting, early, brief, over } = judged(read);
-  return { movement: read.moved !== undefined && !waiting && !early && !read.elsewhere && (over || (!brief && !read.moved.full)), presses: read.pressed?.count ?? 0, elsewhere: read.elsewhere };
-}
 
 /** What is off in it, a kind each, for an agent that did not call `inspect` (`told.ts`): by the same rules. `scrub` and `refused` are as in `speedWords`. `device`: which it was seen on, for what moves on one may not on another. */
 export function speedOff(measured: unknown, { scrub, refused, device }: { scrub: (words: string, most: number) => string; refused: (from: number, until: number, address: string) => number; device: string }): Off[] {

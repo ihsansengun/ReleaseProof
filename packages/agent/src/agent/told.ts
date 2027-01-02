@@ -25,27 +25,23 @@ const TEXTS = [80, 40];
 
 /** What the agent was told of what code found, in all browser sessions of a test. */
 export class Told {
-  /** What it was told of, by kind and id, each with the turn that ended with it. */
-  private readonly told = new Map<string, number>();
-  private turn = 0;
+  private readonly told = new Set<string>();
   /** What was found since the agent was last told. */
   private looks: Look[] = [];
-  /** The notes so far, for an agent that has forgotten them: each with the turn it is of, and with what it tells of. */
-  private readonly notes: { said: string; turn: number; found: string[] }[] = [];
+  /** The notes so far, for an agent that has forgotten them, each with what it tells of; and how many there were before the last turn. */
+  private readonly notes: { said: string; found: string[] }[] = [];
+  private before = 0;
 
   found(look: Look): void {
     this.looks.push(look);
   }
 
   private newsOf = ({ kind, ids }: Off): string[] => ids.filter((id) => !this.told.has(`${kind} ${id}`));
-  private tells = ({ kind, ids }: Off): void => ids.forEach((id) => this.told.set(`${kind} ${id}`, this.turn));
+  private tells = ({ kind, ids }: Off): void => ids.forEach((id) => this.told.add(`${kind} ${id}`));
 
-  /** Whether the agent was told of it, and replied after that. `turns`: how many replies it gave. */
-  wasTold = (found: string, turns: number): boolean => (this.told.get(found) ?? Infinity) < turns;
-
-  /** What the agent is to be told at the end of a turn, a note a page. `answered`: it is given the answers to its calls as well, and with them what `inspect` found. `turn`: which it is. */
-  news(answered: boolean, turn = 0): string[] {
-    this.turn = turn;
+  /** What the agent is to be told at the end of a turn, a note a page. `answered`: it is given the answers to its calls as well, and with them what `inspect` found. */
+  news(answered: boolean): string[] {
+    this.before = this.notes.length;
     const looks = this.looks.splice(0);
     const given = (look: Look) => answered && look.inspected;
     looks.filter(given).forEach(({ off }) => off.forEach(this.tells));
@@ -71,7 +67,7 @@ export class Told {
     const said = [...lines.values(), ...rest(news.filter((one) => !lines.has(one)))].join("\n");
     const found = [...lines.keys()].flatMap((one) => this.newsOf(one).map((id) => `${one.kind} ${id}`));
     [...lines.keys()].forEach(this.tells);
-    this.notes.push({ said: `On ${where}:\n${said}`, turn: this.turn, found });
+    this.notes.push({ said: `On ${where}:\n${said}`, found });
     return `${head}\n${said}]`;
   }
 
@@ -86,7 +82,7 @@ export class Told {
       kept.unshift(note);
     }
     // A note of the turn that ended here is told nowhere else: where it has no room, what it tells of was told to nobody.
-    for (const { turn, found } of this.notes.slice(0, this.notes.length - kept.length)) if (turn === this.turn) for (const one of found) this.told.delete(one);
+    for (const { found } of this.notes.slice(this.before, Math.max(this.before, this.notes.length - kept.length))) for (const one of found) this.told.delete(one);
     return kept.length === 0 ? [] : [head, ...left(this.notes.length - kept.length), ...kept];
   }
 }
