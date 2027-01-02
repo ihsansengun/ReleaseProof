@@ -55,6 +55,9 @@ const READ: [instructions: string, startsAt: string, read: string[], left: strin
   ["Only look at www.rooms.example/rooms.", "/", ["www.rooms.example/rooms."], ["www.rooms.example/rooms"]],
   ["Only test https://rooms.example/#/rooms", "/", ["https://rooms.example/#/rooms"], ["https://rooms.example/#/rooms"]],
   ["Only look at the contact page.", "/rooms", ["the contact page"], ["the contact page"]],
+  // A page that is named together with the site is a page.
+  ["Only look at the contact page of the website. Do not navigate away.", "/", ["the contact page of the website"], ["the contact page of the website"]],
+  ["Only look at About this site and View all.", "/", ["About this site", "View all"], ["About this site", "View all"]],
   // The start page by another name or by its address is the other limit.
   ["On the rooms page, every room shows its size. Do not leave the page.", "/rooms", ["the rooms page"], []],
   ["Only look at the About us page.", "/en/about-us.html?from=mail", ["the About us page"], []],

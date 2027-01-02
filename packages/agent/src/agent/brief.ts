@@ -283,7 +283,7 @@ const [MOST_PAGES_KEPT_TO, MOST_OF_A_PAGE] = [20, 200];
 /** Of an evened name: the start page, by one of its usual names. */
 const STARTS_THERE = new RegExp(`^ (?:(?:the|this|that|our|your|my|its) )*(?:home|${START_PAGE}) $`);
 /** Of an evened name: the site, or its pages without a name. */
-const NO_PAGE = / (?:(?:the|this|our|your|whole|entire|full|web) )*(?:site|website|everything|anything|(?:any|every|each|all|all the|other|all other|any other) ?(?:pages?)?) $/;
+const NO_PAGE = /^ (?:(?:the|this|our|your|whole|entire|full|web) )*(?:site|website|everything|anything|(?:any|every|each|all|all the|other|all other|any other) ?(?:pages?)?) $/;
 /** An address, with its scheme or without: what begins with a slash, with "www.", or with a host and a slash. */
 const ADDRESS = /^(?:https?:\/\/\S+|\/\S*|www\.\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*)$/i;
 /** The page at an address, in one form: its path, without the name of an index file, and a route in the fragment (`browser.ts`, `routeOf`). */
@@ -306,7 +306,7 @@ export function pagesKeptTo(read: readonly string[], instructions: string, start
   const start = pageAt(startPath);
   const last = start === undefined ? " " : evened(decoded(start.split("/").at(-1)!).replace(/\.[a-z]+$/i, ""));
   const isStart = (words: string): boolean => (ADDRESS.test(words) ? pageAt(words) === start : STARTS_THERE.test(evened(words)) || (last.trim() !== "" && nameOf(words) === last));
-  const pages = [...new Set(read.map((words) => words.trim().replace(/[.,;:]+$/, "")).filter(Boolean))];
+  const pages = [...new Set(read.map((words) => words.trim().slice(0, 1_000).replace(/[.,;:]+$/, "")).filter(Boolean))];
   const named = pages.some((words) => !isStart(words) && nameOf(words).trim() !== "" && said.includes(nameOf(words)));
   return !named || pages.some((words) => !ADDRESS.test(words) && NO_PAGE.test(evened(words))) ? [] : pages.slice(0, MOST_PAGES_KEPT_TO).map((words) => cutTo(words, MOST_OF_A_PAGE));
 }
