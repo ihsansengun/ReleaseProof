@@ -126,7 +126,11 @@ const linking = (at: string, paths: readonly string[], more = ""): void => {
 };
 const numbered = (form: string, count: number): string[] => Array.from({ length: count }, (_, n) => `${form}${n + 1}`);
 linking("/tree", [...numbered("/leaf/", 35), ...numbered("/twig/", 25)]);
-linking("/wood", numbered("/trunk/", 200));
+linking("/wood", numbered("/trunk/", 600));
+linking("/three-lists", [...numbered("/leaf/", 35), ...numbered("/twig/", 25), ...numbered("/root/", 8)]);
+// Rows, each with what is done with it, named in another language, and a page that only changes its own address, many times.
+linking("/rows", [1, 2, 3, 4, 5].flatMap((n) => [`/row/${n}/supprimer`, `/row/${n}/modifier`]));
+linking("/restless", BOOKS, '<script>for (let n = 0; n < 150; n += 1) history.replaceState(null, "", "/restless/" + n); history.replaceState(null, "", "/restless");</script>');
 linking("/colours", ["red", "blue", "green", "grey", "white", "black"].map((one) => `/filter/${one}`));
 // Each part of the guide links to all of them, itself too, and nothing else does.
 for (const at of numbered("/part/", 5)) PAGES[at] = html("Part", `<main><h1>${at}</h1>${numbered("/part/", 5).map((to) => `<a href="${to}">Part</a>`).join(" ")}</main>`);
@@ -804,13 +808,19 @@ describe("what a test tries of each item", () => {
   });
 
   test("of a long list what was opened is counted wherever it stood, and no more of it is named than a reply can use", async () => {
-    const long = await play([ALL], [opens("/wood"), opens("/trunk/100", "/trunk/150", "/trunk/200"), ends]);
-    assert.match(long.after(3), /you have opened 3, and pages you have seen link to 60 others or more: [^.]*, and more\./);
+    const long = await play([ALL], [opens("/wood"), opens("/trunk/100", "/trunk/150", "/trunk/200", "/trunk/590"), ends]);
+    assert.match(long.after(3), /you have opened 4, and pages you have seen link to 60 others or more: [^.]*, and more\./);
     assert.deepEqual(namedIn(long.after(3)), numbered("/trunk/", 30));
     // The form it opened most of comes first, and 45 are named in all.
     const two = await play([ALL], [opens("/tree"), opens("/leaf/1", "/leaf/2", "/twig/1", "/twig/2", "/twig/3"), ends]);
     const told = [...two.after(3).matchAll(new RegExp(LIKE, "g"))].map((one) => [one[1], one[2], [...one[3]!.matchAll(/"([^"]*)"/g)].map((name) => name[1]!)]);
     assert.deepEqual(told, [["3", "22", numbered("/twig/", 25).slice(3)], ["2", "33", numbered("/leaf/", 25).slice(2)]]);
+    // One that there was no room for is told of the next time.
+    const three = await play([ALL], [opens("/three-lists"), opens("/leaf/1", "/leaf/2", "/twig/1", "/twig/2", "/twig/3", "/root/1", "/root/2"), ends, () => [finish("2")], () => [finish("3")]]);
+    assert.equal(like(three.told()).length, 2);
+    assert.doesNotMatch(like(three.told())[0]!, /"\/root\/3"/);
+    assert.deepEqual(namedIn(like(three.told())[1]!), numbered("/root/", 8).slice(2));
+    assert.equal(three.outcome.summary, "3");
   });
 
   test("pages with titles in another script are named whole, as many as a message may hold", async () => {
@@ -828,6 +838,18 @@ describe("what a test tries of each item", () => {
     assert.deepEqual(namedIn(after(3)), numbered("/room/", 6).slice(3));
     const typed = await play([{ text: "Report any problem.", kind: "report" }], [opens("/seek"), () => [use("left_click", { target: { type: "coordinate", x: 380, y: 320 } }), use("type", { text: "tea" })], () => [answer("c1"), finish()]]);
     assert.match(typed.after(3), /you have used in one way at most: a form on "\/seek"/);
+  });
+
+  test("a page that changes its own address many times takes no room from the pages that are opened", async () => {
+    const { after } = await play([ALL], [opens("/restless"), opens("/book/1", "/book/2"), ends]);
+    assert.deepEqual(LIKE.exec(after(3))?.slice(1, 3), ["2", "7"]);
+    assert.match(after(3), /You have opened [3-5] pages of the site so far\./);
+  });
+
+  test("of what stands under each of several numbers no more is named than the agent itself opened one of", async () => {
+    const { after } = await play([ALL], [opens("/rows"), opens("/row/1/modifier", "/row/2/modifier"), ends]);
+    assert.deepEqual([LIKE.exec(after(3))?.[1], namedIn(after(3))], ["2", ["/row/3/modifier", "/row/4/modifier", "/row/5/modifier"]]);
+    assert.match(after(3), /Open none whose address reads, in any language, as if something were done by it\./);
   });
 
   test("a page that links to itself is one of its form", async () => {
@@ -927,6 +949,11 @@ describe("what a test tries of each item", () => {
     const all = like(driver.turns.map((turn) => words(turn.messages.at(-1)!)));
     assert.deepEqual(all.map((message) => LIKE.exec(message)!.slice(1, 3)), [["2", "7"], ["2", "7"]]);
     for (const message of all) assert.match(message, /This part of the test would end early: /);
+    // What one part uses is taken from the others, so none is held once half of the whole is used.
+    for (const [share, times] of [[0.45, 2], [0.55, 0]] as const) {
+      const part = await play([ALL], Array.from({ length: 12 }, () => (turn: Turn) => (turn.messages.length === 1 ? opens("/shelf")(turn) : turn.messages.length === 3 ? opens("/book/1", "/book/2")(turn) : [cases(...thrice("c1.1", turn), ...thrice("c1.2", turn)), answer("c1", "holds", { views: [view(turn)] }), finish()])), { reads: true, brief: BOTH, browsers: 2, used: (turn) => ({ output: turn === 1 ? Math.round((share * DEFAULT_LIMITS.maxUsd * 1_000_000) / DEFAULT_PRICES.output) : 0 }) });
+      assert.equal(like(part.driver.turns.map((turn) => words(turn.messages.at(-1)!))).length, times, String(share));
+    }
   });
 
   // ---- the day of the test --------------------------------------------------------------------------------------------

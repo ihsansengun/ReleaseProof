@@ -828,9 +828,26 @@ describe("the agent's limits, held where they take effect", () => {
     reach.links(["/book/1", "/book/2/", "/book/2", "/book/3", "/2025/11/one", "/2026/2/two", "/one", "/two/", "/"]);
     const forms = () => reach.forms().map(({ opened, left, more }) => [opened, left, more]);
     assert.deepEqual(forms(), [[0, ["/book/1", "/book/2/", "/book/3"], false], [0, ["/2025/11/one", "/2026/2/two"], false], [0, ["/one", "/two/"], false]]);
-    // Opened with or without a slash at its end, and with any query. What no page linked to counts for nothing.
-    for (const address of ["/book/2?from=shelf", "/book/3/", "/book/4", "/two"]) reach.opens(new URL(address, "http://x.example"));
-    assert.deepEqual(forms(), [[2, ["/book/1"], false], [0, ["/2025/11/one", "/2026/2/two"], false], [1, ["/one"], false]]);
+    // Opened with or without a slash at its end, and with any query, whether or not a page linked to it. The home page is of no form.
+    for (const address of ["/book/2?from=shelf", "/book/3/", "/book/4", "/two", "/"]) reach.opens(new URL(address, "http://x.example"));
+    assert.deepEqual(forms(), [[3, ["/book/1"], false], [0, ["/2025/11/one", "/2026/2/two"], false], [1, ["/one"], false]]);
+  });
+
+  test("where a number says which thing is meant, what stands after it is a page's title only where it is that thing's own", () => {
+    const left = (links: string[], opened: string[] = []) => {
+      const reach = new Reach();
+      reach.links(links);
+      for (const address of opened) reach.opens(new URL(address, "http://x.example"));
+      return reach.forms().flatMap((form) => form.left);
+    };
+    // A title of each, or several of a day, of a month or of a year.
+    const titles = ["/question/11/why-so", "/question/12/how-so", "/2026/2/a-walk", "/2026/2/a-swim", "/2025/11/30/a-run", "/2025/11/30/a-rest", "/2024/a-year"];
+    assert.deepEqual(left(titles).sort(), [...titles].sort());
+    // What is done with each of several things, or several of what may be done with one.
+    const done = ["/row/1/supprimer", "/row/2/supprimer", "/row/1/modifier", "/row/2/modifier", "/thing/7/verrouiller", "/thing/7/dupliquer", "/2026/2/supprimer", "/2025/3/supprimer"];
+    assert.deepEqual(left(done), []);
+    // But the same of others as the agent itself opened of one.
+    assert.deepEqual(left(done, ["/row/1/modifier", "/thing/7/dupliquer"]), ["/row/2/modifier"]);
   });
 
   test("a page is named as one more to look at only where nothing in its address says that it acts, and it is no file to keep", () => {
@@ -856,10 +873,10 @@ describe("the agent's limits, held where they take effect", () => {
     lone.links(Array.from({ length: 9 }, (_, n) => `/book/${n + 1}`));
     assert.equal(lone.forms().length, 40);
     assert.deepEqual(lone.forms().filter(({ left }) => left.length > 1).map(({ left }) => left.length), [9]);
-    // Of a form with more than are kept, each that was opened counts, and of one with fewer those alone that a page linked to.
+    // Each that was opened counts, also where there are more of a form than are kept.
     reach.links(Array.from({ length: 200 }, (_, n) => `/many/${n}-of-them`));
     for (const address of ["/many/100-of-them", "/many/199-of-them?from=list", "/many/199-of-them/", "/many/3-of-them", "/book/2", "/book/77"]) reach.opens(new URL(address, "http://x.example"));
-    assert.deepEqual(reach.forms().slice(0, 2).map(({ opened, left, more }) => [opened, left.length, more]), [[3, 59, true], [1, 1, false]]);
+    assert.deepEqual(reach.forms().slice(0, 2).map(({ opened, left, more }) => [opened, left.length, more]), [[3, 59, true], [2, 1, false]]);
     // An address that is mostly slashes is read in no time.
     const long = new Reach();
     const began = Date.now();

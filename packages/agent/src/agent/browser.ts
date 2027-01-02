@@ -810,16 +810,40 @@ export class Reach {
     return path.slice(0, path.lastIndexOf("/") + 1).replace(/\/\d+(?=\/)/g, "/#");
   }
 
-  /** The pages linked to so far, by the form of their address, and which of them were opened, whatever was asked of them. Of a form with more than are kept, each that was opened counts: which of those were linked to is not known. */
+  /** The pages linked to so far, by the form of their address, and how many of that form were opened, whatever was asked of them. */
   forms(): OfOneForm[] {
-    const opened = new Set([...this.opened].map((address) => this.split(address)[0]));
-    const ofForm = new Map<string, number>();
-    for (const path of opened) ofForm.set(this.formOf(path), (ofForm.get(this.formOf(path)) ?? 0) + 1);
+    const opened = new Map<string, Set<string>>();
+    for (const path of new Set([...this.opened].map((address) => this.split(address)[0]))) {
+      if (path !== "/") opened.set(this.formOf(path), (opened.get(this.formOf(path)) ?? new Set()).add(path));
+    }
     return [...this.linked].map(([form, alike]) => {
-      const left = [...alike].filter(([path]) => !opened.has(path)).map(([, address]) => address);
-      const more = alike.size >= MOST_OF_A_FORM;
-      return { form, opened: more ? (ofForm.get(form) ?? 0) : alike.size - left.length, left, more };
+      const of = opened.get(form) ?? new Set<string>();
+      const titles = form.includes("#") ? this.titlesIn([...alike.keys()], of) : undefined;
+      return { form, opened: of.size, left: [...alike].filter(([path]) => !of.has(path) && titles?.has(path) !== false).map(([, address]) => address), more: alike.size >= MOST_OF_A_FORM };
     });
+  }
+
+  /**
+   * Of addresses with a number on the way to their last part, those whose last part is a page's title. A title is one
+   * thing's own. What stands under several numbers is what can be done with each of them, or a part of each, and so are
+   * several that stand under one, unless the number is of a day, a month or a year. Which of those do something cannot be
+   * told from a word, in whatever language, so of them only what the agent itself opened one of is taken for a page.
+   */
+  private titlesIn(paths: readonly string[], opened: ReadonlySet<string>): Set<string> {
+    const parts = (path: string): [string, string] => [path.slice(0, path.lastIndexOf("/") + 1), path.slice(path.lastIndexOf("/") + 1)];
+    const [under, of] = [new Map<string, number>(), new Map<string, number>()];
+    for (const path of paths) {
+      const [which, last] = parts(path);
+      under.set(which, (under.get(which) ?? 0) + 1);
+      of.set(last, (of.get(last) ?? 0) + 1);
+    }
+    const chosen = new Set([...opened].map((path) => parts(path)[1]));
+    return new Set(
+      paths.filter((path) => {
+        const [which, last] = parts(path);
+        return chosen.has(last) || (of.get(last) === 1 && (under.get(which) === 1 || /\/(19|20)\d\d\/(\d\d?\/){0,2}$/.test(which)));
+      }),
+    );
   }
 
   /**
@@ -1354,13 +1378,7 @@ export class AgentBrowser {
       if (frame.url() !== this.lastAddress) this.moves += 1;
       this.lastAddress = frame.url();
       if (!this.sameDocument(frame.url())) this.forget();
-      if (!this.onSite(frame.url())) return;
-      this.lastOwn = frame.url();
-      // A single-page site asks the server for no page, and may have gone on from one before the turn ends (`survey`).
-      // Its path alone: what a search writes into its address letter by letter is no second way of using it.
-      const at = new URL(frame.url());
-      at.search = "";
-      this.reach.opens(at);
+      if (this.onSite(frame.url())) this.lastOwn = frame.url();
     });
     // Another window is never the test's: nothing is loaded in it (the gate, `open`), and it is closed.
     session.context.on("page", (other) => {
@@ -1950,6 +1968,9 @@ export class AgentBrowser {
       const issue = parsed.error.issues[0];
       return { parts: [text(`Invalid input for ${member}: ${issue ? `${issue.path.join(".") || "input"}: ${issue.message}` : "it could not be read"}.`)], error: true, failure: "form" };
     }
+    // What the step before led to, which this one may leave again before the turn ends (`survey`). Not each change of the
+    // address: a page may make any number of them, and a search may write what is typed into it letter by letter.
+    this.noteOpened();
     this.beginStep();
     this.setAs = undefined;
     const outcome = await this.attempt(member, parsed.data);
@@ -2639,18 +2660,19 @@ export class AgentBrowser {
     clearTimeout(timer);
   }
 
-  private async surveyNow(): Promise<void> {
-    if (!this.onSite()) return;
-    let here: URL;
-    try {
-      here = new URL(this.page.url());
-    } catch {
-      return;
-    }
-    const page = `${here.pathname}${here.search}`;
-    // The page in the window was opened, however it came there: a single-page site moves by its own script, and asks
-    // the server for no page.
+  /** Notes the page in the window as opened, however it came there: a single-page site moves by its own script, and asks the server for no page. Undefined where it is none of the site's. */
+  private noteOpened(): URL | undefined {
+    const here = URL.canParse(this.page.url()) ? new URL(this.page.url()) : undefined;
+    // The empty page of a browser just opened is none.
+    if (here?.origin !== this.origin) return undefined;
     this.reach.opens(here);
+    return here;
+  }
+
+  private async surveyNow(): Promise<void> {
+    const here = this.noteOpened();
+    if (!here) return;
+    const page = `${here.pathname}${here.search}`;
     let found: { menu: string[]; links: string[]; forms: unknown[] } | undefined;
     const control = await this.session.context.newCDPSession(this.page).catch(() => undefined);
     if (!control) return;
