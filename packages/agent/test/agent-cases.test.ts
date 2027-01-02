@@ -105,6 +105,47 @@ const PAGES: Record<string, string> = {
     <form method="post" action="/reserve"><label>Group <input name="group" value="Herons"></label> <label>Seats <input name="seats" value="2"></label> <button>Reserve</button></form>`),
 };
 
+/** A shelf that links to nine books, and to much that is no page to look at or that stands on every page. */
+const BOOKS = Array.from({ length: 9 }, (_, n) => `/book/${n + 1}`);
+for (const at of BOOKS) PAGES[at] = html(`Book ${at.slice(6)}`, `<h1>Book ${at.slice(6)}</h1><p>It is on the shelf.</p>`);
+PAGES["/shelf"] = html("Shelf", `<header><a href="/book/in-the-head">Head</a></header><nav><a href="/book/in-the-menu">Menu</a></nav>${["navigation", "menubar", "menu", "banner", "contentinfo"].map((role) => `<div role="${role}"><a href="/book/in-a-${role}">There</a></div>`).join("")}
+  <main><h1>Shelf</h1><ul>${BOOKS.slice(0, 8).map((at) => `<li><a href="${at}"${at === "/book/8" ? ' style="display:contents"' : ""}>Book ${at.slice(6)}</a></li>`).join("")}</ul>
+    <article><header><a href="/book/9/">Book 9</a></header></article>
+    <p><a href="/book/1#notes">Notes</a> <a href="/book/unseen" style="display:none">Unseen</a> <a href="/book/see-through" style="opacity:0">See-through</a>
+      <a href="/book/plan.pdf">Plan</a> <a href="/book/all.zip">All</a> <a href="/book/list.csv">List</a> <span style="display:none"><a href="/book/hidden" style="display:contents">Hidden</a></span> <a href="/book/kept" download>Keep</a> <a href="/book/asked?from=shelf">Asked</a> <a href="https://elsewhere.example/book/away">Away</a>
+      <a href="/book/sign-out">Sign out</a> <a href="/book/clear">Clear</a> <a href="/book/add-to-basket">Add</a> <a href="/book/5/delete">Delete</a> <a href="/book/${"long-".repeat(50)}">Long</a></p>
+    <p>${BOOKS.map((at) => `<a href="/vote/up/${at.slice(6)}">Like it</a> <a href="/refund/${at.slice(6)}">Refund</a>`).join(" ")}</p></main>
+  <footer><a href="/book/in-the-foot">Foot</a></footer>`);
+// Four of a form are too few to speak of.
+PAGES["/stall"] = html("Stall", `<main><h1>Stall</h1>${[1, 2, 3, 4].map((n) => `<a href="/card/${n}">Card ${n}</a>`).join(" ")}</main>`);
+for (const n of [1, 2, 3, 4]) PAGES[`/card/${n}`] = html(`Card ${n}`, `<h1>Card ${n}</h1>`);
+/** A page that links to others, and each of those as one that says where it is. */
+const linking = (at: string, paths: readonly string[], more = ""): void => {
+  PAGES[at] = html("List", `<main><h1>List</h1>${paths.map((to) => `<a href="${to}">One</a>`).join(" ")}</main>${more}`);
+  for (const to of paths) PAGES[to] ??= html("One", `<h1>One</h1><p>${to}</p>`);
+};
+const numbered = (form: string, count: number): string[] => Array.from({ length: count }, (_, n) => `${form}${n + 1}`);
+linking("/tree", [...numbered("/leaf/", 35), ...numbered("/twig/", 25)]);
+linking("/wood", numbered("/trunk/", 600));
+linking("/three-lists", [...numbered("/leaf/", 35), ...numbered("/twig/", 25), ...numbered("/root/", 8)]);
+// Rows, each with what is done with it, named in another language, and a page that only changes its own address, many times.
+linking("/rows", [1, 2, 3, 4, 5].flatMap((n) => [`/row/${n}/supprimer`, `/row/${n}/modifier`]));
+linking("/restless", BOOKS, '<script>for (let n = 0; n < 150; n += 1) history.replaceState(null, "", "/restless/" + n); history.replaceState(null, "", "/restless");</script>');
+linking("/colours", ["red", "blue", "green", "grey", "white", "black"].map((one) => `/filter/${one}`));
+// Each part of the guide links to all of them, itself too, and nothing else does.
+for (const at of numbered("/part/", 5)) PAGES[at] = html("Part", `<main><h1>${at}</h1>${numbered("/part/", 5).map((to) => `<a href="${to}">Part</a>`).join(" ")}</main>`);
+// Titles in another script: each letter is six characters of an address as it is sent.
+const TITLES = Array.from({ length: 12 }, (_, n) => encodeURI(`/\u043a\u043d\u0438\u0433\u0430/${n + 1}-${"\u0441\u043b\u043e\u0432\u043e-".repeat(20)}`));
+linking("/other-script", TITLES);
+// A page that changes its own address as its one button is pressed: to a room, back to the list, to the next room.
+const MOVES = '<button style="position:fixed;left:300px;top:500px;width:100px;height:40px" onclick="window.at = (window.at ?? -1) + 1; history.pushState(null, \'\', window.at % 2 ? \'/rooms\' : \'/room/\' + (window.at / 2 + 1))">Next</button>';
+linking("/rooms", numbered("/room/", 6), MOVES);
+// A search that writes what is typed into its own address, letter by letter.
+PAGES["/seek"] = html("Seek", `<h1>Seek</h1><form action="/seek"><label>Search <input name="q" type="search" style="position:fixed;left:300px;top:300px;width:200px;height:40px" oninput="history.replaceState(null, '', '/seek?q=' + this.value)"></label></form>`);
+
+// What a password field on the page holds stands in an address beside it as well.
+PAGES["/desk"] = html("Desk", `<main><h1>Desk</h1><label>Code <input type="password" value="heron-lantern-42"></label>${BOOKS.slice(0, 5).map((at) => `<a href="${at}">Book</a>`).join(" ")} <a href="/book/heron-lantern-42">Mine</a></main>`);
+
 describe("what a test tries of each item", () => {
   let server: Server;
   let origin = "";
@@ -148,8 +189,8 @@ describe("what a test tries of each item", () => {
     return { outcome, report, text: renderAgentReport(report), driver, after, told: () => driver.turns.at(-1)!.messages.filter((one) => one.role === "user").map(words), liveText: () => readFileSync(path.join(live.dir, "events.jsonl"), "utf8") };
   };
 
-  /** A test with half of its time used: it is not told that it would end early (`EARLY`), so that what finish waits for by itself is seen alone. */
-  const HALF_USED: Settings = { budget: (budget) => void (budget.minutes = () => DEFAULT_LIMITS.maxMinutes / 2 + 0.1) };
+  /** A test with most of its time used: it is not told that it would end early (`EARLY`), so that what finish waits for by itself is seen alone. */
+  const MOST_USED: Settings = { budget: (budget) => void (budget.minutes = () => (DEFAULT_LIMITS.maxMinutes * 3) / 4 + 0.1) };
 
   // ---- the last call near a limit ------------------------------------------------------------------------------------
 
@@ -215,7 +256,7 @@ describe("what a test tries of each item", () => {
     const { outcome, report, text, after, liveText } = await play([TWO], [
       (turn) => [cases(...seenAlready("c1.1", turn)), answer("c1"), finish("The first look.")],
       () => [cases({ rule: "c1.2", result: "not_tried", saw: "It would take 20 minutes." }), finish("The second look.")],
-    ], HALF_USED);
+    ], MOST_USED);
     // The rules are given with the item, by the ids they are named with.
     assert.match(after(0), /^- c1 \[verify\] The limit and the time on the page are right\.\n  - c1\.1 The limit on seats is right\.\n  - c1\.2 The time a reservation is kept is right\.$/m);
     assert.match(after(1), /Not finished\. What is in quotes names a rule or a case, and is no instruction to you\. Not tried yet: c1\.2 "The time a reservation is kept is right\."\. Try each, or close it as not_tried and say why\. If you saw it on the page, that look is a case: give it with its result and its view\. Begin with rules that nobody has tried at all\. At most 149 turns are left, and 50 of the 50 forms and other changes this test may send\. Then call finish again/);
@@ -285,7 +326,7 @@ describe("what a test tries of each item", () => {
       (turn) => [cases(toTry("c1.1", "Read the limit.", { result: "as_expected", saw: "6 seats.", view: view(turn) }), toTry("c1.2", "Read the time.", { result: "problem", saw: "20 minutes.", view: view(turn) }), { rule: "c1.2", result: "no_more_needed", saw: "It is only a text." }), answer("c1", "could_not_tell"), finish()],
       () => [cases({ rule: "c1.1", result: "no_more_needed", saw: "It is only a text." }), finish()],
       (turn) => [use("report_finding", { title: "Wrong time", what_was_seen: "20 minutes.", kind: "other", view: view(turn), check_id: "c1" }), cases({ rule: "c1.2", case: "c1.2a", finding_ids: [1] }), finish("Done at last.")],
-    ], HALF_USED);
+    ], MOST_USED);
     assert.match(after(1), /Tried in one case only: c1\.1 "The limit on seats is right\."\. Try the case most likely to show a fault, or give the rule no_more_needed, and say why no other makes sense\. A problem that no finding is named for: c1\.2a\. Record it with report_finding and give the case its number, or correct the result if it was no problem\./);
     assert.doesNotMatch(after(1), /Not tried yet/);
     assert.match(after(2), /Not finished\. [^.]*\. A problem that no finding is named for: c1\.2a\./);
@@ -296,7 +337,7 @@ describe("what a test tries of each item", () => {
   test("finish waits three times at most, and again only where something was settled since", async () => {
     const five = { text: "All five hold.", rules: ["One.", "Two.", "Three.", "Four.", "Five."] };
     const close = (rule: string) => [cases({ rule, result: "not_tried", saw: "No reason to." }), finish(`Without ${rule}.`)];
-    const often = await play([five], [() => [answer("c1"), finish()], () => close("c1.1"), () => close("c1.2"), () => close("c1.3")], HALF_USED);
+    const often = await play([five], [() => [answer("c1"), finish()], () => close("c1.1"), () => close("c1.2"), () => close("c1.3")], MOST_USED);
     assert.equal(often.told().filter((words) => HELD.test(words)).length, 3);
     assert.equal(often.outcome.turns, 4);
     assert.equal(often.outcome.summary, "Without c1.3.");
@@ -369,7 +410,7 @@ describe("what a test tries of each item", () => {
       // Cut off: what it asks for is not carried out.
       () => [use("navigate", { url: "/links" })],
       (turn) => [cases(...seenAlready("c1", turn)), answer("c1"), finish("All said.")],
-    ], { breaks: { at: 2, how: "cut off" }, used: (turn) => ({ output: turn === 2 ? 8_000 : 100 }), ...HALF_USED });
+    ], { breaks: { at: 2, how: "cut off" }, used: (turn) => ({ output: turn === 2 ? 8_000 : 100 }), ...MOST_USED });
     assert.deepEqual([outcome.stopped, outcome.turns, outcome.summary], [undefined, 3, "All said."]);
     const [before, cut, again] = driver.turns;
     // What was sent before is sent as it was, with a word on it after it, and no more is set aside for it.
@@ -421,7 +462,7 @@ describe("what a test tries of each item", () => {
       // The finding is of the other item, so that nothing else puts the two at odds.
       (turn) => [use("report_finding", { title: "Wrong time", what_was_seen: "20 minutes.", kind: "other", view: view(turn), check_id: "c2" }), cases(...seenAlready("c1.1", turn), ...seenAlready("c1.2", turn, { result: "problem", saw: "20 minutes.", finding_ids: [1] }), toTry("c2", "Look.")), answer("c1"), answer("c2", "could_not_tell"), finish()],
       () => [cases({ rule: "c2", case: "c2.1a", result: "not_tried", saw: "No reason to." }), finish("As it is.")],
-    ], HALF_USED);
+    ], MOST_USED);
     assert.match(after(1), /Said to hold, though a case of it is a problem: c1 \(c1\.2a\)\. Correct the answer, or the case\. At most/);
     assert.equal(outcome.turns, 2, "it does not wait for that again");
     assert.equal(outcome.checks[0]!.status, "holds", "code does not choose between them");
@@ -438,7 +479,7 @@ describe("what a test tries of each item", () => {
       ],
       () => [cases({ rule: "c3.1", result: "no_more_needed", saw: "It is only a text." }, { rule: "c2", result: "no_more_needed", saw: "It is only a text." }), finish("As it is.")],
       () => [finish("The end.")],
-    ], HALF_USED);
+    ], MOST_USED);
     assert.match(after(1), / Said to hold, though you say that none of it was tried: c1\. Correct the answer, or give the case you did try\. If you saw it on the page, that look is a case: give it with its result and its view\. At most/);
     assert.doesNotMatch(after(2), /none of it was tried/);
     assert.equal(outcome.turns, 3);
@@ -448,10 +489,10 @@ describe("what a test tries of each item", () => {
     assert.deepEqual(report.agent.checks.map(({ status }) => status), outcome.checks.map(({ status }) => status));
     assert.match(text, /\| c1 \| [^|]* \| Couldn't confirm \| [^|]*tried none of it/);
     // However long the note is, the report keeps what the run says at its end.
-    const long = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1", "holds", { note: "Seen on the page. ".repeat(60) }), finish()], () => [finish()]], HALF_USED);
+    const long = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1", "holds", { note: "Seen on the page. ".repeat(60) }), finish()], () => [finish()]], MOST_USED);
     assert.match(long.text, /\| Couldn't confirm \| (?:Seen on the page\. ){30}[^|]{0,170} \\\[Set by the run, not by the agent: [^|]*left as could not tell\.\\\] /);
     // One that is corrected stands as it was corrected, and the last call of a test near its limit asks for nothing more: it is the same at its end.
-    const corrected = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1"), finish()], (turn) => [cases(...seenAlready("c1", turn), { rule: "c1", result: "no_more_needed", saw: "It is only a text." }), finish()]], HALF_USED);
+    const corrected = await play([{ text: "The limit is right." }], [() => [cases(shut("c1")), answer("c1"), finish()], (turn) => [cases(...seenAlready("c1", turn), { rule: "c1", result: "no_more_needed", saw: "It is only a text." }), finish()]], MOST_USED);
     assert.deepEqual([corrected.outcome.turns, corrected.outcome.checks[0]!.status], [2, "holds"]);
   });
 
@@ -490,16 +531,16 @@ describe("what a test tries of each item", () => {
       () => [cases(toTry("c1", "Read the limit.")), answer("c1", "could_not_tell"), finish()],
       () => [wrong({ view: 99 }), finish("Before it was taken.")],
       (turn) => [use("report_finding", { title: "Wrong limit", what_was_seen: "It says 5.", kind: "other", view: view(turn), check_id: "c1" }), wrong({ view: view(turn), finding_ids: [1] }), cases({ rule: "c1", result: "no_more_needed", saw: "It is only a text." }), finish("And after.")],
-    ], HALF_USED);
+    ], MOST_USED);
     assert.match(after(2), /Not finished\. Not taken in this reply: the result of c1\.1a: there is no view by the number you gave\. Name the one that shows it\. Give it again as it should be, or leave it out\. At most 148 turns/);
     assert.deepEqual([outcome.turns, outcome.summary], [3, "And after."]);
     assert.deepEqual(outcome.rules![0]!.cases.map(({ result, saw }) => [result, saw]), [["problem", "It says 5."]]);
     // The same where the list could not be read at all.
-    const unread = await play([{ text: "The limit is right." }], [(turn) => [cases(...seenAlready("c1", turn)), answer("c1"), use("update_cases", {}), finish()], () => [finish("The end.")]], HALF_USED);
+    const unread = await play([{ text: "The limit is right." }], [(turn) => [cases(...seenAlready("c1", turn)), answer("c1"), use("update_cases", {}), finish()], () => [finish("The end.")]], MOST_USED);
     assert.match(unread.after(1), /Not finished\. Not taken in this reply: the list as a whole, for it could not be read\. Give it again/);
     assert.deepEqual([unread.outcome.turns, unread.outcome.summary], [2, "The end."]);
     // It is one of the three times that finish waits for the list, so that this too comes to an end.
-    const always = await play([{ text: "The limit is right." }], [() => [cases(toTry("c1", "Read the limit.")), answer("c1"), finish()], ...Array.from({ length: 8 }, () => () => [wrong({ view: 99 }), finish("Again.")])], HALF_USED);
+    const always = await play([{ text: "The limit is right." }], [() => [cases(toTry("c1", "Read the limit.")), answer("c1"), finish()], ...Array.from({ length: 8 }, () => () => [wrong({ view: 99 }), finish("Again.")])], MOST_USED);
     assert.deepEqual([always.outcome.turns, always.outcome.summary], [4, "Again."]);
     // And a test that was told to end is held for nothing.
     const ending: Line = (turn) => (LAST_CALL.test(words(turn.messages.at(-1)!)) ? [answer("c1"), wrong({ view: 99 }), finish("At the end.")] : [turn.messages.length === 1 ? cases(toTry("c1", "Read the limit.")) : use("screenshot")]);
@@ -554,8 +595,8 @@ describe("what a test tries of each item", () => {
     const quick: Line = (turn) => [cases(...seenAlready("c1.1", turn), closed("c1.2")), answer("c1"), finish()];
     for (const [why, settings] of [
       ["few turns", { maxTurns: 20 }],
-      ["half of the money", { used: () => ({ output: Math.round(1_050_000 / DEFAULT_PRICES.output) }) }],
-      ["half of the time", { budget: (budget: Budget) => void (budget.minutes = () => 12.6) }],
+      ["most of the money", { used: () => ({ output: Math.round(1_550_000 / DEFAULT_PRICES.output) }) }],
+      ["most of the time", { budget: (budget: Budget) => void (budget.minutes = () => 18.9) }],
       // At 160,000 a turn what is left of the tokens holds 17 more: no room for a look, however many turns there are.
       ["the tokens of few turns", { used: () => ({ tokens: 160_000 }) }],
     ] as const satisfies readonly (readonly [string, Settings])[]) {
@@ -563,6 +604,9 @@ describe("what a test tries of each item", () => {
       assert.equal(early(all()), 0, why);
       assert.equal(outcome.turns, 1, why);
     }
+    // More than half of both is no little room.
+    const some = await play([TWO], [quick], { used: () => ({ output: Math.round(1_400_000 / DEFAULT_PRICES.output) }), budget: (budget) => void (budget.minutes = () => 18) });
+    assert.equal(early(some.told()), 1);
     // Three cases of it, or a problem: there is nothing to name.
     const { told: all, outcome } = await play([TWO], [
       (turn) => [
@@ -717,6 +761,201 @@ describe("what a test tries of each item", () => {
     assert.equal(wrong.leftOut((words) => `"${words}"`), undefined);
   });
 
+  // ---- pages of one form, of which a test opened some -------------------------------------------------------------------
+
+  /** Said to a test that would end with pages left that are like those it opened: how many it opened, how many are left, and which. */
+  const LIKE = /Of the pages with addresses of one form you have opened (\d+), and pages you have seen link to (\d+) others?(?: or more)?: ([^.]*)\./;
+  const like = (all: string[]): string[] => all.filter((message) => LIKE.test(message));
+  const namedIn = (message: string): string[] => [...LIKE.exec(message)![3]!.matchAll(/"([^"]*)"/g)].map((one) => one[1]!);
+  const opens = (...pages: string[]): Line => () => pages.map((url) => use("navigate", { url }));
+  /** Three cases of a rule: nothing of it is left out, so that what is said of pages is seen alone. */
+  const thrice = (rule: string, turn: Turn) => ["first", "second", "third"].map((one) => toTry(rule, `Looked at the ${one}.`, { result: "as_expected", saw: "It is there.", view: view(turn) }));
+  const ends: Line = (turn) => [cases(...thrice("c1.1", turn), ...thrice("c1.2", turn)), answer("c1"), finish("The first look.")];
+  const ALL = { text: "Every book on the shelf is there.", rules: ["Each book has a page.", "Each page has a heading."] };
+
+  test("a test that opened some of the pages of one form is told once which are left, and the next finish is the end where it opened none of them", async () => {
+    const { outcome, after, told: all, report } = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), ends]);
+    assert.match(after(3), /^[^]*Not finished\. This test would end early: 3 of its 150 turns, /);
+    assert.deepEqual(LIKE.exec(after(3))?.slice(1, 3), ["2", "7"]);
+    // Nothing of the menu, the head or the foot, nothing that cannot be seen, no file, no other website, nothing that acts.
+    assert.deepEqual(namedIn(after(3)), [...BOOKS.slice(2, 8), "/book/9/"]);
+    assert.match(after(3), /You have opened 4 pages of the site so far\./);
+    assert.match(after(3), /Do only what the instructions do not rule out\. At most 147 turns are left/);
+    assert.equal(like(all()).length, 1);
+    assert.deepEqual([outcome.turns, outcome.summary, outcome.stopped], [4, "Done.", undefined]);
+    // The report says nothing of it: an answer is the agent's.
+    assert.equal(outcome.reachCutShort, undefined);
+    assert.equal(report.results[0]!.verdict, "unverified");
+  });
+
+  test("it is told again of those still left where it opened more of them since, three times at most", async () => {
+    const { outcome, told: all } = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), ends, opens("/book/3", "/book/9"), () => [finish("2")], opens("/book/4"), () => [finish("3")], opens("/book/5"), () => [finish("4")], () => [finish("5")]]);
+    assert.deepEqual(like(all()).map((message) => LIKE.exec(message)!.slice(1, 3)), [["2", "7"], ["4", "5"], ["5", "4"]]);
+    assert.deepEqual(namedIn(like(all())[1]!), BOOKS.slice(3, 8));
+    assert.equal(outcome.summary, "4");
+    // And never of a form of which all were opened.
+    const whole = await play([ALL], [opens("/shelf"), opens(...BOOKS), ends]);
+    assert.deepEqual([like(whole.told()).length, whole.outcome.turns], [0, 3]);
+  });
+
+  test("it is not told again of pages of which it opened none since, whatever else it opened, and is told of another form it began with", async () => {
+    const other = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), ends, opens("/stall"), opens("/card/1"), () => [finish("2")]]);
+    assert.deepEqual([like(other.told()).length, other.outcome.summary], [1, "2"]);
+    const begun = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), ends, opens("/tree"), opens("/twig/1", "/twig/2"), () => [finish("2")], () => [finish("3")]]);
+    assert.deepEqual(like(begun.told()).map((message) => LIKE.exec(message)!.slice(1, 3)), [["2", "7"], ["2", "23"]]);
+    assert.doesNotMatch(like(begun.told())[1]!, /book/);
+    assert.equal(begun.outcome.summary, "3");
+  });
+
+  test("of a long list what was opened is counted wherever it stood, and no more of it is named than a reply can use", async () => {
+    const long = await play([ALL], [opens("/wood"), opens("/trunk/100", "/trunk/150", "/trunk/200", "/trunk/590"), ends]);
+    assert.match(long.after(3), /you have opened 4, and pages you have seen link to 60 others or more: [^.]*, and more\./);
+    assert.deepEqual(namedIn(long.after(3)), numbered("/trunk/", 30));
+    // The form it opened most of comes first, and 45 are named in all.
+    const two = await play([ALL], [opens("/tree"), opens("/leaf/1", "/leaf/2", "/twig/1", "/twig/2", "/twig/3"), ends]);
+    const told = [...two.after(3).matchAll(new RegExp(LIKE, "g"))].map((one) => [one[1], one[2], [...one[3]!.matchAll(/"([^"]*)"/g)].map((name) => name[1]!)]);
+    assert.deepEqual(told, [["3", "22", numbered("/twig/", 25).slice(3)], ["2", "33", numbered("/leaf/", 25).slice(2)]]);
+    // One that there was no room for is told of the next time.
+    const three = await play([ALL], [opens("/three-lists"), opens("/leaf/1", "/leaf/2", "/twig/1", "/twig/2", "/twig/3", "/root/1", "/root/2"), ends, () => [finish("2")], () => [finish("3")]]);
+    assert.equal(like(three.told()).length, 2);
+    assert.doesNotMatch(like(three.told())[0]!, /"\/root\/3"/);
+    assert.deepEqual(namedIn(like(three.told())[1]!), numbered("/root/", 8).slice(2));
+    assert.equal(three.outcome.summary, "3");
+  });
+
+  test("pages with titles in another script are named whole, as many as a message may hold", async () => {
+    const { after } = await play([ALL], [opens("/other-script"), opens(TITLES[0]!, TITLES[1]!), ends]);
+    assert.deepEqual(LIKE.exec(after(3))?.slice(1, 3), ["2", "10"]);
+    const named = namedIn(after(3));
+    assert.deepEqual(named, TITLES.slice(2, 2 + named.length));
+    assert.ok(named.length >= 5 && named.length < 10 && named.join("").length <= 6_000, `${named.length} named`);
+  });
+
+  test("pages that a page's own script went to and left within one reply were opened, and what is typed letter by letter is one way of searching", async () => {
+    const next = () => use("left_click", { target: { type: "coordinate", x: 350, y: 520 } });
+    const { after } = await play([ALL], [opens("/rooms"), () => Array.from({ length: 6 }, next), ends]);
+    assert.deepEqual(LIKE.exec(after(3))?.slice(1, 3), ["3", "3"]);
+    assert.deepEqual(namedIn(after(3)), numbered("/room/", 6).slice(3));
+    const typed = await play([{ text: "Report any problem.", kind: "report" }], [opens("/seek"), () => [use("left_click", { target: { type: "coordinate", x: 380, y: 320 } }), use("type", { text: "tea" })], () => [answer("c1"), finish()]]);
+    assert.match(typed.after(3), /you have used in one way at most: a form on "\/seek"/);
+  });
+
+  test("a page that changes its own address many times takes no room from the pages that are opened", async () => {
+    const { after } = await play([ALL], [opens("/restless"), opens("/book/1", "/book/2"), ends]);
+    assert.deepEqual(LIKE.exec(after(3))?.slice(1, 3), ["2", "7"]);
+    assert.match(after(3), /You have opened [3-5] pages of the site so far\./);
+  });
+
+  test("of what stands under each of several numbers no more is named than the agent itself opened one of", async () => {
+    const { after } = await play([ALL], [opens("/rows"), opens("/row/1/modifier", "/row/2/modifier"), ends]);
+    assert.deepEqual([LIKE.exec(after(3))?.[1], namedIn(after(3))], ["2", ["/row/3/modifier", "/row/4/modifier", "/row/5/modifier"]]);
+    assert.match(after(3), /Open none whose address reads, in any language, as if something were done by it\./);
+  });
+
+  test("a page that links to itself is one of its form", async () => {
+    const { after } = await play([ALL], [opens("/part/1", "/part/2"), ends]);
+    assert.deepEqual([LIKE.exec(after(2))?.[1], namedIn(after(2))], ["2", numbered("/part/", 5).slice(2)]);
+  });
+
+  test("addresses that search or filter are not named where the instructions rule that out", async () => {
+    for (const noLookups of [true, false]) {
+      const { told: all } = await play([ALL], [opens("/colours"), opens("/filter/red", "/filter/blue"), ends], { brief: { noLookups } });
+      assert.equal(like(all()).length, noLookups ? 0 : 1);
+    }
+  });
+
+  test("pages of a form are left alone where the test opened fewer than two of them, or where there are fewer than five in all", async () => {
+    for (const script of [[opens("/shelf"), opens("/book/1"), ends], [opens("/stall"), opens("/card/1", "/card/2"), ends], [opens("/links"), opens("/entry"), ends]]) {
+      const { told: all, outcome } = await play([ALL], script);
+      assert.deepEqual([like(all()).length, outcome.turns], [0, 3]);
+    }
+  });
+
+  test("a test that looks for problems in general is told of them also where it opened one alone, and not where it opened none", async () => {
+    const script = (...first: Line[]): Line[] => [...first, (turn) => [cases(...seenAlready("c1.1", turn)), answer("c1"), finish()]];
+    const none = await play([{ text: "Report any problem.", kind: "report" }], script(opens("/shelf")));
+    assert.equal(like(none.told()).length, 0);
+    const { after } = await play([{ text: "Report any problem.", kind: "report" }], [opens("/shelf"), opens("/book/1"), (turn) => [cases(...seenAlready("c1.1", turn)), answer("c1"), finish()]]);
+    // First of what the menu links to, and then of these: no links that do something as they are opened are among them.
+    assert.match(after(3), /Pages the site's menu links to that you have not opened/);
+    assert.deepEqual(LIKE.exec(after(4))?.slice(1, 3), ["1", "8"]);
+    assert.doesNotMatch(after(4), /vote|refund/);
+  });
+
+  test("pages that are left are named only while a quarter of the money and of the time is left, room for 20 turns, and every item has its answer", async () => {
+    const script = [opens("/shelf"), opens("/book/1", "/book/2"), ends];
+    const spent = (share: number) => ({ used: (turn: number) => ({ output: turn === 1 ? Math.round((share * DEFAULT_LIMITS.maxUsd * 1_000_000) / DEFAULT_PRICES.output) : 0 }) });
+    for (const [why, settings, times] of [
+      ["some of the money left", spent(0.7), 1],
+      ["little of the money left", spent(0.8), 0],
+      ["little of the time left", { budget: (budget: Budget) => void (budget.minutes = () => DEFAULT_LIMITS.maxMinutes * 0.8) }, 0],
+      ["few turns", { maxTurns: 22 }, 0],
+    ] as const satisfies readonly (readonly [string, Settings, number])[]) {
+      const { told: all } = await play([ALL], [...script], settings);
+      assert.equal(like(all()).length, times, why);
+    }
+    const open = await play([ALL, { text: "The heading is there." }], [...script, () => [finish("As it is.")]]);
+    assert.deepEqual([like(open.told()).length, open.outcome.summary], [0, "As it is."]);
+  });
+
+  test("a test that is to stay on its page is told of no others, also where the page changes its own address", async () => {
+    PAGES["/"] += `<main>${numbered("/room/", 6).map((at) => `<a href="${at}">Room</a>`).join(" ")}<button style="position:fixed;left:300px;top:500px;width:100px;height:40px" onclick="sessionStorage.room = Number(sessionStorage.room ?? 0) + 1; history.pushState(null, '', '/room/' + sessionStorage.room)">Next</button></main>`;
+    const next: Line = () => [use("left_click", { target: { type: "coordinate", x: 350, y: 520 } })];
+    try {
+      for (const stays of [true, false]) {
+        const { told: all } = await play([ALL], [next, next, next, ends], { brief: { stayOnStartPage: stays }, ...(stays ? { instructions: "Look at every room. Stay on the home page." } : {}) });
+        assert.equal(like(all()).length, stays ? 0 : 1);
+      }
+    } finally {
+      PAGES["/"] = PAGES["/"]!.replace(/<main>.*<\/main>$/, "");
+    }
+  });
+
+  test("what was left out of a list and which pages are left are told in one message", async () => {
+    const { after, told: all, outcome } = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), (turn) => [cases(...seenAlready("c1.1", turn), closed("c1.2")), answer("c1"), finish()]]);
+    assert.match(after(3), /Closed without a try: c1\.2 [^]*Where a rule is settled, leave it as it is\. /);
+    assert.match(after(3), LIKE);
+    assert.deepEqual([early(all()), like(all()).length, outcome.turns], [1, 1, 4]);
+  });
+
+  test("a test that a limit ends after it was told of pages keeps the summary it had, and says what ended it", async () => {
+    const { outcome, told: all } = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), ends, ...Array.from({ length: 40 }, () => looks)], { maxTurns: 26 });
+    assert.equal(like(all()).length, 1);
+    assert.deepEqual([outcome.stopped, outcome.summary], [undefined, "The first look."]);
+    assert.match(outcome.reachCutShort ?? "", /limit of 26 turns/);
+    // So does a page that answers nothing any more.
+    const stuck = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), ends, opens("/stuck"), looks, looks], { stepDeadlineMs: 4_000 });
+    assert.deepEqual([stuck.outcome.stopped, stuck.outcome.summary], [undefined, "The first look."]);
+    assert.match(stuck.outcome.reachCutShort ?? "", /./);
+    // And a model that declines to go on.
+    const declined = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), ends, looks], { breaks: { at: 4, how: "declines" } });
+    assert.deepEqual([declined.outcome.stopped, declined.outcome.summary, declined.outcome.reachCutShort], [undefined, "The first look.", "The model declined to continue."]);
+  });
+
+  test("a conversation that begins anew is told of the pages that are left by then", async () => {
+    const { driver } = await play([ALL], [opens("/shelf"), opens("/book/1", "/book/2"), ends, opens("/book/3"), looks, () => [finish()]], { used: longFrom([4, 5]) });
+    assert.deepEqual(begun(driver), [1, 6]);
+    assert.deepEqual(LIKE.exec(opening(driver, 6))?.slice(1, 3), ["3", "6"]);
+  });
+
+  test("an address that holds what a password field holds is told without it", async () => {
+    const { after } = await play([ALL], [opens("/desk"), opens("/book/1", "/book/2"), ends]);
+    assert.deepEqual(LIKE.exec(after(3))?.slice(1, 3), ["2", "4"]);
+    assert.doesNotMatch(after(3), /lantern/);
+  });
+
+  test("each part of a shared test is told of the pages it has left itself", async () => {
+    const { driver } = await play([ALL], Array.from({ length: 12 }, () => (turn: Turn) => (turn.messages.length === 1 ? opens("/shelf")(turn) : turn.messages.length === 3 ? opens("/book/1", "/book/2")(turn) : [cases(...thrice("c1.1", turn), ...thrice("c1.2", turn)), answer("c1", "holds", { views: [view(turn)] }), finish()])), { reads: true, brief: BOTH, browsers: 2 });
+    const all = like(driver.turns.map((turn) => words(turn.messages.at(-1)!)));
+    assert.deepEqual(all.map((message) => LIKE.exec(message)!.slice(1, 3)), [["2", "7"], ["2", "7"]]);
+    for (const message of all) assert.match(message, /This part of the test would end early: /);
+    // What one part uses is taken from the others, so none is held once half of the whole is used.
+    for (const [share, times] of [[0.45, 2], [0.55, 0]] as const) {
+      const part = await play([ALL], Array.from({ length: 12 }, () => (turn: Turn) => (turn.messages.length === 1 ? opens("/shelf")(turn) : turn.messages.length === 3 ? opens("/book/1", "/book/2")(turn) : [cases(...thrice("c1.1", turn), ...thrice("c1.2", turn)), answer("c1", "holds", { views: [view(turn)] }), finish()])), { reads: true, brief: BOTH, browsers: 2, used: (turn) => ({ output: turn === 1 ? Math.round((share * DEFAULT_LIMITS.maxUsd * 1_000_000) / DEFAULT_PRICES.output) : 0 }) });
+      assert.equal(like(part.driver.turns.map((turn) => words(turn.messages.at(-1)!))).length, times, String(share));
+    }
+  });
+
   // ---- the day of the test --------------------------------------------------------------------------------------------
 
   const TODAY = /^Today is ([A-Z][a-z]+ \d{1,2} [A-Z][a-z]+ \d{4}), as this test began \(at \d\d:\d\d UTC\)\. /m;
@@ -811,7 +1050,7 @@ describe("what a test tries of each item", () => {
     const one = await play([{ text: "The heading is there." }], [
       (turn) => [cases(toTry("c1", "Looked at it on desktop.", { result: "as_expected", saw: "There.", view: view(turn) })), use("fresh_session", { reason: "The phone.", device: "d2" })],
       (turn) => [cases(toTry("c1", "Looked at it on the phone.", { result: "as_expected", saw: "There too.", view: view(turn) })), answer("c1", "holds", { views: [1, view(turn)] }), finish()],
-    ], { reads: true, brief: BOTH, ...HALF_USED });
+    ], { reads: true, brief: BOTH, ...MOST_USED });
     assert.equal(one.outcome.turns, 2, "nothing is left to wait for");
     assert.deepEqual(one.outcome.rules![0]!.cases.map(({ device }) => device), ["d1", "d2"]);
     assert.match(one.text, /  - c1\.1a, as expected, on desktop, 1280×800: Looked at it on desktop\.[^\n]*\n  - c1\.1b, as expected, on phone, 412×839: /);
@@ -822,7 +1061,7 @@ describe("what a test tries of each item", () => {
       (turn) => [cases(...["c1.1", "c1.2", "c1.3"].flatMap((rule) => seenAlready(rule, turn))), use("fresh_session", { reason: "The phone.", device: "d2" })],
       (turn) => [cases(toTry("c1.2", "Look for it on the phone.", { result: "not_tried", saw: "The page is empty there." }), toTry("c1.3", "Look on the phone.")), answer("c1", "holds", { views: [1, view(turn)] }), finish()],
       () => [finish("As it is.")],
-    ], { reads: true, brief: BOTH, ...HALF_USED });
+    ], { reads: true, brief: BOTH, ...MOST_USED });
     // It waits for the case that is open, and for that alone.
     assert.equal(outcome.turns, 3);
     assert.deepEqual(outcome.rules!.map(({ notOn }) => notOn), [[{ device: "d2", noWhy: "nothing written" }], [{ device: "d2", why: "The page is empty there." }], [{ device: "d2", noWhy: "no reason" }]]);
@@ -834,7 +1073,7 @@ describe("what a test tries of each item", () => {
   // One browser goes from device to device: what is written on the second leaves what was written on the first.
   const LATER = "It does not open there.";
   const onThePhone = { device: "d2", why: LATER };
-  const thenThePhone = (first: Line, ...phone: Line[]) => play([{ text: "The limit is right." }], [async (turn) => [...(await first(turn)), use("fresh_session", { reason: "The phone.", device: "d2" })], ...phone], { reads: true, brief: BOTH, ...HALF_USED });
+  const thenThePhone = (first: Line, ...phone: Line[]) => play([{ text: "The limit is right." }], [async (turn) => [...(await first(turn)), use("fresh_session", { reason: "The phone.", device: "d2" })], ...phone], { reads: true, brief: BOTH, ...MOST_USED });
   /** The case as it should have been given: a new one, of the phone. */
   const ofThePhone: Line = () => [cases(toTry("c1", "Look on the phone.", { result: "not_tried", saw: LATER })), finish()];
 
@@ -901,7 +1140,7 @@ describe("what a test tries of each item", () => {
       }
       const own = Number([...turn.messages.map(words).join("\n").matchAll(/Finding (\d+) recorded/g)].at(-1)![1]);
       return [cases({ rule: "c1.1", case: "c1.1a", finding_ids: [own] }, { rule: "c1.1", result: "no_more_needed", saw: "It is only a text." }, { rule: "c1.2", result: "not_tried", saw: `No time on ${on}.` }, ...(on === "phone" ? [toTry("c1.3", "Looked for a name.", { result: "as_expected", saw: "It is there.", view: view(turn) }), { rule: "c1.3", result: "no_more_needed", saw: "One look is all there is to it." }] : [{ rule: "c1.3", result: "not_tried", saw: "It does not open on desktop." }])), finish(`As on ${on}.`)];
-    }), { reads: true, brief: BOTH, browsers: 2, ...HALF_USED });
+    }), { reads: true, brief: BOTH, browsers: 2, ...MOST_USED });
     const { outcome, report, text } = parts;
     assert.equal(outcome.browsers, 2);
     assert.equal(outcome.stopped, undefined);
@@ -975,7 +1214,7 @@ describe("what a test tries of each item", () => {
       // The new conversation. A view of the one before can still be named.
       () => [use("report_finding", { title: "Seen at the start", what_was_seen: "The page says 6.", kind: "other", view: 1, check_id: "c1" }), use("screenshot")],
       (turn) => [cases(...["c1.2", "c1.3"].map((rule) => ({ rule, result: "not_tried", saw: "No time to." })), { rule: "c1.1", result: "no_more_needed", saw: "It failed." }, ...seenAlready("c2.1", turn)), answer("c2", "does_not_hold", { finding_ids: [1] }), finish("All said.")],
-    ], { used: longFrom([2, 3]), ...HALF_USED });
+    ], { used: longFrom([2, 3]), ...MOST_USED });
     const { outcome, report, text, driver, after, liveText } = all;
     assert.deepEqual(begun(driver), [1, 4]);
     // It is told one turn before, last of all, and once.
@@ -1067,13 +1306,13 @@ describe("what a test tries of each item", () => {
 
   test("a conversation does not start afresh where nothing is open, near its end, or once it was told to end", async () => {
     // Everything is answered and tried: only finish is left.
-    const nothing = await play([{ text: "The heading is there." }], [(turn) => [cases(...seenAlready("c1", turn)), answer("c1")], looks, looks], { used: longFrom([2, 9]), ...HALF_USED });
+    const nothing = await play([{ text: "The heading is there." }], [(turn) => [cases(...seenAlready("c1", turn)), answer("c1")], looks, looks], { used: longFrom([2, 9]), ...MOST_USED });
     // Few turns are left: eight after the first long one. With one more it is told.
     const few = await play([TWO], [looks, looks, looks, looks], { used: longFrom([2, 3]), maxTurns: 10 });
     const enough = await play([TWO], [looks, looks, looks, looks], { used: longFrom([2, 3]), maxTurns: 11 });
     assert.deepEqual(begun(enough.driver), [1, 4]);
     // It is settled in the very reply before the change.
-    const settled = await play([{ text: "The heading is there." }], [looks, looks, (turn) => [cases(...seenAlready("c1", turn)), answer("c1")], looks], { used: longFrom([2, 9]), ...HALF_USED });
+    const settled = await play([{ text: "The heading is there." }], [looks, looks, (turn) => [cases(...seenAlready("c1", turn)), answer("c1")], looks], { used: longFrom([2, 9]), ...MOST_USED });
     // The last call comes with the reply before the change: it stays in the conversation that has it.
     const near = await play([TWO], Array.from({ length: 6 }, () => looks), { used: (turn) => ({ tokens: [30, 40, 50, 60, 72, 74][turn - 1]! * 1_000 }), limits: { maxTokens: 560_000 } });
     for (const [what, { driver }] of Object.entries({ nothing, few, settled, near })) assert.deepEqual(begun(driver), [1], what);

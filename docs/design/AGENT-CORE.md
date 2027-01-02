@@ -695,7 +695,7 @@ filter with one box to tick, which sends nothing when it is not ticked. The live
 writing down what it saw, which is what it did: nothing in it went wrong, and the test goes on. A finish sent back
 because an item has no answer writes nothing down, and the live log is not told of it. The run's own record keeps both
 as a finish that was not carried out. Finish waits for this look only while there is room for at least 20 turns and no
-more than half of the run's money and time is spent. A test may take 150 turns. That is a backstop against one that goes
+more than three quarters of the run's money and time is spent, or half of it in a test that several browsers share. A test may take 150 turns. That is a backstop against one that goes
 round and round: its money, its tokens and its time are meant to end it. So the room is the turns that are left, or as
 many as what is left of the tokens holds by what a turn took so far, where that is fewer (`turnsToGo`). The agent is told
 how many that is, and when five of its turns are left it is told again.
@@ -750,7 +750,7 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   it: that is one of the three times, whatever else is settled and however many turns are left. A model that never uses
   the list is told once, and its next finish is the end.
 - **A test that would end early is told so, once.** Where finish waits for nothing more and there is still room for a
-  look over the site (room for 20 turns, half of the money and half of the time), it names the rules closed without a try and
+  look over the site (room for 20 turns, a quarter of the money and of the time, and half of both in a shared test), it names the rules closed without a try and
   those tried in one or two cases with nothing wrong found, and says what the test has used of its turns, its time and
   its money, how many pages of the site it opened, and how much may still be sent. A rule that can take no other case is
   not named, and it is told to do only what the instructions do not rule out. An agent may close a rule for want of turns while most of them are
@@ -759,6 +759,25 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   nothing down is not told, for there is nothing to go by. A test that was told so had all it needed to end: where a page
   then stops answering, or the model declines, its answers and its summary stand, as after a limit below. What a
   safeguard stops stays stopped, and a fresh browser that does not open ends the test as before. A small test that is really done takes one turn more for this.
+- **Nor does it end with most pages of one form unopened.** At the end of each turn code notes the pages that what the
+  window shows links to, by the form of their address: the same but for the last part, where a number on the way counts
+  as any other. What stands after such a number is named as a page's title only where it is that one's own, or where the
+  number is of a date: of what stands under each of several numbers, and may be what is done with them, only what the
+  agent itself opened one of. Where a test opened two or more of a form of which five or more are known, and some are left, finish
+  names them (up to 30 of a form, 45 in all and 6,000 characters) and says that an item about all of something is about
+  these too. A test that looks for problems in general is told where it opened one alone. Of a form that the agent opened
+  none of, nothing is said: what it did not choose itself is not put to it. Finish waits for this while there is that
+  same room, at most three times, and of each form again only where one of the pages left was opened since. Code knows
+  what was opened, and not whether an item is about it: that is the agent's to say, and no answer changes by it. The
+  report says something of it only where a limit then ends the test before the agent finished again (`reachCutShort`).
+  Left out are links in a menu and at the head or foot of every page, those no visitor can see, files (any ending but that of
+  an html, asp or jsp page, so a page with another ending or with a dot in its name too), other websites, searches and filters where the instructions rule them out, whatever has a word in its address that may say it acts
+  (`mayBeNamed`, as an address the agent is told to open by itself; an ordinary title with such a word in it is left out
+  too), and an address with a query or of more than 200 characters as it reads. So entries told apart by a query alone,
+  or by a part before the last, are not named, and one that stands under two addresses may be named although it was
+  opened. Of a shared test each part is told of its own. At most 40 forms and 60 addresses of each are kept, out of
+  the first 500 links of a page. Nothing is opened by this: the agent opens what it chooses, one page
+  after another, within the limits of the test.
 - **Where the run itself then ends the test** (a limit, a reply that was cut off twice in a row, a model that could not be asked),
   every item has its answer, so it is no test that could not be finished. Its result does not say that the agent
   finished either: it begins with what ended the test, and says that the summary is from before that. So it is after the

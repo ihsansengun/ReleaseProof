@@ -339,6 +339,14 @@ const MOST_MENU = 12;
 const MOST_LOOKUP_FORMS = 6;
 /** Of those, how many that send to one address: a page whose forms change their fields as it loads leaves room for the others. */
 const MOST_FORMS_TO_ONE = 3;
+/**
+ * Of the pages that what a page shows links to (`Reach.links`): how many forms of address are kept, how many of each, and
+ * how long one may be: as it reads, and as it is sent, where a letter of another script takes six characters or nine.
+ */
+const MOST_FORMS_OF_ADDRESS = 40;
+const MOST_OF_A_FORM = 60;
+const MOST_OF_A_LINK = 200;
+export const MOST_OF_A_LINK_SENT = 1_000;
 /** How many addresses the window opened are kept (`Reach.opens`), and how long one may be to be kept with its query. */
 const MOST_OPENED = 500;
 const MOST_OF_AN_ADDRESS = 2_000;
@@ -468,6 +476,21 @@ const addressActs = (address: string): boolean => {
     return true;
   }
   return DESTRUCTIVE_PATH.test(path) || CLEARS.test(path) || namesActionIn(decoded(path));
+};
+
+/** Further words of an address that does something as it is opened: gives back, takes another's place, marks as read, begins or sends again. */
+const ACTS_TOO = /refund|impersonat|(log|sign)-?in-?as|mark-?(as-?)?(un)?read|restart|reboot|resend|retry/i;
+/** The end of an address that is a file's: one that a browser keeps opens no page. Not the number of a version ("/v1.2"), nor what most pages with an ending have. */
+const OF_A_FILE = /\.(?!(?:[xs]?html?|(?:as|js)px?)\/*$)(?=\d*[a-z])[a-z\d]{2,5}\/*$/i;
+/**
+ * Whether the run may name a page that a page links to as one more to look at: nothing in its address says that it acts,
+ * and it is no file. A word that may say so leaves it out also where it is a part of a title ("/p/border-collie"): a page
+ * that is not named costs less than one that does something as it is opened.
+ */
+export const mayBeNamed = (path: string, site: string): boolean => {
+  const [address, read] = [`${site}${path}`, decoded(path)];
+  if (ACTS.test(read) || ACTS_TOO.test(read) || addressActs(address) || OF_A_FILE.test(read)) return false;
+  return !actsWhenOpened(path) && !deletesWhenOpened(address) && !actsAsOpened(address) && !doesSomething(address, true);
 };
 
 /** A path of letters, digits and "/ . _ -" alone, no longer than is told whole. */
@@ -725,8 +748,15 @@ const covered = (words: string, secrets: readonly string[]): string => secrets.r
 export type LookupForm = { to: string; on: string; fields: string[] };
 
 /**
+ * Pages whose addresses have one form (`form`): the same but for the last part, as the entries of a list have. `opened`: how many
+ * of those linked to were opened. `left`: the others. `more`: there may be more of them than are kept.
+ */
+export type OfOneForm = { form: string; opened: number; left: string[]; more: boolean };
+
+/**
  * What of the site within reach a test has looked at, kept for all of its sessions: the addresses the site's menu
- * links to, as the page under test shows them; where each form that only looks something up is sent, and the page it
+ * links to, as the page under test shows them; those that what its pages show links to, by their form; where each form
+ * that only looks something up is sent, and the page it
  * was on; the addresses the window opened; and how many such forms were sent while the instructions rule out forms.
  * Addresses only, as path and query, of the website under test: nothing of the page's words.
  */
@@ -735,6 +765,8 @@ export class Reach {
   /** Each form that only looks something up, by where it is sent and the names of the fields a visitor fills in or chooses, with the page it was first seen on. */
   private readonly lookupForms = new Map<string, LookupForm>();
   readonly opened = new Set<string>();
+  /** The pages that what a page shows links to, by the form of their address, each under its path without a slash at the end. */
+  private readonly linked = new Map<string, Map<string, string>>();
   /** The paths forms were sent to with GET from this site: a form that sends to one of them was used, with or without a query. */
   readonly formsSent = new Set<string>();
   /** Forms that only look something up, sent while the instructions rule out forms: let through, and counted for the report. */
@@ -753,6 +785,65 @@ export class Reach {
   opens(address: URL): void {
     const whole = `${address.pathname}${address.search}`;
     if (this.opened.size < MOST_OPENED) this.opened.add(whole.length <= MOST_OF_AN_ADDRESS ? whole : address.pathname.slice(0, MOST_OF_AN_ADDRESS));
+  }
+
+  /** Notes pages that what a page shows links to: paths of this site, without a query. */
+  links(paths: readonly string[]): void {
+    for (const address of paths) {
+      const [path] = this.split(address);
+      if (path === "/") continue;
+      const form = this.formOf(path);
+      if (!this.linked.has(form) && this.linked.size >= MOST_FORMS_OF_ADDRESS) {
+        // Addresses that are each of a form of their own make room for a list that is met later.
+        const lone = [...this.linked].find(([, alike]) => alike.size === 1)?.[0];
+        if (lone === undefined) continue;
+        this.linked.delete(lone);
+      }
+      const alike = this.linked.get(form) ?? new Map<string, string>();
+      if (!alike.has(path) && alike.size < MOST_OF_A_FORM) alike.set(path, address);
+      this.linked.set(form, alike);
+    }
+  }
+
+  /** The form of a page's address: its path up to the last part. A number on the way there says which, as a year does, and not of what form. */
+  private formOf(path: string): string {
+    return path.slice(0, path.lastIndexOf("/") + 1).replace(/\/\d+(?=\/)/g, "/#");
+  }
+
+  /** The pages linked to so far, by the form of their address, and how many of that form were opened, whatever was asked of them. */
+  forms(): OfOneForm[] {
+    const opened = new Map<string, Set<string>>();
+    for (const path of new Set([...this.opened].map((address) => this.split(address)[0]))) {
+      if (path !== "/") opened.set(this.formOf(path), (opened.get(this.formOf(path)) ?? new Set()).add(path));
+    }
+    return [...this.linked].map(([form, alike]) => {
+      const of = opened.get(form) ?? new Set<string>();
+      const titles = form.includes("#") ? this.titlesIn([...alike.keys()], of) : undefined;
+      return { form, opened: of.size, left: [...alike].filter(([path]) => !of.has(path) && titles?.has(path) !== false).map(([, address]) => address), more: alike.size >= MOST_OF_A_FORM };
+    });
+  }
+
+  /**
+   * Of addresses with a number on the way to their last part, those whose last part is a page's title. A title is one
+   * thing's own. What stands under several numbers is what can be done with each of them, or a part of each, and so are
+   * several that stand under one, unless the number is of a day, a month or a year. Which of those do something cannot be
+   * told from a word, in whatever language, so of them only what the agent itself opened one of is taken for a page.
+   */
+  private titlesIn(paths: readonly string[], opened: ReadonlySet<string>): Set<string> {
+    const parts = (path: string): [string, string] => [path.slice(0, path.lastIndexOf("/") + 1), path.slice(path.lastIndexOf("/") + 1)];
+    const [under, of] = [new Map<string, number>(), new Map<string, number>()];
+    for (const path of paths) {
+      const [which, last] = parts(path);
+      under.set(which, (under.get(which) ?? 0) + 1);
+      of.set(last, (of.get(last) ?? 0) + 1);
+    }
+    const chosen = new Set([...opened].map((path) => parts(path)[1]));
+    return new Set(
+      paths.filter((path) => {
+        const [which, last] = parts(path);
+        return chosen.has(last) || (of.get(last) === 1 && (under.get(which) === 1 || /\/(19|20)\d\d\/(\d\d?\/){0,2}$/.test(which)));
+      }),
+    );
   }
 
   /**
@@ -788,8 +879,10 @@ export class Reach {
   /** An address as its path, without a slash at its end, and its query. */
   private split(address: string): [string, string] {
     const at = address.indexOf("?");
-    const path = at < 0 ? address : address.slice(0, at);
-    return [path.length > 1 ? path.replace(/\/+$/, "") : path, at < 0 ? "" : address.slice(at)];
+    // By a loop: a pattern takes the square of the length for an address that is mostly slashes.
+    let end = at < 0 ? address.length : at;
+    while (end > 1 && address[end - 1] === "/") end -= 1;
+    return [address.slice(0, end), at < 0 ? "" : address.slice(at)];
   }
 
   /** Each form that only looks something up, with the number of different ways it was used in: 1 where it was used and how is not known. */
@@ -823,11 +916,13 @@ export class Reach {
 
 /**
  * Read in the page, in a world of script of the run's own (`AgentBrowser.survey`): the addresses of the site its menus
- * link to, and each form on it that is not sent with POST, as `facts` (`FORM_FACTS`) reads one. Which of those only
+ * link to, the pages that the rest of it links to where a visitor can see the link (what stands in a menu, or at the
+ * head or the foot of every page, is no part of what this page shows), and each form on it that is not sent with POST,
+ * as `facts` (`FORM_FACTS`) reads one. Which of those only
  * look something up is judged outside the page (`looksUpOnly`), as for a step. It runs in the page and may use nothing
  * from outside itself but what it is handed.
  */
-function surveyed(origin: string, facts: (node: Element, enter: boolean) => unknown, most: number): { menu: string[]; forms: unknown[] } {
+function surveyed(origin: string, facts: (node: Element, enter: boolean) => unknown, most: number, longest: number, longestSent: number): { menu: string[]; links: string[]; forms: unknown[] } {
   const menu: string[] = [];
   for (const link of Array.from(document.querySelectorAll("nav a[href], header a[href], [role=navigation] a[href], [role=banner] a[href], [role=menubar] a[href]"))) {
     try {
@@ -837,17 +932,35 @@ function surveyed(origin: string, facts: (node: Element, enter: boolean) => unkn
       // An address that cannot be read is no page to open.
     }
   }
+  const links = new Set<string>();
+  for (const link of Array.from(document.querySelectorAll("a[href]")).slice(0, 5_000)) {
+    if (links.size >= 500) break;
+    try {
+      const to = new URL(link.getAttribute("href") ?? "", document.baseURI);
+      if (to.origin !== origin || to.search !== "" || to.pathname.length > longestSent || links.has(to.pathname) || link.hasAttribute("download")) continue;
+      if (to.pathname.length > longest && decodeURIComponent(to.pathname).length > longest) continue;
+      // An entry of a list may have a head and a foot of its own.
+      const edge = link.closest("header, footer, [role=banner], [role=contentinfo]");
+      if (link.closest("nav, [role=navigation], [role=menubar], [role=menu]") || (edge && !edge.closest("article, main, section, [role=article], [role=main]"))) continue;
+      // One that no visitor sees may be there to catch robots. A link may have no box of its own, and is then drawn in the one it stands in.
+      let drawn: Element | null = link;
+      while (drawn && getComputedStyle(drawn).display === "contents") drawn = drawn.parentElement;
+      if (drawn?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && getComputedStyle(link).visibility === "visible") links.add(to.pathname);
+    } catch {
+      // As above.
+    }
+  }
   const forms: unknown[] = [];
   for (const form of Array.from(document.forms)) {
     if (forms.length >= most) break;
     const method = (form.getAttribute("method") ?? "").trim().toLowerCase();
     if (method !== "post" && method !== "dialog") forms.push(facts(form, false));
   }
-  return { menu, forms };
+  return { menu, links: Array.from(links), forms };
 }
 
 /** What `surveyed` may give back: addresses, as text, and forms, each read again (`FormFacts`), no more of them than a page could sensibly hold. */
-const SURVEYED = z.object({ menu: z.array(z.string().max(2_000)).max(2_000), forms: z.array(z.unknown()).max(MOST_SURVEYED_FORMS) });
+const SURVEYED = z.object({ menu: z.array(z.string().max(2_000)).max(2_000), links: z.array(z.string().max(MOST_OF_A_LINK_SENT)).max(500), forms: z.array(z.unknown()).max(MOST_SURVEYED_FORMS) });
 
 /**
  * Elements that may be fields are asked one by one (`FIELD_FACTS`), which also reaches into a closed component. With
@@ -1855,6 +1968,9 @@ export class AgentBrowser {
       const issue = parsed.error.issues[0];
       return { parts: [text(`Invalid input for ${member}: ${issue ? `${issue.path.join(".") || "input"}: ${issue.message}` : "it could not be read"}.`)], error: true, failure: "form" };
     }
+    // What the step before led to, which this one may leave again before the turn ends (`survey`). Not each change of the
+    // address: a page may make any number of them, and a search may write what is typed into it letter by letter.
+    this.noteOpened();
     this.beginStep();
     this.setAs = undefined;
     const outcome = await this.attempt(member, parsed.data);
@@ -2530,10 +2646,12 @@ export class AgentBrowser {
 
   /**
    * Notes, for `Reach`, what the page in the window offers within the site: on the first page noted (the page under
-   * test), the addresses its menus link to; on every page, where each form that only looks something up is sent. Read
+   * test), the addresses its menus link to; on every page, the pages that what it shows links to, and where each form
+   * that only looks something up is sent. Read
    * in a world of script of the run's own, so that the page's script is not in the way, and read again here: only
    * addresses of this site; of the menu, none that acts when it is opened, deletes, clears or ends a visit; of the
-   * forms, those that only look something up (`looksUpOnly`), whether or not forms are ruled out.
+   * links, those that may be named as one more page (`mayBeNamed`); of the forms, those that only look something up
+   * (`looksUpOnly`), whether or not forms are ruled out.
    */
   async survey(): Promise<void> {
     // A page that does not answer holds nothing up: what is not read in time is not noted.
@@ -2542,26 +2660,27 @@ export class AgentBrowser {
     clearTimeout(timer);
   }
 
-  private async surveyNow(): Promise<void> {
-    if (!this.onSite()) return;
-    let here: URL;
-    try {
-      here = new URL(this.page.url());
-    } catch {
-      return;
-    }
-    const page = `${here.pathname}${here.search}`;
-    // The page in the window was opened, however it came there: a single-page site moves by its own script, and asks
-    // the server for no page.
+  /** Notes the page in the window as opened, however it came there: a single-page site moves by its own script, and asks the server for no page. Undefined where it is none of the site's. */
+  private noteOpened(): URL | undefined {
+    const here = URL.canParse(this.page.url()) ? new URL(this.page.url()) : undefined;
+    // The empty page of a browser just opened is none.
+    if (here?.origin !== this.origin) return undefined;
     this.reach.opens(here);
-    let found: { menu: string[]; forms: unknown[] } | undefined;
+    return here;
+  }
+
+  private async surveyNow(): Promise<void> {
+    const here = this.noteOpened();
+    if (!here) return;
+    const page = `${here.pathname}${here.search}`;
+    let found: { menu: string[]; links: string[]; forms: unknown[] } | undefined;
     const control = await this.session.context.newCDPSession(this.page).catch(() => undefined);
     if (!control) return;
     try {
       const tree = await control.send("Page.getFrameTree");
       const world = await control.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "releaseproof-survey" });
       // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
-      const answer = await control.send("Runtime.evaluate", { expression: `(() => { const __name = (made) => made; return (${surveyed.toString()})(${JSON.stringify(this.origin)}, ${FORM_FACTS_SOURCE}, ${MOST_SURVEYED_FORMS}); })()`, contextId: world.executionContextId, returnByValue: true });
+      const answer = await control.send("Runtime.evaluate", { expression: `(() => { const __name = (made) => made; return (${surveyed.toString()})(${JSON.stringify(this.origin)}, ${FORM_FACTS_SOURCE}, ${MOST_SURVEYED_FORMS}, ${MOST_OF_A_LINK}, ${MOST_OF_A_LINK_SENT}); })()`, contextId: world.executionContextId, returnByValue: true });
       found = answer.exceptionDetails ? undefined : SURVEYED.safeParse(answer.result.value).data;
     } catch {
       found = undefined;
@@ -2570,8 +2689,11 @@ export class AgentBrowser {
     }
     if (!found) return;
     const kept = (address: string) => address.startsWith("/") && address.length <= 300 && !actsWhenOpened(address);
+    const toLookAt = (address: string) => kept(address) && !DESTRUCTIVE_PATH.test(address) && !CLEARS.test(address) && !ENDS_VISIT.test(decoded(address)) && address !== page;
     // The menu of the first page that shows one: a menu drawn late is read on a later turn.
-    if (!this.reach.menu?.length) this.reach.menu = [...new Set(found.menu)].filter((address) => kept(address) && !DESTRUCTIVE_PATH.test(address) && !CLEARS.test(address) && !ENDS_VISIT.test(decoded(address)) && address !== page).slice(0, MOST_MENU);
+    if (!this.reach.menu?.length) this.reach.menu = [...new Set(found.menu)].filter(toLookAt).slice(0, MOST_MENU);
+    // A test that stays on one page opens no other, and one that may look nothing up is named no address that does.
+    if (!this.limits.stay) this.reach.links(found.links.filter((path) => mayBeNamed(path, this.origin) && !(this.limits.noLookups && readsAsLookup(new URL(`${this.origin}${path}`)))));
     if (this.limits.noLookups) return;
     for (const one of found.forms) {
       const form = FormOf.safeParse(one).data?.form;
@@ -2586,6 +2708,11 @@ export class AgentBrowser {
   /** How many pages of the site the window opened so far (`Reach.pagesOpened`). */
   pagesOpened(): number {
     return this.reach.pagesOpened();
+  }
+
+  /** The pages linked to so far by the form of their address (`Reach.forms`), each address as the model is shown one. */
+  forms(): OfOneForm[] {
+    return this.reach.forms().map((one) => ({ ...one, left: one.left.map((address) => this.shown(`${this.origin}${address}`)) }));
   }
 
   /** What is within reach and was not looked at, or hardly (`Reach.left`), each address as the model is shown one. */

@@ -12,7 +12,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { Site } from "../bench/contract.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import type { BriefDraft } from "../src/agent/brief.ts";
-import { keptWords, MEMBERS, Reach, shownAddress } from "../src/agent/browser.ts";
+import { keptWords, mayBeNamed, MEMBERS, Reach, shownAddress } from "../src/agent/browser.ts";
 import { runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -821,6 +821,69 @@ describe("the agent's limits, held where they take effect", () => {
     bare.sees({ to: "/find", on: "/", fields: ["q"] });
     bare.formsSent.add("/find");
     assert.deepEqual(bare.left().forms, [{ on: "/", to: "/find", fields: ["q"], ways: 1 }]);
+  });
+
+  test("pages are kept by the form of their address, each once, with how many of them were opened", () => {
+    const reach = new Reach();
+    reach.links(["/book/1", "/book/2/", "/book/2", "/book/3", "/2025/11/one", "/2026/2/two", "/one", "/two/", "/"]);
+    const forms = () => reach.forms().map(({ opened, left, more }) => [opened, left, more]);
+    assert.deepEqual(forms(), [[0, ["/book/1", "/book/2/", "/book/3"], false], [0, ["/2025/11/one", "/2026/2/two"], false], [0, ["/one", "/two/"], false]]);
+    // Opened with or without a slash at its end, and with any query, whether or not a page linked to it. The home page is of no form.
+    for (const address of ["/book/2?from=shelf", "/book/3/", "/book/4", "/two", "/"]) reach.opens(new URL(address, "http://x.example"));
+    assert.deepEqual(forms(), [[3, ["/book/1"], false], [0, ["/2025/11/one", "/2026/2/two"], false], [1, ["/one"], false]]);
+  });
+
+  test("where a number says which thing is meant, what stands after it is a page's title only where it is that thing's own", () => {
+    const left = (links: string[], opened: string[] = []) => {
+      const reach = new Reach();
+      reach.links(links);
+      for (const address of opened) reach.opens(new URL(address, "http://x.example"));
+      return reach.forms().flatMap((form) => form.left);
+    };
+    // A title of each, or several of a day, of a month or of a year.
+    const titles = ["/question/11/why-so", "/question/12/how-so", "/2026/2/a-walk", "/2026/2/a-swim", "/2025/11/30/a-run", "/2025/11/30/a-rest", "/2024/a-year"];
+    assert.deepEqual(left(titles).sort(), [...titles].sort());
+    // What is done with each of several things, or several of what may be done with one.
+    const done = ["/row/1/supprimer", "/row/2/supprimer", "/row/1/modifier", "/row/2/modifier", "/thing/7/verrouiller", "/thing/7/dupliquer", "/2026/2/supprimer", "/2025/3/supprimer"];
+    assert.deepEqual(left(done), []);
+    // But the same of others as the agent itself opened of one.
+    assert.deepEqual(left(done, ["/row/1/modifier", "/thing/7/dupliquer"]), ["/row/2/modifier"]);
+  });
+
+  test("a page is named as one more to look at only where nothing in its address says that it acts, and it is no file to keep", () => {
+    const site = "https://x.example";
+    for (const path of ["/book/1", "/book/1/", "/2026/2/a-walk", "/docs/v1.2", "/book/one.html", "/book/one.aspx", "/research/soil", "/search/red", "/%D0%BA%D0%BD%D0%B8%D0%B3%D0%B0/1"]) assert.equal(mayBeNamed(path, site), true, path);
+    for (const path of [
+      ...["/refund/1", "/pay/1", "/impersonate/1", "/checkout/5", "/login-as/5", "/mark-as-read/5", "/mark-unread/5", "/restart/5", "/reboot/5", "/resend/5", "/retry/5"],
+      ...["/vote/up/1", "/book/5/delete", "/book/clear", "/book/sign-out", "/book/add-to-basket", "/follow/5/now", "/invite/5", "/book/%64elete/5", "/%6Frder/5", "/close/5", "/opt-out/5", "/bag/add"],
+      ...["/book/all.zip", "/book/list.csv", "/book/plan.docx", "/book/plan.PDF", "/book/talk.mp3", "/book/day.ics", "/book/all.7z/"],
+    ]) assert.equal(mayBeNamed(path, site), false, path);
+  });
+
+  test("a page cannot fill what is kept of the others: so many forms, and so many addresses of each", () => {
+    const reach = new Reach();
+    reach.links(Array.from({ length: 500 }, (_, n) => `/many/${n}-of-them`));
+    reach.links(["/book/1", "/book/2"]);
+    assert.deepEqual(reach.forms().map(({ left, more }) => [left.length, more]), [[60, true], [2, false]]);
+    for (let n = 0; n < 100; n += 1) reach.links([`/f${n}/a`]);
+    assert.equal(reach.forms().length, 40);
+    // Addresses that are each of a form of their own make room for a list that is met later.
+    const lone = new Reach();
+    lone.links(Array.from({ length: 45 }, (_, n) => `/name-${n}/p/${n}`));
+    lone.links(Array.from({ length: 9 }, (_, n) => `/book/${n + 1}`));
+    assert.equal(lone.forms().length, 40);
+    assert.deepEqual(lone.forms().filter(({ left }) => left.length > 1).map(({ left }) => left.length), [9]);
+    // Each that was opened counts, also where there are more of a form than are kept.
+    reach.links(Array.from({ length: 200 }, (_, n) => `/many/${n}-of-them`));
+    for (const address of ["/many/100-of-them", "/many/199-of-them?from=list", "/many/199-of-them/", "/many/3-of-them", "/book/2", "/book/77"]) reach.opens(new URL(address, "http://x.example"));
+    assert.deepEqual(reach.forms().slice(0, 2).map(({ opened, left, more }) => [opened, left.length, more]), [[3, 59, true], [2, 1, false]]);
+    // An address that is mostly slashes is read in no time.
+    const long = new Reach();
+    const began = Date.now();
+    for (let n = 0; n < 400; n += 1) long.opens(new URL(`http://x.example/${"/".repeat(1_900)}a${n}`));
+    long.links(["/book/1"]);
+    for (let n = 0; n < 20; n += 1) long.forms();
+    assert.ok(Date.now() - began < 2_000, `${Date.now() - began} ms`);
   });
 
   test("in how many different ways each form was used is counted, as numbers alone", () => {
