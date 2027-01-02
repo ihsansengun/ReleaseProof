@@ -1,4 +1,4 @@
-// Instructions that keep a test to one page which is not the page it starts on (`agent/brief.ts`, `keptElsewhere`): the
+// Instructions that keep a test to a page which is not the one it starts on (`agent/brief.ts`, `pagesKeptTo`): the
 // browser has to go there first, so "stay on the page the test starts at" is no limit of theirs. Made-up instructions,
 // a small made-up site served from this machine, and a scripted model.
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { type BriefDraft, keptElsewhere, limitsInWords, readBrief } from "../src/agent/brief.ts";
+import { type BriefDraft, pagesKeptTo, readBrief } from "../src/agent/brief.ts";
 import { MEMBERS } from "../src/agent/browser.ts";
 import { type AgentOutcome, runAgent } from "../src/agent/core.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -38,112 +38,67 @@ class Scripted implements Driver {
   async close(): Promise<void> {}
 }
 
-/** Each keeps the test to a page that is not the site's front page, whatever a model made of it. */
-const ELSEWHERE = [
-  "On the Rooms page, every room shows its size, its price and a phone number. Only look at the Rooms page.",
-  "Only look at the Rooms page.",
-  "Look only at the rooms page.",
-  "Just test the contact page, please.",
-  "Test just the \"Rooms\" page.",
-  "Check the rooms page only.",
-  "The about us page only.",
-  "Stay on the rooms page.",
-  "Please stay on our team page and report broken images",
-  "Keep to the rooms page; other pages are out of scope.",
-  "Limit the test to the rooms page.",
-  "Do not leave the rooms page.",
-  "Only check the phone numbers on the rooms page.",
-  "- Every room has a picture\n- Only look at the rooms page",
-  "Only look at the rooms page and the help page.",
-  "Only test /rooms.",
-  "Only look at https://rooms.example/rooms and nothing else.",
-];
-/** Each names another page as the place of the test, and rules out leaving "the page": that page, and not the front page. */
-const STAY_AFTER_IT_IS_NAMED = [
-  "Check the sizes on the rooms page. Stay on this page.",
-  "Open the menu, then go to the rooms page and check the sizes. Do not leave that page.",
-  "On the rooms page, every room shows its size. Do not leave the page.",
-  "On the Rooms page, check that every room shows its size. Stay on that page.",
-  "Go to the rooms page and check the sizes. Do not navigate anywhere else.",
-  "Look at the rooms page. Every room shows its size. No navigation to other pages.",
-];
-/** In each of these the page to stay on is the one the test starts at, or no page is named as the one to keep to. */
-const NOT_ELSEWHERE = [
-  // The page to stay on was said before another one was named, or none is named at all.
-  "Stay on this page. Go to the contact section and check the phone number.",
-  "Stay on this page. Check that the rooms page is in the menu.",
-  "Do not navigate away. Look at the rooms page link.",
-  "In the contact page section at the bottom, check the phone number. Do not leave the page.",
-  "On the homepage, check the logo. Stay on this page.",
-  "Do not go to the rooms page. Stay on this page.",
-  // No page by a name of its own.
-  "Only test 3 pages.",
-  "Only test the three main pages.",
-  "Only look at the first page of results.",
-  "Only check images on page.",
-  "Only check the footer of the page.",
-  "Only look at links to rooms page.",
-  "Just check the mobile page.",
-  "Only test our new page.",
-  "Only test https://rooms.example/.",
-  "On the rooms page, every room shows its size.",
-  "Go to the rooms page and check the sizes.",
-  "Stay on the homepage.",
-  "Only look at the home page.",
-  "Only test the landing page.",
-  "Homepage only.",
-  "Stay on this page and report broken images.",
-  "Do not navigate away.",
-  "Do not leave the page.",
-  "Only look at the page.",
-  "Only test one page.",
-  "Stay on the homepage. Check that the link to the rooms page is there.",
-  "Stay on the homepage; only look at the rooms page link.",
-  "Stay on the front page. On the rooms page the sizes are wrong, we know.",
-  "Check that users stay on the rooms page after they sign in.",
-  "Check the banner that says \"Only look at the rooms page\".",
-  "Do not only look at the rooms page.",
-  "You do not need to stay on the rooms page.",
-  "Report any broken images.",
+/** What the instructions say, where the test starts, the pages a reader gives as those the test is kept to, and what is left of them. */
+const READ: [instructions: string, startsAt: string, read: string[], left: string[]][] = [
+  ["On the Rooms page, every room shows its size. Only look at the Rooms page.", "/", ["the Rooms page"], ["the Rooms page"]],
+  ["Look only at \"Rooms\" page", "/en/", ["the Rooms page"], ["the Rooms page"]],
+  ["**Only look at the Rooms page**", "/", ["Rooms page"], ["Rooms page"]],
+  ["Only test the homepage and /contact.", "/", ["the homepage", "/contact"], ["the homepage", "/contact"]],
+  ["Only look at https://rooms.example/rooms and nothing else.", "/", ["https://rooms.example/rooms"], ["https://rooms.example/rooms"]],
+  ["Nur die Zimmer-\u00dcbersicht pr\u00fcfen.", "/de", ["Zimmer-\u00dcbersicht"], ["Zimmer-\u00dcbersicht"]],
+  ["Only look at the rooms page and the help page.", "/", ["the rooms page", "the help page", " the rooms page "], ["the rooms page", "the help page"]],
+  // The start page by another name or by its address is the other limit.
+  ["Stay on the \"Home\" page.", "/", ["\"Home\" page"], []],
+  ["Only test our landing page.", "/", ["our landing page"], []],
+  ["Only test https://rooms.example/en/. Do not navigate away.", "/en", ["https://rooms.example/en/"], []],
+  ["Only test /rooms", "/rooms?from=mail", ["/rooms"], []],
+  ["Only test /", "/", ["/"], []],
+  // A page that the instructions do not name is none of theirs.
+  ["Report any broken images.", "/", ["the rooms page"], []],
+  ["Only look at the bedrooms page.", "/", ["the rooms page"], []],
+  ["Only look at the rooms page.", "/", ["", "  ", "..."], []],
 ];
 
 describe("instructions that keep a test to a page it does not start on", () => {
-  test("code reads them as that in their ordinary wordings, and nothing that is said of the front page or of the site", () => {
-    for (const words of [...ELSEWHERE, ...STAY_AFTER_IT_IS_NAMED]) assert.equal(keptElsewhere(words, "/"), true, words);
-    for (const words of NOT_ELSEWHERE) assert.equal(keptElsewhere(words, "/"), false, words);
+  test("the pages they were read as keeping it to are held against their own words and against where the test starts", () => {
+    for (const [instructions, startsAt, read, left] of READ) assert.deepEqual(pagesKeptTo(read, instructions, startsAt), left, `${instructions} ${startsAt}`);
+    const many = Array.from({ length: 30 }, (_, one) => `room ${one} page`);
+    assert.equal(pagesKeptTo(many, many.join(", "), "/").length, 20);
+    const long = `the ${"very ".repeat(100)}long page`;
+    assert.equal(pagesKeptTo([long], `Only look at ${long}.`, "/")[0]!.length, 200);
   });
 
-  test("only where the test starts at the site's front page: an address further in can be the very page they name", () => {
-    for (const front of ["/", "/?from=mail", "/en", "/en/", "/en-gb", "/EN_gb/", "/index.html"]) assert.equal(keptElsewhere("Only look at the rooms page.", front), true, front);
-    for (const further of ["/rooms", "/rooms/", "/en/rooms", "/about", "/index.html/rooms"]) assert.equal(keptElsewhere("Only look at the rooms page.", further), false, further);
-  });
-
-  test("the limit to stay on the start page is then not held, whoever read it; it is held as before where the start page is meant", async () => {
-    const read = (words: string, from: string, stay: boolean) => readBrief(new Scripted({ stayOnStartPage: stay }), words, from);
-    for (const words of [...ELSEWHERE, ...STAY_AFTER_IT_IS_NAMED]) {
-      const brief = await read(words, "/", true);
+  test("the limit to stay on the start page is then not held, whoever read it, and it is held as before where no other page is left", async () => {
+    const read = (words: string, stay: boolean, pages?: string[], from = "/") => readBrief(new Scripted({ stayOnStartPage: stay, ...(pages ? { keptToPages: pages } : {}) }), words, from);
+    // Read by the model alone, by code alone ("do not leave the page"), and by neither.
+    for (const [words, stay] of [["Only look at the rooms page.", true], ["On the rooms page, every room shows its size. Do not leave the page.", false], ["Only look at the homepage and the rooms page.", false], ["Only look at the rooms page.", false]] as const) {
+      const brief = await read(words, stay, ["the rooms page"]);
       assert.equal(brief.stayOnStartPage, false, words);
-      assert.equal(brief.elsewhere, true, words);
+      assert.deepEqual(brief.keptTo, ["the rooms page"], words);
+      assert.equal("keptToPages" in brief, false, words);
     }
-    const inWords = "On the rooms page, every room shows its size. Do not leave the page.";
-    assert.equal(limitsInWords(inWords).stay, true, "code arms it by itself");
-    assert.equal((await read(inWords, "/", false)).stayOnStartPage, false);
-    for (const [words, from] of [["Only look at the rooms page.", "/rooms"], ["Stay on the homepage.", "/"], ["Report any broken images.", "/"]] as const) {
-      const brief = await read(words, from, true);
-      assert.equal(brief.stayOnStartPage, true, words);
-      assert.equal("elsewhere" in brief, false, words);
+    // Both readings say "stay", and the model names a page as well: it is held.
+    const both = await read("Stay on this page. The rooms page only has to be linked in the menu.", true, ["the rooms page"]);
+    assert.equal(both.stayOnStartPage, true);
+    assert.equal("keptTo" in both, false);
+    // No page named, one that is not in the instructions, or the start page: as before, by either reading.
+    for (const pages of [undefined, [], ["the garden page"], ["the homepage"]]) {
+      for (const [words, stay] of [["Stay on the homepage.", false], ["Remain where you begin. Nothing of the homepage is to be left.", true]] as const) {
+        const brief = await read(words, stay, pages);
+        assert.equal(brief.stayOnStartPage, true, words);
+        assert.equal("keptTo" in brief, false, words);
+      }
+      assert.equal((await read("Report any broken images.", false, pages)).stayOnStartPage, false);
     }
-    assert.equal((await read("Stay on the homepage.", "/", false)).stayOnStartPage, true);
-    for (const words of NOT_ELSEWHERE) assert.equal((await read(words, "/", true)).stayOnStartPage, true, words);
     // The other limit is its own matter.
-    assert.equal((await read("Only look at the rooms page. Do not submit any forms.", "/", true)).noFormSubmission, true);
+    assert.equal((await read("Only look at the rooms page. Do not submit any forms.", false, ["the rooms page"])).noFormSubmission, true);
   });
 
-  test("the reader of the instructions is told which page that limit is about", async () => {
+  test("the reader of the instructions is told what each of the two is", async () => {
     const driver = new Scripted({});
     await readBrief(driver, "Only look at the rooms page.", "/");
-    assert.match(driver.asked[0]!, /stayOnStartPage is true only if they said to stay on the page the test starts at \(startsAt\)/);
-    assert.match(driver.asked[0]!, /It is false where the page they keep the test to is another one/);
+    assert.match(driver.asked[0]!, /stayOnStartPage is true only if they keep the test to the one page it starts at \(startsAt\)/);
+    assert.match(driver.asked[0]!, /keptToPages: the pages they keep the whole test to, where another page than the one it starts at is among them/);
   });
 
   describe("in a browser", () => {
@@ -175,29 +130,21 @@ describe("instructions that keep a test to a page it does not start on", () => {
 
     test("the page they name can be reached by a link and by its address, and the agent is told to keep to it", async () => {
       const from = seen.length;
-      const { outcome, driver } = await run("On the Rooms page, every room shows its size. Only look at the Rooms page.", { stayOnStartPage: true }, [[pressRooms()], [use("navigate", { url: "/" })], [use("navigate", { url: "/rooms" })]]);
+      const { outcome, driver } = await run("On the Rooms page, every room shows its size. Only look at the Rooms page.", { keptToPages: ["the Rooms page"] }, [[pressRooms()], [use("navigate", { url: "/" })], [use("navigate", { url: "/rooms" })]]);
       assert.match(driver.told[1]!, /Page: "\/rooms"/);
       assert.match(driver.told[3]!, /Page: "\/rooms"/);
       assert.deepEqual(outcome.declined, []);
       assert.equal(seen.slice(from).filter((at) => at === "/rooms").length, 2);
-      assert.match(driver.told[0]!, /- Stay on the page under test: no\. The instructions keep this test to a page, or to pages, other than the one it starts on\. Go there first, by the site's own links or by address, and then look at no page they do not name\./);
+      assert.match(driver.told[0]!, /- Stay on the page under test: no\. The instructions were read as keeping this test to these pages, in their words: "the Rooms page"\. Go there, by the site's own links or by address, and test no other page\./);
     });
 
     test("finish is not held for a look at the rest of the menu, which they ruled out", async () => {
       const report = { checks: [{ text: "Report any broken images.", kind: "report" as const, rules: [] }] };
-      const { driver } = await run("Report any broken images. Only look at the Rooms page.", { ...report, stayOnStartPage: true }, [[pressRooms()]]);
+      const { driver } = await run("Report any broken images. Only look at the Rooms page.", { ...report, keptToPages: ["the Rooms page"] }, [[pressRooms()]]);
       assert.equal(driver.told.some((words) => words.includes("/garden") && /finish/i.test(words)), false, driver.told.join("\n---\n"));
       // Where they keep it to no page, it is held for that, as before.
       const free = await run("Report any broken images.", report, [[pressRooms()]]);
       assert.equal(free.driver.told.some((words) => words.includes("/garden")), true);
-    });
-
-    test("a test whose instructions could not be read names no limit to the start page either", async () => {
-      const none = async (instructions: string) => (await run(instructions, { checks: "none" as never }, [])).outcome;
-      const named = await none("Check the sizes on the rooms page. Do not leave the page.");
-      assert.match(named.stopped ?? "", /could not be read into a checklist/);
-      assert.equal(named.brief.stayOnStartPage, false);
-      assert.equal((await none("Stay on the homepage.")).brief.stayOnStartPage, true);
     });
 
     test("told to stay on the page it starts on, it still opens no other", async () => {

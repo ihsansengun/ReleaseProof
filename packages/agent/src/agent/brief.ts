@@ -28,6 +28,8 @@ export const BriefDraft = z.object({
   ),
   /** They said to stay on the page the test starts at: no other page is to be opened. */
   stayOnStartPage: z.boolean(),
+  /** The pages they keep the whole test to, where another than the one it starts at is among them, each in their words. Empty where there is none, and read so where an answer leaves it out. */
+  keptToPages: z.array(z.string()).prefault([]),
   /** They said not to submit forms. */
   noFormSubmission: z.boolean(),
   /** They ruled out searching, sorting or filtering on the site, in any wording. */
@@ -78,7 +80,7 @@ export type AskedOnly = { devices?: string[]; cookies?: CookieAnswer["answer"][]
  * `checksLeftOut`: how many more things to check the instructions named than a test takes (`MOST_CHECKS`). Those are
  * not tested, and the report says so: absent or 0 where none were left out.
  */
-export type Brief = Omit<BriefDraft, "checks" | "noLookups" | "devices" | "cookies" | "cleanEach"> & {
+export type Brief = Omit<BriefDraft, "checks" | "keptToPages" | "noLookups" | "devices" | "cookies" | "cleanEach"> & {
   /** `askedOnly`: absent where the check is asked for everywhere, and always in a test with one browser: there it is not read. */
   checks: { id: string; text: string; kind: "verify" | "report"; askedOnly?: AskedOnly }[];
   checksLeftOut?: number;
@@ -109,11 +111,11 @@ export type Brief = Omit<BriefDraft, "checks" | "noLookups" | "devices" | "cooki
    */
   noLookups?: true;
   /**
-   * The instructions keep the test to a page, or to pages, other than the one it starts on (`keptElsewhere`): the agent
-   * has to go there, so `stayOnStartPage` is false whoever read it, and no look over the rest of the site is asked for.
-   * No code holds the agent to those pages: it is told. Absent where they do not.
+   * The pages the instructions keep the whole test to, in their words, where it has to leave the page it starts on for one
+   * of them (`pagesKeptTo`): `stayOnStartPage` is then false. A reading, given to the agent: no code knows which address a
+   * name stands for, so none holds it to them. Absent where there are none.
    */
-  elsewhere?: true;
+  keptTo?: string[];
   /**
    * In a test that may change the website: what the instructions rule out and code holds in the whole of it
    * (`ruled-out.ts`), each with the words it rests on where a model read it. Absent where there is nothing.
@@ -149,7 +151,8 @@ Rules:
 - rules: the separate things a check says or asks for, in the writer's words, each able to be right while another is wrong. "The name, the date and the total on the summary are right" holds three. A check that says one thing has one rule. Where it refers to rules written elsewhere ("as the help page says"), write that as one rule: the tester reads them there. Never add a rule the writer did not ask for.
 - kind "verify": they want a stated thing confirmed ("verify that the logo is visible"). kind "report": they want a class of problem looked for and reported ("report any broken images").
 - Limits are only what the writer wrote: staying on one page, not submitting forms, anything else they ruled out. If they did not say it, it is not a limit.
-- stayOnStartPage is true only if they said to stay on the page the test starts at (startsAt), such as the homepage or this page, or not to navigate elsewhere from it. It is false where the page they keep the test to is another one: with startsAt "/", "Only look at the contact page" and "On the team page, ... Do not leave that page" are both false, for the tester has to go to that page first. Name such a limit in otherLimits, in their words.
+- stayOnStartPage is true only if they keep the test to the one page it starts at (startsAt): "stay on the homepage", "this page only", "do not navigate away", with no other page named as the one to be on.
+- keptToPages: the pages they keep the whole test to, where another page than the one it starts at is among them, each named in their words with nothing added. With startsAt "/", "Only look at the contact page" gives ["the contact page"]; "On the team page, every photo has a name. Do not leave that page" gives ["the team page"]; "Only test the homepage and the contact page" gives ["the homepage", "the contact page"]. stayOnStartPage is then false, for the tester has to go there. It is empty in every other case: where they keep the test to the start page alone, whatever they call it ("stay on this page; the contact page only has to be linked in the menu"); where they keep it to no page; where a page is only the place of one check, or one check is narrowed to it ("test the whole site, and check opening times only on the contact page"); and where a sentence says something of a page ("the contact page only takes short messages").
 - noLookups is true when they ruled out searching, sorting or filtering on the site, in any wording: "do not use the search", "look at the pages without searching", "use the menu instead of the search", "do not submit any forms: search, login, newsletter", "skip the search". It is false when they asked for it, allowed it, or set it apart from what they ruled out ("do not submit any form other than the search", "searching is fine", "you may search", "check that sorting works"), when they only narrowed it to what is looked for, a way or a time ("never search for personal data", "do not search until the page has loaded"), and when they said nothing about it. A rule against submitting forms that names no search, sort or filter does not make it true.
 - devices: what they said to look at the website on, the first they name first. kind "phone" for a phone, a mobile or a named phone model; kind "desktop" for a desktop, a laptop, or a window size with no device named. width and height are the numbers they give, in pixels, and null for one they do not give: never fill one in. The same thing asked for on a desktop and on a phone is two devices. Empty when they name neither a device nor a size. model is the phone they name ("iPhone 15"), and null where they name none and for a desktop. A tablet, or another browser than the usual one, cannot be opened: leave it out and name it in unclear.
 - cookies: how they said to answer a cookie or consent notice. answer "accept" for accepting all, "reject" for refusing, "manage" for opening its settings and choosing there. words: when and how, in their words ("on mobile", "using Manage Cookies, switch everything off"). One entry for each way they name. Empty when they said nothing of it. Leaving out an "opt-in", a newsletter or an e-mail address is about a form or marketing, not an answer to a cookie notice, unless they name cookies, tracking or consent.
@@ -235,29 +238,6 @@ const ASKS_ANOTHER_PAGE = [
   String.raw`(?:explore|crawl|browse|walk through|go through|click through|navigate) (?:the |this |our )?(?:whole |entire )?(?:site|website|(?:[a-z'-]+ )?(?:pages|flow|process|journey|steps))\b`,
   String.raw`(?:test|check|review|inspect|examine|look at) the (?!(?:home|start|starting|landing|front|main|first|current|same|whole|entire|tested|given) )(?:[a-z'-]+ ){1,2}page(?! (?:links?|buttons?|titles?|headers?|headings?|banners?)\b)(?=$| )`,
 ].map((pattern) => new RegExp(`^(?:${TESTER} (?:should|must|can|may|need to|will) )?(?:also |now )?${pattern}`));
-/** The start page by a name that no other page has. */
-const HOME = /\b(?:home ?page|(?:start(?:ing)?|landing|front|main) page)\b/;
-/** Words before "page" that name no page of their own: the start page, the one in the window, or no certain one. */
-const NO_NAME = String.raw`(?:home|homepage|start|starting|landing|front|main|first|second|last|current|same|one|two|three|four|five|six|seven|eight|nine|ten|\d+|few|some|several|many|most|more|single|given|tested|this|that|these|those|whole|entire|full|web|website|site|mobile|phone|desktop|live|staging|new|old|public|other|another|different|any|every|each|all|both|next|previous|top|bottom|links?|buttons?|on|in|at|from|the|a|an|our|your|its|their)`;
-/** A page by a name of its own ("the contact page"), and not something on it or leading to it ("the contact page link"); or an address on the site, further in than its front page. */
-const NAMED_PAGE = String.raw`(?:(?:(?:the|a|an|our|your|its|their) )?(?:(?!${NO_NAME} )[a-z0-9'&-]+ ){1,4}pages?\b(?! (?:links?|buttons?|titles?|headers?|headings?|banners?|sections?|forms?|tabs?|icons?)\b)|(?:https?:\/\/[^\s/]+)?\/[a-z0-9]\S*)`;
-const LOOKS = String.raw`(?:smoke )?(?:test|check|look at|look|cover|examine|inspect|visit|open|use|read|review)`;
-/** Something on a page, before the page is named: "the phone numbers on". */
-const SOMETHING_ON = String.raw`(?:(?:[a-z0-9'-]+ ){1,6}?(?:on|of|in|at) )?`;
-/** The test is kept to a page named so: "only look at the contact page", "the contact page only", "stay on the contact page". */
-const KEEPS_TO_NAMED = [
-  String.raw`(?:only|just|solely) ${LOOKS} ${SOMETHING_ON}${NAMED_PAGE}`,
-  String.raw`${LOOKS} (?:only|just|solely) (?:at )?${SOMETHING_ON}${NAMED_PAGE}`,
-  String.raw`(?:only|just) ${NAMED_PAGE}`,
-  String.raw`(?:${LOOKS} )?${NAMED_PAGE} only\b`,
-  String.raw`(?:always |only |just |strictly )?(?:stay|remain|keep|stick)(?: only| strictly| always| just)? (?:on|at|within|to) ${NAMED_PAGE}`,
-  String.raw`(?:limit|restrict|confine|keep) (?:(?:the |this |your )?(?:test|testing|tests|run|checks?|scope)|yourself) to ${NAMED_PAGE}`,
-].map((pattern) => new RegExp(`^(?:(?:${TESTER} (?:must|should|shall|need to|needs to|have to|has to|are to|is to|will)|(?:make|be) sure (?:to|(?:that )?you)|remember to) )?${pattern}`));
-/** After "do not": leaving a page named so. */
-const LEAVES_NAMED = new RegExp(`^(?:leav(?:e|ing)|(?:go|going|navigate|navigating|move|moving|look|looking) (?:away from|outside(?: of)?|beyond|off)) ${NAMED_PAGE}`);
-/** What is said or asked is on a page named so: "on the contact page, every office has a phone number", "go to the contact page". */
-const ABOUT_NAMED = new RegExp(`^(?:${TESTER} (?:should|must|can|may|need to|will) )?(?:also |now )?(?:on|in|(?:go|navigate|browse|head|move on|continue|proceed|click through) to|${LOOKS} ${SOMETHING_ON}) ?${NAMED_PAGE}`);
-
 /** The instructions ask for a form to be sent. */
 const ASKS_SUBMIT = [
   String.raw`(?:submit|send(?: off)?) (?:it|them|(?:(?:the|a|an|this|that|these|those|its|their|your|each|every|all|both) )?(?:[a-z-]+ ){0,2}forms?)\b`,
@@ -290,11 +270,35 @@ export const unmarked = (instructions: string): string =>
     .replace(/(?<![\p{L}\p{N}])[*_~]+(?=[\p{L}\p{N}"'\u201c\u2018([])|(?<=[\p{L}\p{N}.,:;!?"'\u201d\u2019)\]])[*_~]+(?![\p{L}\p{N}])/gu, "")
     .replace(/([.!?]+)(?=[)\]])/g, "$1 ");
 
+/** Words as they are compared: marks, case and white space aside. */
+const evened = (text: string): string => ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
 /** Whether some words, two of them or more, stand in the instructions as they are written there: marks, case and white space aside, and no word begun in the middle. */
 export function standsIn(words: string, instructions: string): boolean {
-  const evened = (text: string): string => ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
   const said = evened(words);
   return said.trim().includes(" ") && evened(instructions).includes(said);
+}
+
+/** The most pages a brief holds as those a test is kept to, and the most characters of each. */
+const [MOST_PAGES_KEPT_TO, MOST_OF_A_PAGE] = [20, 200];
+const STARTS_THERE = new RegExp(`^ (?:(?:the|this|that|our|your|my|its) )*(?:home|${START_PAGE}) $`);
+/**
+ * The pages that the instructions were read as keeping the whole test to, as far as code can tell: those whose name stands
+ * in the instructions, each once. None where no other than the start page is left, by one of its usual names or by its
+ * address: that is the limit to stay there.
+ */
+export function pagesKeptTo(read: readonly string[], instructions: string, startPath: string): string[] {
+  const said = evened(instructions);
+  const isStart = (words: string): boolean => {
+    if (!/^(?:https?:\/\/|\/)\S*$/i.test(words)) return STARTS_THERE.test(evened(words));
+    const pathOf = (address: string): string | undefined => URL.parse(address, "http://site.test")?.pathname.replace(/\/+$/, "");
+    return pathOf(words) === pathOf(startPath);
+  };
+  const named = [...new Set(read.map((words) => words.trim()))].filter((words) => {
+    // An article that the reader put before a name is not looked for.
+    const name = evened(words).replace(/^ (?:the|a|an) /, " ");
+    return name.trim() !== "" ? said.includes(name) : words === "/" && instructions.includes(words);
+  });
+  return named.every(isStart) ? [] : named.slice(0, MOST_PAGES_KEPT_TO).map((words) => cutTo(words, MOST_OF_A_PAGE));
 }
 
 /**
@@ -338,7 +342,8 @@ export function clausesOf(instructions: string): { words: string; opens: boolean
 /**
  * The two limits that code holds (`agent/browser.ts`), read out of the instructions by code. It stands
  * beside the model's reading of the same instructions and can only arm a limit, never disarm one; where code reads
- * none, the model's reading still stands on its own.
+ * none, the model's reading still stands on its own. One thing sets "stay" aside: the pages the model read the test as
+ * kept to (`pagesKeptTo`), for "do not leave the page" is said of those as well.
  *
  * A clause arms a limit when it begins as an instruction to the tester: "stay on the homepage", "homepage only", "do
  * not navigate away", "you must not submit forms". A prohibition goes on over "or" ("do not open any story or submit
@@ -348,40 +353,8 @@ export function clausesOf(instructions: string): { words: string; opens: boolean
  * to be sent, code arms nothing for that limit: it cannot hold both, and the model's reading decides.
  */
 export function limitsInWords(instructions: string): { stay: boolean; noSubmit: boolean } {
-  const { said, asked } = readInWords(instructions);
-  return { stay: said.stay && !asked.anotherPage, noSubmit: said.noSubmit && !asked.submit };
-}
-
-/** The site's own front page, in one language or in several ("/", "/en-gb/", "/index.html"). */
-const FRONT = /^\/(?:[a-z]{2}(?:[-_][a-z]{2})?\/?|index\.[a-z]+)?$/i;
-
-/**
- * Whether the instructions keep the test to a page, or to pages, other than the one it starts on: "Only look at the
- * contact page", of a test that starts at the site's front page. They then do not say to stay on the start page, whether
- * the model or code read them so, and a browser held there could not do what they ask.
- *
- * Read as narrowly as the limits are: a clause names the page and keeps the test to it, or says to stay after a page was
- * named as the place of what is asked ("On the contact page, ... Do not leave the page."). A page that is named only
- * after that is not the one to stay on ("Stay on this page. Check that the contact page is in the menu."). Never where
- * they name the start page as the one to stay on. And only for a test that starts at the front page: an address further
- * in can be that of the very page they name, and there the reading stands.
- */
-export function keptElsewhere(instructions: string, startPath: string): boolean {
-  if (!FRONT.test(startPath.split(/[?#]/)[0]!)) return false;
-  const { said, keptToNamed } = readInWords(instructions);
-  return keptToNamed && !said.home;
-}
-
-/**
- * What the instructions say of the two limits, clause by clause. `said.home`: the page to stay on is the start page, by a
- * name of its own. `asked`: what of the opposite they ask for. `keptToNamed`: they keep the test to another page, by name.
- */
-function readInWords(instructions: string): { said: { stay: boolean; noSubmit: boolean; home: boolean }; asked: { anotherPage: boolean; submit: boolean }; keptToNamed: boolean } {
-  const said = { stay: false, noSubmit: false, home: false };
+  const said = { stay: false, noSubmit: false };
   const asked = { anotherPage: false, submit: false };
-  let keptToNamed = false;
-  /** A clause before this one named another page as the place of what is asked. */
-  let aboutNamed = false;
   for (const clause of clausesOf(instructions)) {
     const parts = clause.words.split(/ (and|or|nor) /);
     /** The clause began by ruling something out for the tester: what follows "or" is ruled out too. */
@@ -402,32 +375,26 @@ function readInWords(instructions: string): { said: { stay: boolean; noSubmit: b
         const stay = RULED_OUT_STAY.some((pattern) => pattern.test(rest));
         const noSubmit = RULED_OUT_SUBMIT.some((pattern) => pattern.test(rest));
         said.stay ||= stay;
-        said.home ||= stay && HOME.test(rest);
         said.noSubmit ||= noSubmit;
-        keptToNamed ||= (stay && aboutNamed) || LEAVES_NAMED.test(rest);
         limit ||= stay || noSubmit;
         continue;
       }
-      keptToNamed ||= !ruledOut && KEEPS_TO_NAMED.some((pattern) => pattern.test(part));
       if (index === 0 || limit) {
         const stay = SAYS_STAY.some((pattern) => pattern.test(part));
         const noSubmit = SAYS_NO_SUBMIT.some((pattern) => pattern.test(part));
         said.stay ||= stay;
-        said.home ||= stay && HOME.test(part);
-        keptToNamed ||= stay && aboutNamed;
         said.noSubmit ||= noSubmit;
         limit ||= stay || noSubmit;
         if (stay || noSubmit) continue;
       }
       // Asked for, where nothing in the clause rules it out.
       if (!ruledOut && !NEGATED.test(part)) {
-        aboutNamed ||= ABOUT_NAMED.test(part);
         asked.anotherPage ||= ASKS_ANOTHER_PAGE.some((pattern) => pattern.test(part));
         asked.submit ||= ASKS_SUBMIT.some((pattern) => pattern.test(part));
       }
     }
   }
-  return { said, asked, keptToNamed };
+  return { stay: said.stay && !asked.anotherPage, noSubmit: said.noSubmit && !asked.submit };
 }
 
 /** The most checks a brief holds. More than this in one instruction is not read as a checklist. */
@@ -539,15 +506,16 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
   // The two limits code holds are also read by code, and either reading arms them. A ban on looking something up (a
   // search, a sort, a filter) is the model's reading alone: then code lets no form through as one that only looks
   // something up.
-  const words = bans ? unmarked(instructions) : instructions;
-  const said = limitsInWords(words);
-  // Kept to another page than the one it starts on, the test has to leave that one first: neither reading holds it there.
-  const elsewhere = keptElsewhere(words, startPath);
+  const said = limitsInWords(bans ? unmarked(instructions) : instructions);
   // Each once, with the first words given for it that stand in the instructions. What has none is held as well, and said:
   // too much that is held can be put right, and what was sent cannot be taken back.
   const banned = [...new Set(ruledOut.map((one) => one.what))].map((what) => ({ what, words: ruledOut.find((one) => one.what === what && standsIn(one.words, instructions))?.words }));
   const unfound = banned.filter(({ words }) => words === undefined).map(({ what }) => what);
-  const { noLookups, devices: asked, cookies, cleanEach, ...rest } = draft;
+  const { noLookups, devices: asked, cookies, cleanEach, keptToPages = [], ...rest } = draft;
+  // A test that is kept to another page has to leave the one it starts on, so neither reading of "stay" holds it there.
+  // Where the model says both of the same instructions, it is held if code reads "stay" in them as well.
+  const pages = pagesKeptTo(keptToPages, instructions, startPath);
+  const stays = pages.length > 0 ? draft.stayOnStartPage && said.stay : draft.stayOnStartPage || said.stay;
   const { devices, leftOut } = devicesOf(asked);
   const rules = checks.flatMap((check, index) => rulesOf(check.rules).map((text) => ({ checkId: `c${index + 1}`, text })));
   const places = shared && placesIn(shared, shared.checks.filter(isNamed).slice(0, MOST_CHECKS), devices);
@@ -558,8 +526,8 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
     ...(cleanEach ? { cleanEach: true as const } : {}),
     ...(cookies.length > 0 ? { cookies: (places?.cookies ?? cookies.slice(0, MOST_COOKIE_ANSWERS)).map((one) => ({ ...one, words: one.words.trim().slice(0, 300) })) } : {}),
     ...(places && Object.keys(places.dropped).length > 0 ? { placesDropped: places.dropped } : {}),
-    stayOnStartPage: !elsewhere && (draft.stayOnStartPage || said.stay),
-    ...(elsewhere ? { elsewhere: true as const } : {}),
+    stayOnStartPage: stays,
+    ...(pages.length > 0 && !stays ? { keptTo: pages } : {}),
     noFormSubmission: draft.noFormSubmission || said.noSubmit || banned.some((one) => one.what === bans?.forms),
     ...(noLookups ? { noLookups: true as const } : {}),
     ...(banned.length > 0 ? { ruledOut: banned.map(({ what, words }) => ({ what, ...(words === undefined ? {} : { words: words.trim().slice(0, 300) }) })) } : {}),
