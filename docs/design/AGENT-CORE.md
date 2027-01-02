@@ -739,6 +739,12 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   case of a rule is enough is another thing to say (`no_more_needed`): only of a rule that was tried, and it closes no
   case. An entry that cannot be taken costs the others nothing, and stops nothing that follows it in the same reply.
   Which cases fit a rule, what should happen and whether it did are the model's to say, and code does not check them.
+- **The site's own rules are asked for.** An item that points to rules on a page ("as the help page says") is read as
+  one rule, and a case or two of that would settle it, however many rules the page states. So where a case rests on what
+  the site says and no rule of the site's is written down for its item, the answer to the list asks for them: each thing
+  the site says there as a rule of its own, and each tried by itself. That is said once of an item as the case is
+  written down, and once more at finish, as one of the three times it waits. What the page says is the agent's to read:
+  code knows that none is written down, and not how many there are. Where its rules say all of it already, it goes on.
 - **Finish waits for it.** After everything else it waits for, finish names the rules nobody has tried, the cases
   still open, the rules tried in one case with no reason given for leaving it at that, the problems no finding is
   named for, and once each the items said to hold although a case of theirs is a problem, or although the agent says that
@@ -751,7 +757,7 @@ never tried. So beside the answers the test keeps a list of what was tried (`age
   the list is told once, and its next finish is the end.
 - **A test that would end early is told so, once.** Where finish waits for nothing more and there is still room for a
   look over the site (room for 20 turns, a quarter of the money and of the time, and half of both in a shared test), it names the rules closed without a try and
-  those tried in one or two cases with nothing wrong found, and says what the test has used of its turns, its time and
+  those tried in one or two cases with nothing wrong found (of controls it asks for one of each kind), and says what the test has used of its turns, its time and
   its money, how many pages of the site it opened, and how much may still be sent. A rule that can take no other case is
   not named, and it is told to do only what the instructions do not rule out. An agent may close a rule for want of turns while most of them are
   left, or say of all pages what it saw of two. Code does not judge its reasons and changes no answer: the next finish

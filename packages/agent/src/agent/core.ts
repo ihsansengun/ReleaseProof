@@ -36,7 +36,7 @@ import { accountWords, handTo, madeUpAccounts } from "./accounts.ts";
 import { isLong, MOST_OF_NOTES, NOT_YET_AFRESH, ownNotesHead, recordedSoFar, RECORDS, SOON_AFRESH } from "./afresh.ts";
 import { answersOn, askedAfter, casesOn, cutTo, limitsInWords, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, MOST_OF_A_LINK_SENT, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type OfOneForm, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
-import { Cases, firstOf, LOOK_COUNTS, noneTried, SOURCES, type Rule } from "./cases.ts";
+import { Cases, firstOf, LOOK_COUNTS, noneTried, siteRulesWanted, SOURCES, type Rule } from "./cases.ts";
 import { changedOf, SentNotes, unanswered, type Changed, type NotKnown } from "./changed.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { OwnSessions, type Answer } from "./own-sessions.ts";
@@ -1175,6 +1175,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   let casesHeld = 0;
   const namedAtOdds = new Set<string>();
   const namedUntried = new Set<string>();
+  /** The items whose rules the agent was asked to read on the site: as it wrote a case of theirs down, and as it called finish (`Cases.unwritten`). */
+  const [askedForRules, namedUnwritten] = [new Set<string>(), new Set<string>()];
   /** What of the list was not taken, in words for the agent, and in which turn: a finish of the same reply does not leave it behind. */
   let notTaken = { turn: 0, words: "" };
   const leftOut = (words: string): void => void (notTaken = { turn: outcome.turns, words: notTaken.turn === outcome.turns ? `${notTaken.words}; ${words}` : words });
@@ -1615,7 +1617,10 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const [ids, not] = [[...new Set(taken.flatMap(({ id }) => id ?? []))], taken.flatMap((one) => one.not ?? [])];
       const words = clean(firstOf(not));
       if (not.length > 0) leftOut(words);
-      const told = [ids.length > 0 ? `Recorded: ${ids.join(", ")}.` : "", not.length > 0 ? `Not recorded: ${words}.` : ""].filter(Boolean).join(" ");
+      // While the test still has room for it: at finish it is late. Each item once here, and once more there.
+      const wanted = toEnd ? [] : cases.unwritten().filter((id) => !askedForRules.has(id));
+      for (const id of wanted) askedForRules.add(id);
+      const told = [ids.length > 0 ? `Recorded: ${ids.join(", ")}.` : "", not.length > 0 ? `Not recorded: ${words}.` : "", wanted.length > 0 ? siteRulesWanted(wanted) : ""].filter(Boolean).join(" ");
       return { parts: [said(told)], error: ids.length === 0, ...(ids.length === 0 ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
@@ -1804,11 +1809,13 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       // Code does not choose between an answer and a case that say different things. It names them, once.
       const atOdds = waits ? checks.filter((check) => check.status === "holds" && !namedAtOdds.has(check.id) && cases.problems(check.id).length > 0).map(({ id }) => id) : [];
       const untried = waits ? checks.filter((check) => check.status === "holds" && !namedUntried.has(check.id) && noneTried(cases.of(check.id))).map(({ id }) => id) : [];
+      const unwritten = waits ? cases.unwritten().filter((id) => !namedUnwritten.has(id)) : [];
       const open = [
         !toEnd && casesHeld < MOST_CASES_HELD && notTaken.turn === outcome.turns ? `Not taken in this reply: ${notTaken.words}. Give it again as it should be, or leave it out.` : "",
         (waits && cases.open((words, most) => quoted(browser.takenOut(words), most))) || "",
         atOdds.length > 0 ? `Said to hold, though a case of it is a problem: ${atOdds.map((id) => `${id} (${cases.problems(id).join(", ")})`).join(", ")}. Correct the answer, or the case.` : "",
         untried.length > 0 ? `Said to hold, though you say that none of it was tried: ${untried.join(", ")}. Correct the answer, or give the case you did try. ${LOOK_COUNTS}` : "",
+        unwritten.length > 0 ? siteRulesWanted(unwritten) : "",
       ].filter(Boolean).join(" ");
       if (unseenWithin || open !== "") {
         heldFor = { reach: unseenWithin, cases: open !== "" };
@@ -1823,6 +1830,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
           settledThen = cases.settled;
           for (const id of atOdds) namedAtOdds.add(id);
           for (const id of untried) namedUntried.add(id);
+          for (const id of unwritten) namedUnwritten.add(id);
           told.push(`${unseenWithin ? "" : "Not finished. "}${open} ${leftWords()} Then call finish again, with your summary brought up to date.`);
         }
         return { parts: [said(told.join(" "))], error: true, held: "noted" };
