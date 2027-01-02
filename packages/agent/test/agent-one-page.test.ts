@@ -47,13 +47,31 @@ const READ: [instructions: string, startsAt: string, read: string[], left: strin
   ["Only look at https://rooms.example/rooms and nothing else.", "/", ["https://rooms.example/rooms"], ["https://rooms.example/rooms"]],
   ["Nur die Zimmer-\u00dcbersicht pr\u00fcfen.", "/de", ["Zimmer-\u00dcbersicht"], ["Zimmer-\u00dcbersicht"]],
   ["Only look at the rooms page and the help page.", "/", ["the rooms page", "the help page", " the rooms page "], ["the rooms page", "the help page"]],
+  // A list, a short name, and a name that the reader wrote out in full. One that stands in the instructions is enough: the others are not lost.
+  ["Only test the homepage, rooms and contact pages.", "/", ["the homepage", "the rooms page", "the contact page"], ["the homepage", "the rooms page", "the contact page"]],
+  ["Open Rooms from the menu and check the sizes. Do not leave that page.", "/", ["the Rooms page"], ["the Rooms page"]],
+  ["Only look at Contact. Do not navigate away.", "/", ["the contact page"], ["the contact page"]],
+  ["Only look at the contact and team pages.", "/", ["the contact page", "the page of the team"], ["the contact page", "the page of the team"]],
+  ["Only look at www.rooms.example/rooms.", "/", ["www.rooms.example/rooms."], ["www.rooms.example/rooms"]],
+  ["Only test https://rooms.example/#/rooms", "/", ["https://rooms.example/#/rooms"], ["https://rooms.example/#/rooms"]],
+  ["Only look at the contact page.", "/rooms", ["the contact page"], ["the contact page"]],
   // The start page by another name or by its address is the other limit.
-  ["Stay on the \"Home\" page.", "/", ["\"Home\" page"], []],
+  ["On the rooms page, every room shows its size. Do not leave the page.", "/rooms", ["the rooms page"], []],
+  ["Only look at the About us page.", "/en/about-us.html?from=mail", ["the About us page"], []],
+  ["Nur die \u00dcbersicht.", "/%C3%9Cbersicht/", ["\u00dcbersicht"], []],
+  ["Only look at the AI page.", "/ai", ["the AI page"], []],
+  ["Only test www.rooms.example and nothing else", "/", ["www.rooms.example"], []],
+  ["Only test rooms.example/en/.", "/en/index.html", ["rooms.example/en/"], []],  ["Stay on the \"Home\" page.", "/", ["\"Home\" page"], []],
   ["Only test our landing page.", "/", ["our landing page"], []],
   ["Only test https://rooms.example/en/. Do not navigate away.", "/en", ["https://rooms.example/en/"], []],
   ["Only test /rooms", "/rooms?from=mail", ["/rooms"], []],
   ["Only test /", "/", ["/"], []],
-  // A page that the instructions do not name is none of theirs.
+  // The whole site is no page to be kept to, and a page that the instructions do not name is none of theirs.
+  ["Test the whole website. Look at every page.", "/", ["the whole website"], []],
+  ["Test the whole website. Look at every page.", "/", ["every page"], []],
+  ["Test the whole website and the rooms page.", "/", ["the rooms page", "the website"], []],
+  // An address that cannot be decoded is compared as it stands.
+  ["Only test /rooms", "/%E0%A4%A", ["/rooms"], ["/rooms"]],
   ["Report any broken images.", "/", ["the rooms page"], []],
   ["Only look at the bedrooms page.", "/", ["the rooms page"], []],
   ["Only look at the rooms page.", "/", ["", "  ", "..."], []],
@@ -135,7 +153,7 @@ describe("instructions that keep a test to a page it does not start on", () => {
       assert.match(driver.told[3]!, /Page: "\/rooms"/);
       assert.deepEqual(outcome.declined, []);
       assert.equal(seen.slice(from).filter((at) => at === "/rooms").length, 2);
-      assert.match(driver.told[0]!, /- Stay on the page under test: no\. The instructions were read as keeping this test to these pages, in their words: "the Rooms page"\. Go there, by the site's own links or by address, and test no other page\./);
+      assert.match(driver.told[0]!, /- Stay on the page under test: no\. The instructions were read as keeping this test to these pages: "the Rooms page"\. Go there, by the site's own links or by address, and test no other page\. Where the instructions themselves say otherwise, keep to them\./);
     });
 
     test("finish is not held for a look at the rest of the menu, which they ruled out", async () => {

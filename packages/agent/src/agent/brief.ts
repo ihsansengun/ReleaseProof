@@ -111,7 +111,7 @@ export type Brief = Omit<BriefDraft, "checks" | "keptToPages" | "noLookups" | "d
    */
   noLookups?: true;
   /**
-   * The pages the instructions keep the whole test to, in their words, where it has to leave the page it starts on for one
+   * The pages the instructions were read as keeping the whole test to, where it has to leave the page it starts on for one
    * of them (`pagesKeptTo`): `stayOnStartPage` is then false. A reading, given to the agent: no code knows which address a
    * name stands for, so none holds it to them. Absent where there are none.
    */
@@ -152,7 +152,7 @@ Rules:
 - kind "verify": they want a stated thing confirmed ("verify that the logo is visible"). kind "report": they want a class of problem looked for and reported ("report any broken images").
 - Limits are only what the writer wrote: staying on one page, not submitting forms, anything else they ruled out. If they did not say it, it is not a limit.
 - stayOnStartPage is true only if they keep the test to the one page it starts at (startsAt): "stay on the homepage", "this page only", "do not navigate away", with no other page named as the one to be on.
-- keptToPages: the pages they keep the whole test to, where another page than the one it starts at is among them, each named in their words with nothing added. With startsAt "/", "Only look at the contact page" gives ["the contact page"]; "On the team page, every photo has a name. Do not leave that page" gives ["the team page"]; "Only test the homepage and the contact page" gives ["the homepage", "the contact page"]. stayOnStartPage is then false, for the tester has to go there. It is empty in every other case: where they keep the test to the start page alone, whatever they call it ("stay on this page; the contact page only has to be linked in the menu"); where they keep it to no page; where a page is only the place of one check, or one check is narrowed to it ("test the whole site, and check opening times only on the contact page"); and where a sentence says something of a page ("the contact page only takes short messages").
+- keptToPages: the pages they keep the whole test to, where another page than the one it starts at is among them, each named by itself and in their words. With startsAt "/", "Only look at the contact page" gives ["the contact page"]; "On the team page, every photo has a name. Do not leave that page" gives ["the team page"]; "Only test the homepage, contact and team pages" gives ["the homepage", "contact", "team"]; "Open Contact from the menu and check the number. Stay there" gives ["Contact"]. stayOnStartPage is then false, for the tester has to go there, and their sentence belongs in otherLimits as well. It is empty in every other case: where the page they name is the one at startsAt (with startsAt "/team", "Only look at the team page"; with startsAt "/plans/blue", "Stay on the plan's page"), where stayOnStartPage is true; where they keep the test to the start page alone, whatever they call it ("stay on this page; the contact page only has to be linked in the menu"); where they keep it to no page; where a page is only the place of one check, or one check is narrowed to it ("test the whole site, and check opening times only on the contact page"); and where a sentence says something of a page ("the contact page only takes short messages").
 - noLookups is true when they ruled out searching, sorting or filtering on the site, in any wording: "do not use the search", "look at the pages without searching", "use the menu instead of the search", "do not submit any forms: search, login, newsletter", "skip the search". It is false when they asked for it, allowed it, or set it apart from what they ruled out ("do not submit any form other than the search", "searching is fine", "you may search", "check that sorting works"), when they only narrowed it to what is looked for, a way or a time ("never search for personal data", "do not search until the page has loaded"), and when they said nothing about it. A rule against submitting forms that names no search, sort or filter does not make it true.
 - devices: what they said to look at the website on, the first they name first. kind "phone" for a phone, a mobile or a named phone model; kind "desktop" for a desktop, a laptop, or a window size with no device named. width and height are the numbers they give, in pixels, and null for one they do not give: never fill one in. The same thing asked for on a desktop and on a phone is two devices. Empty when they name neither a device nor a size. model is the phone they name ("iPhone 15"), and null where they name none and for a desktop. A tablet, or another browser than the usual one, cannot be opened: leave it out and name it in unclear.
 - cookies: how they said to answer a cookie or consent notice. answer "accept" for accepting all, "reject" for refusing, "manage" for opening its settings and choosing there. words: when and how, in their words ("on mobile", "using Manage Cookies, switch everything off"). One entry for each way they name. Empty when they said nothing of it. Leaving out an "opt-in", a newsletter or an e-mail address is about a form or marketing, not an answer to a cookie notice, unless they name cookies, tracking or consent.
@@ -280,25 +280,43 @@ export function standsIn(words: string, instructions: string): boolean {
 
 /** The most pages a brief holds as those a test is kept to, and the most characters of each. */
 const [MOST_PAGES_KEPT_TO, MOST_OF_A_PAGE] = [20, 200];
+/** Of an evened name: the start page, by one of its usual names. */
 const STARTS_THERE = new RegExp(`^ (?:(?:the|this|that|our|your|my|its) )*(?:home|${START_PAGE}) $`);
+/** Of an evened name: the site, or its pages without a name. */
+const NO_PAGE = / (?:(?:the|this|our|your|whole|entire|full|web) )*(?:site|website|everything|anything|(?:any|every|each|all|all the|other|all other|any other) ?(?:pages?)?) $/;
+/** An address, with its scheme or without: what begins with a slash, with "www.", or with a host and a slash. */
+const ADDRESS = /^(?:https?:\/\/\S+|\/\S*|www\.\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*)$/i;
+/** The page at an address, in one form: its path, without the name of an index file, and a route in the fragment (`browser.ts`, `routeOf`). */
+function pageAt(address: string): string | undefined {
+  const url = URL.parse(/^(?:https?:|\/)/i.test(address) ? address : `https://${address}`, "http://site.test");
+  if (!url) return undefined;
+  const bare = (route: string): string => route.replace(/\/index\.[a-z]+$/i, "/").replace(/\/+$/, "");
+  return bare(url.pathname) + (/^#!?\//.test(url.hash) ? bare(url.hash.replace(/^#!?/, "#")) : "");
+}
+/** A page's name without what stands around it: "the contact page" and "contact" are one. */
+const nameOf = (words: string): string => evened(words).replace(/^ (?:(?:the|a|an|our|your|its|their) )+(?=\S)/, " ").replace(/(?<=\S) (?:web ?)?pages? $/, " ");
 /**
- * The pages that the instructions were read as keeping the whole test to, as far as code can tell: those whose name stands
- * in the instructions, each once. None where no other than the start page is left, by one of its usual names or by its
- * address: that is the limit to stay there.
+ * The pages that the instructions were read as keeping the whole test to, each once. None unless the name of one of them
+ * stands in the instructions and is not that of the start page: one of its usual names, its address, or the name its
+ * address ends in ("the contact page" of a test that starts at "/contact"). That is the limit to stay there. And none
+ * where one of them is the whole site.
  */
 export function pagesKeptTo(read: readonly string[], instructions: string, startPath: string): string[] {
   const said = evened(instructions);
-  const isStart = (words: string): boolean => {
-    if (!/^(?:https?:\/\/|\/)\S*$/i.test(words)) return STARTS_THERE.test(evened(words));
-    const pathOf = (address: string): string | undefined => URL.parse(address, "http://site.test")?.pathname.replace(/\/+$/, "");
-    return pathOf(words) === pathOf(startPath);
-  };
-  const named = [...new Set(read.map((words) => words.trim()))].filter((words) => {
-    // An article that the reader put before a name is not looked for.
-    const name = evened(words).replace(/^ (?:the|a|an) /, " ");
-    return name.trim() !== "" ? said.includes(name) : words === "/" && instructions.includes(words);
-  });
-  return named.every(isStart) ? [] : named.slice(0, MOST_PAGES_KEPT_TO).map((words) => cutTo(words, MOST_OF_A_PAGE));
+  const start = pageAt(startPath);
+  const last = start === undefined ? " " : evened(decoded(start.split("/").at(-1)!).replace(/\.[a-z]+$/i, ""));
+  const isStart = (words: string): boolean => (ADDRESS.test(words) ? pageAt(words) === start : STARTS_THERE.test(evened(words)) || (last.trim() !== "" && nameOf(words) === last));
+  const pages = [...new Set(read.map((words) => words.trim().replace(/[.,;:]+$/, "")).filter(Boolean))];
+  const named = pages.some((words) => !isStart(words) && nameOf(words).trim() !== "" && said.includes(nameOf(words)));
+  return !named || pages.some((words) => !ADDRESS.test(words) && NO_PAGE.test(evened(words))) ? [] : pages.slice(0, MOST_PAGES_KEPT_TO).map((words) => cutTo(words, MOST_OF_A_PAGE));
+}
+/** An address's part as it is read: as it stands where it holds what is no character. */
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
 }
 
 /**
